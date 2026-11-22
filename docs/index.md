@@ -61,7 +61,7 @@ docs/
 
 ### API 与数据（design/api/）
 
-- [API 接口文档](./design/api/api-contracts.md) — 所有 API 端点详解（含通知、API Key 管理）
+- [API 接口文档](./design/api/api-contracts.md) — 所有 API 端点详解（含通知、API Key 管理、MCP 服务）
 - [API_INTERFACE.md](./design/api/API_INTERFACE.md) — API 接口定义汇总
 - [API 风格规范](./design/api/API_STYLE_GUIDE.md) — URL/参数/响应/鉴权统一规范（新增接口必读）
 - [API 风格统一迁移清单](./design/api/API_STYLE_UNIFICATION.md) — 存量接口现状与目标路径对照
@@ -75,12 +75,13 @@ docs/
 - [文件名联想与纠错-双字段索引方案](./design/proposals/文件名联想与纠错-双字段索引方案.html) — 搜索联想与纠错索引设计
 - [系统设置页优化方案](./design/proposals/系统设置页优化方案.html) — 设置页交互与信息架构
 - [文件列表“最新版本”自动识别与高亮算法](./design/proposals/文件列表“最新版本”自动识别与高亮算法文档.md) — 版本识别与高亮算法
+- [管理端操作审计模块方案](./design/proposals/管理端操作审计模块方案-2026-11-20.md) — 独立审计表、全量 LogOperation 落库、多维过滤与保留期清理
 
 ---
 
 ## 用户文档（user/）
 
-- [用户手册](./user/user-guide.md) — 安装部署、配置、功能使用、常见问题
+- [用户手册](./user/user-guide.md) — 安装部署、配置、功能使用、常见问题（含 MCP 接入）
 - [FTP/WebDAV 使用指南](./user/FTP_WEBDAV_GUIDE.md) — FTP 和 WebDAV 配置与客户端连接
 - [系统配置与资源规划](./user/系统配置与资源规划.md) — 不同功能、不同文件规模下的 CPU/内存/磁盘/数据库要求
 

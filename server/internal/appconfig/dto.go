@@ -31,6 +31,7 @@ type ConfigDTO struct {
 	Preview           PreviewConfigDTO   `json:"preview"`
 	MimeTable         map[string]string  `json:"mime_table"`
 	OpenApi           *OpenApiConfigDTO  `json:"open_api"`
+	Mcp               *McpConfigDTO      `json:"mcp"`
 	Index             IndexConfigDTO     `json:"index"`
 	Resource          ResourceConfigDTO  `json:"resource"`
 	Security          SecurityConfigDTO  `json:"security"`
@@ -97,6 +98,12 @@ type OpenApiConfigDTO struct {
 	RequestsPerMinute int      `json:"requests_per_minute"`
 	// AuthMode 鉴权方式：none（匿名）/ api_key（系统签发的 API Key + scope）
 	AuthMode string `json:"auth_mode"`
+}
+
+// McpConfigDTO MCP 服务配置 DTO。
+// 只暴露开关：身份与授权（auth_mode / IP 访问控制 / 频率限制 / scope）统一由 open_api 提供。
+type McpConfigDTO struct {
+	Enabled bool `json:"enabled"`
 }
 
 // WebhookEndpointDTO 单条 Webhook 回调地址 DTO（对应 yaml webhook.endpoints[]）
@@ -618,6 +625,9 @@ func (c *Config) ToDTO() ConfigDTO {
 			RequestsPerMinute: c.OpenAPI.RequestsPerMinute,
 			AuthMode:          c.OpenAPI.AuthMode,
 		},
+		Mcp: &McpConfigDTO{
+			Enabled: c.MCP.Enabled,
+		},
 		Index: IndexConfigDTO{
 			ScanStartDelaySeconds:          c.Index.ScanStartDelaySeconds,
 			ScanCronExpression:             c.Index.ScanCronExpression,
@@ -842,6 +852,10 @@ func ConfigFromDTO(dto ConfigDTO) Config {
 		cfg.OpenAPI.RateLimitEnabled = dto.OpenApi.RateLimitEnabled
 		cfg.OpenAPI.RequestsPerMinute = dto.OpenApi.RequestsPerMinute
 		cfg.OpenAPI.AuthMode = strings.TrimSpace(dto.OpenApi.AuthMode)
+	}
+
+	if dto.Mcp != nil {
+		cfg.MCP.Enabled = dto.Mcp.Enabled
 	}
 
 	if dto.Webhook != nil {

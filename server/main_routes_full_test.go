@@ -226,6 +226,13 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 	openapiDoc := r.Group("/api/v1/open")
 	openapiDoc.GET("/openapi.json", dummy)
 
+	// MCP streamable-HTTP 端点（与 registerTopLevelRoutes 保持一致：POST/GET/DELETE + 空路径与 catch-all）
+	mcpGroup := r.Group("/api/v1/mcp")
+	for _, m := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		mcpGroup.Handle(m, "", dummy)
+		mcpGroup.Handle(m, "/*path", dummy)
+	}
+
 	// 触发路由树最终化；若存在任何同类冲突，这里会 panic
 	_ = r.Routes()
 }

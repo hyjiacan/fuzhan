@@ -1,6 +1,7 @@
 logs
 *.so
 /bin
+server/bin/
 fuzhan.exe
 nssm.exe
 tmp/

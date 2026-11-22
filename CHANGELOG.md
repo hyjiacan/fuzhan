@@ -9,6 +9,7 @@
 
 ### 新增
 
+- **MCP 服务**：新增 streamable-HTTP 端点 `/api/v1/mcp`（基于 `mark3labs/mcp-go`），提供 20 个工具——文件操作（列表/搜索/详情/存在性/重复文件/重命名/删除）、程序管理（系统统计、索引扫描、用户与任务查询、API Key 管理）、接入支持（OpenAPI 文档/scope/接入指南）。新增独立功能开关 `mcp.enabled`（默认关闭，关闭返回 404，保存即热生效），身份与授权完全复用 Open API 的 `auth_mode`、IP 访问控制、频率限制、API Key scope 与允许路径，且不允许匿名访问。设置页「服务」新增「MCP 服务」卡片。(hyjiacan, 2026-11-22)
 - **图形验证码**：新增配置 `account.captcha.mode`/`trigger_after`，三态 `disabled`（默认，关闭）/ `always`（始终要求）/ `after_n`（IP 在窗口内登录失败达到 `trigger_after` 次后要求，默认 3）。覆盖 Web 端登录/注册与轻量版（lite，SSR 零 JS 内嵌）登录/注册；Web 与 lite 各自独立的 IP 失败计数触发。验证码由 `base64Captcha` 生成 PNG data URI，一次性校验（失败自动换新图），无验证码提交返回 400 `errors.code=captcha_invalid`。新增 `GET /api/v1/web/auth/captcha`（按 IP 限流）。(hyjiacan, 2026-10-31)
 - **自行注册开关**：新增配置 `account.allow_registration`（默认关闭），设置页「身份认证 → 账户」标签提供开关，保存即热生效；关闭时登录弹框隐藏「立即注册」入口，注册接口直接拒绝。(hyjiacan, 2026-10-19)
 - **上传频率限制**：新增配置 `upload.rate_limit.window_minutes` / `max_requests`（`max_requests=0` 表示不限制），按客户端 IP 在滑动窗口内限制上传控制面请求（创建会话 / 完成上传 / URL 上传提交），超出返回 429；分片数据传输不受限，阈值实时读取、保存即热生效。设置页「访问控制」新增「上传频率限制」卡片。(hyjiacan, 2026-10-19)

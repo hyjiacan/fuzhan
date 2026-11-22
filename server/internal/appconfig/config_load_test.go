@@ -61,6 +61,8 @@ auth:
     email_claim: email
     auto_create_user: true
     insecure_skip_verify: true
+mcp:
+  enabled: true
 `
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, ConfigFileName)
@@ -130,6 +132,11 @@ auth:
 	}
 	if !oauth.AutoCreateUser || !oauth.InsecureSkipVerify {
 		t.Errorf("Auth.OAuth2 开关未加载: %+v", oauth)
+	}
+
+	// MCP 顶层节必须被 readConfig 加载，否则保存后重启开关会丢失
+	if !GlobalConfig.MCP.Enabled {
+		t.Errorf("MCP.Enabled = false, want true")
 	}
 }
 

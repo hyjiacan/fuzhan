@@ -298,6 +298,9 @@ const settings = reactive({
     rateLimitEnabled: true,
     requestsPerMinute: 60
   },
+  mcp: {
+    enabled: false
+  },
   security: {
     trustProxy: false,
     allowedOrigins: []
@@ -538,6 +541,10 @@ const loadSettings = async () => {
         requestsPerMinute: cfg.open_api?.requests_per_minute || 60
       }
 
+      settings.mcp = {
+        enabled: cfg.mcp?.enabled ?? false
+      }
+
       settings.security = {
         trustProxy: cfg.security?.trust_proxy ?? false,
         allowedOrigins: cfg.security?.allowed_origins || []
@@ -626,6 +633,7 @@ const SECTION_SOURCES = {
   download: ['download'],
   preview: ['preview'],
   open_api: ['openApi'],
+  mcp: ['mcp'],
   index: ['index'],
   security: ['security'],
   auth: ['auth']
@@ -827,6 +835,9 @@ const doSaveSettings = async () => {
         domain_whitelist: settings.openApi.domainWhitelist.split('\n').filter(d => d.trim()),
         rate_limit_enabled: settings.openApi.rateLimitEnabled,
         requests_per_minute: settings.openApi.requestsPerMinute
+      },
+      mcp: {
+        enabled: settings.mcp.enabled
       },
       index: {
         segmenter: settings.index.segmenter

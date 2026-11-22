@@ -210,6 +210,7 @@ type SaveConfigRequest struct {
 	Preview           appconfig.PreviewConfigDTO   `json:"preview"`
 	MimeTable         map[string]string            `json:"mime_table"`
 	OpenApi           *appconfig.OpenApiConfigDTO  `json:"open_api"`
+	Mcp               *appconfig.McpConfigDTO      `json:"mcp"`
 	Index             appconfig.IndexConfigDTO     `json:"index"`
 	Resource          appconfig.ResourceConfigDTO  `json:"resource"`
 	Security          appconfig.SecurityConfigDTO  `json:"security"`
@@ -755,6 +756,13 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 			appconfig.GlobalConfig.OpenAPI.RequestsPerMinute = req.OpenApi.RequestsPerMinute
 			updates.Add("open_api.requests_per_minute", req.OpenApi.RequestsPerMinute)
 		}
+	}
+
+	// —— MCP 服务 ——
+	// MCP 只保存开关，身份与授权（auth_mode / IP 访问控制 / 频率限制 / scope）始终复用 open_api。
+	if req.Mcp != nil && present("mcp") {
+		appconfig.GlobalConfig.MCP.Enabled = req.Mcp.Enabled
+		updates.Add("mcp.enabled", req.Mcp.Enabled)
 	}
 
 	// —— 文件索引（定时扫描）——

@@ -26,6 +26,19 @@ func FeatureGateMiddleware(enabled bool) gin.HandlerFunc {
 	}
 }
 
+// FeatureGateFuncMiddleware 功能开关中间件（取值函数版）。
+// 与 FeatureGateMiddleware 行为一致，但每次请求实时取值，用于配置保存后需热生效的开关。
+func FeatureGateFuncMiddleware(enabled func() bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if enabled != nil && !enabled() {
+			response.HandleNotFound(c, "接口未找到")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 // NewIPAccessConfigFromAppConfig 从 appconfig 的 OpenAPIConfig 创建 IPAccessConfig。
 // mode 兼容 yaml 值（whitelist/blacklist/disable）与前端历史值（allow/deny/none）。
 func NewIPAccessConfigFromAppConfig(mode string, whitelist, blacklist, domainWhitelist []string) *IPAccessConfig {

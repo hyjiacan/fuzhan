@@ -11,6 +11,7 @@
 | `/api/v1/web/*` | Web 界面（含公开接口） | LoginGate / AuthRequired |
 | `/api/v1/web/admin/*` | 管理后台 | AuthRequired + RequireAdmin |
 | `/api/v1/open/*` | 开放 API | API Key + scope |
+| `/api/v1/mcp` | MCP（streamable-HTTP） | 复用 Open API 鉴权（API Key + scope / Web 会话） |
 | `/api/v1/webdav/*` | WebDAV | Basic Auth / 可选匿名 |
 | `/api/v1/cli/*` | CLI 数据接口 | LoginGate 白名单 |
 | `/webdav/*`、`/cli/*`、`/download/*`、`/share/{code}`、`/lite/*` | 公开入口 / 历史别名 | 与正式路径一致 |
@@ -98,6 +99,7 @@
 | 命名空间/入口 | 规则 |
 |---|---|
 | `/api/v1/open/*` | API Key + scope，路径权限在查询前校验 |
+| `/api/v1/mcp` | 完全复用 `/api/v1/open/*` 的鉴权（`auth_mode` / IP / 频率 / scope / 允许路径），不允许匿名 |
 | `/api/v1/web/admin/*` | 登录 + 管理员 |
 | `/api/v1/web/*` | 按接口挂 AuthOptional / AuthRequired / LoginGate |
 | `/webdav/*`、`/api/v1/webdav/*` | WebDAV Basic Auth，行为一致 |

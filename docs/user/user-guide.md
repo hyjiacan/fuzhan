@@ -11,6 +11,7 @@
 - [功能使用](#功能使用)
 - [FTP 访问](#ftp-访问)
 - [API 访问](#api-访问)
+  - [MCP（AI 客户端接入）](#mcpaiai-客户端接入)
 - [常见问题](#常见问题)
 
 ---
@@ -474,6 +475,29 @@ ftp://localhost:2121
 - **分片上传**：大文件可使用 `/files/upload/init` 创建会话，再逐片调用 `/files/upload/chunk`，
   最后调用 `/files/upload/finalize` 合并；`GET /files/upload/{id}` 可查询已上传分片用于断点续传。
 - **完整端点**：参见 [API 接口文档](../design/api/api-contracts.md)。
+
+### MCP（AI 客户端接入）
+
+服务端内置 MCP（Model Context Protocol）服务，可让 Trae、Claude Desktop 等 AI 客户端直接读写文件、查询索引与管理系统。
+
+- **开关**：系统设置 → 服务 → 「MCP 服务」→ 启用 MCP（对应配置项 `mcp.enabled`，保存后立即生效，无需重启）。
+- **端点**：`http://<host>:<port>/api/v1/mcp`，仅支持 streamable-HTTP。
+- **凭证**：完全复用 Open API —— 在管理后台创建 API Key，或直接使用登录后的 Web 会话 JWT；**不支持匿名访问**。
+- **接入示例**（Trae 用户级配置 `%APPDATA%\Trae CN\User\mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "lightshare": {
+      "url": "http://127.0.0.1:8888/api/v1/mcp",
+      "headers": { "Authorization": "Bearer <keyId>:<secret>" }
+    }
+  }
+}
+```
+
+- **能力范围**：文件列表 / 搜索 / 详情 / 存在性 / 重复文件 / 重命名 / 删除，管理员侧系统统计、索引扫描、用户与任务查询、API Key 管理，以及 Open API 文档与接入示例。上传与文件下载不提供 MCP 工具。
+- **注意**：`admin_*` 管理类工具要求管理员 Web 会话（`role=admin`）；API Key 无法授予管理权限，因此用 API Key 接入时这些工具会返回权限不足。
 
 ---
 

@@ -520,6 +520,7 @@ type Config struct {
 	Security  SecurityConfig    `yaml:"security"`
 	Auth      AuthConfig        `yaml:"auth"`
 	OpenAPI   OpenAPIConfig     `yaml:"open_api"`
+	MCP       MCPConfig         `yaml:"mcp"`      // MCP 服务配置（身份与授权复用 Open API）
 	Index     IndexConfig       `yaml:"index"`    // 文件索引配置
 	Resource  ResourceConfig    `yaml:"resource"` // 服务器资源监控配置
 	Webhook   WebhookConfig     `yaml:"webhook"`  // Webhook 通知配置
@@ -662,6 +663,14 @@ type OpenAPIConfig struct {
 	// 与 Web 登录态完全隔离：本项只影响 Open API，不接受 Web 会话 token，也不会签发 Web 会话。
 	// 注意：开启「强制登录」后本项不能为 none，否则 Open API 会被直接拒绝（强制登录优先级最高）。
 	AuthMode string `yaml:"auth_mode"`
+}
+
+// MCPConfig MCP 服务配置。
+// MCP 不单独维护身份与授权：鉴权方式（auth_mode）、IP 访问控制、频率限制、
+// API Key scope 与路径授权全部复用 open_api 配置，本项只控制服务开关。
+type MCPConfig struct {
+	// Enabled 是否启用 MCP 服务（streamable-HTTP 端点 /api/v1/mcp）。
+	Enabled bool `yaml:"enabled"`
 }
 
 // LDAPClientConfig LDAP 客户端配置
