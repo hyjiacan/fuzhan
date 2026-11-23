@@ -146,12 +146,12 @@
             <span class="io-val"><b class="sent">发 ↑</b> {{ fmtRate(server.net_sent) }}</span>
           </div>
           <div class="net-nics">
-            <div v-for="nic in topNICs" :key="nic.name" class="net-nic-row">
+            <div v-for="nic in nicRows" :key="nic.name" class="net-nic-row">
               <span class="net-nic-name" :title="nic.name">{{ nic.name }}</span>
               <span class="net-nic-val">↓ {{ fmtRate(nic.recv) }}</span>
               <span class="net-nic-val">↑ {{ fmtRate(nic.sent) }}</span>
             </div>
-            <div v-if="!topNICs.length" class="net-empty">暂无网卡速率数据</div>
+            <div v-if="!nicRows.length" class="net-empty">暂无网卡速率数据</div>
           </div>
         </div>
       </el-card>
@@ -227,7 +227,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import * as echarts from 'echarts/lib/echarts'
 import 'echarts/lib/chart/gauge'
 import 'echarts/lib/chart/line'
@@ -388,7 +388,9 @@ function fmtRate(bytesPerSec) {
   return `${n >= 100 ? n.toFixed(0) : n.toFixed(1)} ${units[i]}/s`
 }
 
-const topNICs = computed(() => netNICs.value.slice(0, 3))
+// 后端按当前速率降序返回网卡列表，若按序截断会随流量变化"轮换"显示不同网卡；
+// 这里全部展示并按名称排序，保证每块网卡都能看到且行序稳定。
+const nicRows = computed(() => [...netNICs.value].sort((a, b) => String(a.name).localeCompare(String(b.name))))
 const diskSummary = computed(() => {
   const d = hardware.disks || []
   if (!d.length) return '未采集到磁盘信息'
@@ -421,13 +423,15 @@ const diskChartEl = ref(null)
 const ioChartEl = ref(null)
 const netChartEl = ref(null)
 
-const gaugeCpu = ref(null)
-const gaugeMem = ref(null)
-const chCpu = ref(null)
-const chMem = ref(null)
-const chDisk = ref(null)
-const chIo = ref(null)
-const chNet = ref(null)
+// 图表实例必须用 shallowRef：ref 会把 ECharts 实例及其内部模型/坐标系对象包成响应式 Proxy，
+// 导致 resize 时 seriesModel.coordinateSystem 读不到（ECharts 报 "reading 'type'"）。
+const gaugeCpu = shallowRef(null)
+const gaugeMem = shallowRef(null)
+const chCpu = shallowRef(null)
+const chMem = shallowRef(null)
+const chDisk = shallowRef(null)
+const chIo = shallowRef(null)
+const chNet = shallowRef(null)
 
 // 实时缓冲（内存 5 秒采样）与最近一次历史数据，用于整合渲染
 const rtRealtime = { server: [], program: [] }
