@@ -697,12 +697,17 @@
     "name": "应用名称",
     "scopes": "open_api:reader",
     "allowed_paths": "/docs",
+    "allowed_ips": "192.168.1.10\n10.0.0.0/8",
     "expires_in": 86400
   }
   ```
 
   `allowed_paths` 用于限定可操作的公开目录路径（换行/逗号分隔，留空或 `*` 表示所有路径；
   配置为目录时包含其所有子路径），越界操作返回 403。
+
+  `allowed_ips` 用于把 Key 绑定到特定来源 IP / IP 段（换行或逗号分隔，支持单个 IP、CIDR、
+  IPv4/IPv6；裸 IP 规范化为 `/32` 或 `/128`；留空或 `*` 表示不限制来源 IP）。来源不匹配时
+  鉴权失败并返回 401。
 
 ### 3. 删除 API Key
 

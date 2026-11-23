@@ -73,7 +73,7 @@
     </el-card>
 
     <!-- 创建 API Key 弹窗 -->
-    <el-dialog v-model="showCreateModal" title="创建 API Key" width="500px">
+    <el-dialog v-model="showCreateModal" title="创建 API Key" width="900px">
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="100px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="createForm.name" :maxlength="128" placeholder="给这个 Key 起个名字" />
@@ -98,6 +98,15 @@
             placeholder="每行一个路径，如 /docs；留空或 * 表示所有路径"
           />
           <span class="field-hint">仅约束公开目录操作；配置为目录时包含其所有子路径</span>
+        </el-form-item>
+        <el-form-item label="允许来源 IP" prop="allowedIPs">
+          <el-input
+            v-model="createForm.allowedIPs"
+            type="textarea"
+            :rows="3"
+            placeholder="每行一个 IP 或网段，如 192.168.1.10 或 10.0.0.0/8；留空或 * 表示不限制来源 IP"
+          />
+          <span class="field-hint">支持单个 IP、IP 段（CIDR）、IPv4/IPv6；填写后仅允许列表内的来源地址调用该 Key</span>
         </el-form-item>
         <el-form-item label="过期时间" prop="expiresIn">
           <el-select v-model="createForm.expiresIn" placeholder="选择过期时间" style="width: 100%;">
@@ -184,6 +193,7 @@ const createForm = ref({
   name: '',
   scopes: 'open_api:reader',
   allowedPaths: '',
+  allowedIPs: '',
   expiresIn: 0
 })
 
@@ -252,6 +262,14 @@ const columns = [
     cellRenderer: ({ rowData: row }) => {
       const paths = (row.allowed_paths || '').split('\n').filter(Boolean)
       const text = paths.length ? paths.join(', ') : '所有路径'
+      return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
+    }
+  },
+  {
+    key: 'allowed_ips', title: '允许来源 IP', width: 180,
+    cellRenderer: ({ rowData: row }) => {
+      const ips = (row.allowed_ips || '').split('\n').filter(Boolean)
+      const text = ips.length ? ips.join(', ') : '不限制'
       return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
     }
   },
@@ -355,6 +373,7 @@ async function handleCreate() {
       user_id: currentUserId.value || 1,
       scopes: createForm.value.scopes,
       allowed_paths: createForm.value.allowedPaths.trim(),
+      allowed_ips: createForm.value.allowedIPs.trim(),
       expires_in: createForm.value.expiresIn
     })
     if (res.success) {
@@ -364,7 +383,7 @@ async function handleCreate() {
       showRawKeyModal.value = true
       loadApiKeys()
       // 重置表单
-      createForm.value = { name: '', scopes: 'open_api:reader', allowedPaths: '', expiresIn: 0 }
+      createForm.value = { name: '', scopes: 'open_api:reader', allowedPaths: '', allowedIPs: '', expiresIn: 0 }
     } else {
       ElMessage.error(res.message || '创建失败')
     }

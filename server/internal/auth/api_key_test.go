@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -100,7 +101,7 @@ func TestValidateApiKey_Success(t *testing.T) {
 		Scopes: "open_api:reader",
 	})
 
-	identity, err := svc.ValidateApiKey(resp.RawKey)
+	identity, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("验证 API Key 失败: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestValidateApiKey_InvalidKey(t *testing.T) {
 	db := setupTestDB(t)
 	svc := NewApiKeyService(db)
 
-	_, err := svc.ValidateApiKey("invalid_key_format")
+	_, err := svc.ValidateApiKey("invalid_key_format", "127.0.0.1")
 	if err == nil {
 		t.Fatal("期望无效密钥验证失败")
 	}
@@ -126,9 +127,80 @@ func TestValidateApiKey_WrongFormat(t *testing.T) {
 	db := setupTestDB(t)
 	svc := NewApiKeyService(db)
 
-	_, err := svc.ValidateApiKey("ab")
+	_, err := svc.ValidateApiKey("ab", "127.0.0.1")
 	if err == nil {
 		t.Fatal("期望短密钥格式验证失败")
+	}
+}
+
+func TestCreateApiKey_InvalidAllowedIPs(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	_, err := svc.CreateApiKey(CreateApiKeyRequest{
+		Name:       "Bad IP Key",
+		UserID:     1,
+		AllowedIPs: "10.0.0.999",
+	})
+	if err == nil {
+		t.Fatal("期望非法来源 IP 被拒绝")
+	}
+	if !errors.Is(err, ErrInvalidAllowedIPs) {
+		t.Errorf("期望返回 ErrInvalidAllowedIPs，实际 %v", err)
+	}
+}
+
+func TestValidateApiKey_AllowedIPs(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, err := svc.CreateApiKey(CreateApiKeyRequest{
+		Name:       "IP Bound Key",
+		UserID:     1,
+		Scopes:     "open_api:reader",
+		AllowedIPs: "192.168.1.10\n10.0.0.0/8",
+	})
+	if err != nil {
+		t.Fatalf("创建 API Key 失败: %v", err)
+	}
+	if resp.ApiKey.AllowedIPs != "192.168.1.10/32\n10.0.0.0/8" {
+		t.Errorf("来源 IP 规范化结果不符合预期: %q", resp.ApiKey.AllowedIPs)
+	}
+
+	// 命中单个 IP
+	if _, err := svc.ValidateApiKey(resp.RawKey, "192.168.1.10"); err != nil {
+		t.Errorf("命中允许 IP 应校验通过: %v", err)
+	}
+	// 命中网段（同时验证缓存分支同样生效）
+	if _, err := svc.ValidateApiKey(resp.RawKey, "10.20.30.40"); err != nil {
+		t.Errorf("命中允许网段应校验通过: %v", err)
+	}
+	// 不在允许范围
+	if _, err := svc.ValidateApiKey(resp.RawKey, "172.16.0.1"); err == nil {
+		t.Error("不在允许范围的来源 IP 应校验失败")
+	}
+	// 无法解析来源 IP 时 fail-closed
+	if _, err := svc.ValidateApiKey(resp.RawKey, ""); err == nil {
+		t.Error("来源 IP 为空时应校验失败")
+	}
+}
+
+func TestValidateApiKey_EmptyAllowedIPsAllowsAll(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, err := svc.CreateApiKey(CreateApiKeyRequest{
+		Name:   "No IP Restriction",
+		UserID: 1,
+		Scopes: "open_api:reader",
+	})
+	if err != nil {
+		t.Fatalf("创建 API Key 失败: %v", err)
+	}
+	for _, ip := range []string{"192.168.1.10", "8.8.8.8", ""} {
+		if _, err := svc.ValidateApiKey(resp.RawKey, ip); err != nil {
+			t.Errorf("未配置来源限制时应允许任意来源 IP（%q）: %v", ip, err)
+		}
 	}
 }
 
@@ -148,7 +220,7 @@ func TestUpdateApiKeyStatus(t *testing.T) {
 	}
 
 	// 验证禁用后不能使用
-	_, err := svc.ValidateApiKey(resp.RawKey)
+	_, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1")
 	if err == nil {
 		t.Error("禁用后验证应失败")
 	}
@@ -329,7 +401,7 @@ func TestExpiredApiKey(t *testing.T) {
 	})
 
 	// 正常 key 应可用
-	identity, err := svc.ValidateApiKey(resp.RawKey)
+	identity, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1")
 	if err != nil {
 		t.Errorf("正常 key 验证失败: %v", err)
 	} else {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fuzhan/internal/models"
+	"fuzhan/internal/utils"
 	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
@@ -58,7 +59,7 @@ func (s *RBACService) RequireScope(requiredScope string) gin.HandlerFunc {
 		}
 
 		// 验证 API Key
-		identity, err := s.apiKeySvc.ValidateApiKey(token)
+		identity, err := s.apiKeySvc.ValidateApiKey(token, utils.GetRealIP(c.Request))
 		if err != nil {
 			response.HandleCustomError(c, http.StatusUnauthorized, response.CodeUnauthorized, "API Key 无效: "+err.Error())
 			c.Abort()
@@ -105,7 +106,7 @@ func (s *RBACService) RequireScopeOptional(requiredScope string) gin.HandlerFunc
 			token = authHeader
 		}
 
-		identity, err := s.apiKeySvc.ValidateApiKey(token)
+		identity, err := s.apiKeySvc.ValidateApiKey(token, utils.GetRealIP(c.Request))
 		if err == nil && s.hasRequiredScope(identity.Scopes, requiredScope) {
 			c.Set("userID", identity.UserID)
 			c.Set("scopes", identity.Scopes)
@@ -138,11 +139,12 @@ func (s *RBACService) scopeContains(scopes, scope string) bool {
 }
 
 // ValidateAPIKey 校验 API Key 并返回身份信息（供 Open API 鉴权闸门复用）。
-func (s *RBACService) ValidateAPIKey(rawKey string) (*ApiKeyIdentity, error) {
+// clientIP 为请求来源 IP，用于校验 Key 绑定的来源 IP 限制。
+func (s *RBACService) ValidateAPIKey(rawKey, clientIP string) (*ApiKeyIdentity, error) {
 	if s == nil || s.apiKeySvc == nil {
 		return nil, fmt.Errorf("API Key 服务未初始化")
 	}
-	return s.apiKeySvc.ValidateApiKey(rawKey)
+	return s.apiKeySvc.ValidateApiKey(rawKey, clientIP)
 }
 
 // HasContextScope 判断鉴权中间件写入上下文的 scope 是否满足 required。

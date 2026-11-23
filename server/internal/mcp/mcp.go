@@ -311,13 +311,14 @@ func (t *toolset) adminTools() []toolDef {
 		},
 		{
 			def: mcpgo.NewTool("admin_api_key_create",
-				mcpgo.WithDescription("为指定用户创建 Open API Key。scopes 逗号分隔（如 open_api:reader），allowed_paths 换行或逗号分隔（空表示全部）。"+
+				mcpgo.WithDescription("为指定用户创建 Open API Key。scopes 逗号分隔（如 open_api:reader），allowed_paths 换行或逗号分隔（空表示全部），allowed_ips 为来源 IP/CIDR 白名单（空表示不限制）。"+
 					"返回值中的 raw_key 只出现一次，请立即保存。需要管理员身份。"),
 				mcpgo.WithDestructiveHintAnnotation(false),
 				mcpgo.WithString("name", mcpgo.Description("密钥名称，便于识别用途"), mcpgo.Required()),
 				mcpgo.WithNumber("user_id", mcpgo.Description("归属用户 ID"), mcpgo.Required()),
 				mcpgo.WithString("scopes", mcpgo.Description("授权的 scope，逗号分隔；可先用 openapi_scopes 查看可选项"), mcpgo.DefaultString(models.ScopeOpenAPIReader)),
 				mcpgo.WithString("allowed_paths", mcpgo.Description("允许访问的目录路径，换行或逗号分隔；空表示全部")),
+				mcpgo.WithString("allowed_ips", mcpgo.Description("允许调用该 Key 的来源 IP 或网段（CIDR），换行或逗号分隔；空表示不限制")),
 				mcpgo.WithNumber("expires_in", mcpgo.Description("有效期（秒），0 表示永不过期"), mcpgo.DefaultNumber(0)),
 			),
 			handler: t.adminAPIKeyCreate,
@@ -708,6 +709,7 @@ func (t *toolset) adminAPIKeyCreate(ctx context.Context, req mcpgo.CallToolReque
 		"user_id":       userID,
 		"scopes":        req.GetString("scopes", models.ScopeOpenAPIReader),
 		"allowed_paths": strings.TrimSpace(req.GetString("allowed_paths", "")),
+		"allowed_ips":   strings.TrimSpace(req.GetString("allowed_ips", "")),
 		"expires_in":    req.GetInt("expires_in", 0),
 	})
 	if err != nil {

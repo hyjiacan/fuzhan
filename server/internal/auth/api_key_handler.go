@@ -30,7 +30,7 @@ func (h *ApiKeyHandler) CreateApiKey(c *gin.Context) {
 
 	resp, err := h.svc.CreateApiKey(req)
 	if err != nil {
-		if errors.Is(err, ErrInvalidAllowedPaths) {
+		if errors.Is(err, ErrInvalidAllowedPaths) || errors.Is(err, ErrInvalidAllowedIPs) {
 			response.HandleBadRequest(c, "创建失败: "+err.Error(), nil)
 			return
 		}

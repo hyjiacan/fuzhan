@@ -574,11 +574,14 @@ Content-Type: application/json
   "user_id": 1,
   "scopes": "open_api:reader,open_api:writer",
   "allowed_paths": "/docs\n/docs/public",
+  "allowed_ips": "192.168.1.10\n10.0.0.0/8",
   "expires_in": 86400  // 秒，0 表示不过期
 }
 
 // allowed_paths：允许操作的公开目录路径，换行或逗号分隔；留空或 * 表示所有路径。
 // 配置为目录时包含其所有子路径；越界操作返回 403，列表/搜索/重复文件查询会自动裁剪。
+// allowed_ips：允许调用该 Key 的来源 IP / IP 段（CIDR），换行或逗号分隔；留空或 * 表示不限制来源 IP。
+// 单个 IPv4/IPv6 会规范化为 /32、/128；来源不在白名单内时返回 401。
 
 // 响应
 {

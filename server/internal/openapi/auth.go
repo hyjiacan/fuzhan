@@ -79,7 +79,7 @@ func AuthGateMiddleware(authMW *middleware.AuthMiddleware, rbac *auth.RBACServic
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "缺少 API Key"})
 				return
 			}
-			identity, err := rbac.ValidateAPIKey(token)
+			identity, err := rbac.ValidateAPIKey(token, utils.GetRealIP(c.Request))
 			if err != nil {
 				utils.Warn("Open API API Key 鉴权失败",
 					utils.String("path", c.Request.URL.Path),
@@ -133,7 +133,7 @@ func requireWebSession(c *gin.Context, authMW *middleware.AuthMiddleware, rbac *
 		}
 		// 仅在形如 keyID:secret 的凭证上尝试 API Key 校验
 		if rbac != nil && strings.Contains(token, ":") {
-			if identity, err := rbac.ValidateAPIKey(token); err == nil {
+			if identity, err := rbac.ValidateAPIKey(token, utils.GetRealIP(c.Request)); err == nil {
 				c.Set(userIDContextKey, identity.UserID)
 				c.Set(authTypeContextKey, AuthModeAPIKey)
 				c.Set(scopesContextKey, splitScopes(identity.Scopes))

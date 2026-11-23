@@ -20,11 +20,15 @@ import (
 // ErrInvalidAllowedPaths 允许路径配置非法（客户端错误）
 var ErrInvalidAllowedPaths = errors.New("允许路径配置非法")
 
+// ErrInvalidAllowedIPs 来源 IP 限制配置非法（客户端错误）
+var ErrInvalidAllowedIPs = errors.New("来源 IP 配置非法")
+
 // apiKeyCacheEntry 一次成功的 API Key 校验结果缓存
 type apiKeyCacheEntry struct {
 	userID       uint
 	scopes       string
 	allowedPaths string
+	allowedIPs   string
 	at           time.Time
 }
 
@@ -33,6 +37,7 @@ type ApiKeyIdentity struct {
 	UserID       uint
 	Scopes       string
 	AllowedPaths string // 换行分隔的允许路径；空表示所有路径
+	AllowedIPs   string // 换行分隔的允许来源 IP/CIDR；空表示不限制来源
 }
 
 // ApiKeyService API Key 管理服务
@@ -68,6 +73,7 @@ type CreateApiKeyRequest struct {
 	UserID       uint   `json:"user_id" binding:"required"`
 	Scopes       string `json:"scopes"`
 	AllowedPaths string `json:"allowed_paths"` // 允许操作的公开目录路径（换行/逗号分隔，空或 * 表示所有）
+	AllowedIPs   string `json:"allowed_ips"`   // 允许调用的来源 IP / CIDR（换行/逗号分隔，空或 * 表示不限制）
 	ExpiresIn    int    `json:"expires_in"`    // 过期时间（秒），0 表示永不过期
 }
 
@@ -112,6 +118,12 @@ func (s *ApiKeyService) CreateApiKey(req CreateApiKeyRequest) (*CreateApiKeyResp
 		return nil, fmt.Errorf("%w: %v", ErrInvalidAllowedPaths, err)
 	}
 
+	// 规范化来源 IP 限制：空 / * 表示不限制；非法 IP 直接拒绝。
+	allowedIPs, err := models.NormalizeAllowedIPs(req.AllowedIPs)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidAllowedIPs, err)
+	}
+
 	apiKey := models.ApiKey{
 		KeyID:        keyID,
 		ApiKey:       hashedKey,
@@ -119,6 +131,7 @@ func (s *ApiKeyService) CreateApiKey(req CreateApiKeyRequest) (*CreateApiKeyResp
 		UserID:       req.UserID,
 		Scopes:       scopes,
 		AllowedPaths: allowedPaths,
+		AllowedIPs:   allowedIPs,
 		Status:       "active",
 		ExpiresAt:    expiresAt,
 	}
@@ -129,7 +142,7 @@ func (s *ApiKeyService) CreateApiKey(req CreateApiKeyRequest) (*CreateApiKeyResp
 	}
 
 	utils.Info("创建 API Key 成功", utils.String("name", req.Name), utils.String("key_id", keyID), utils.Int("user_id", int(req.UserID)),
-		utils.String("scopes", scopes), utils.String("allowed_paths", allowedPaths))
+		utils.String("scopes", scopes), utils.String("allowed_paths", allowedPaths), utils.String("allowed_ips", allowedIPs))
 	return &CreateApiKeyResponse{
 		ApiKey: apiKey,
 		RawKey: fmt.Sprintf("%s:%s", keyID, rawKey), // keyID:rawKey 格式
@@ -161,8 +174,9 @@ func normalizeScopes(scopes string) (string, error) {
 	return strings.Join(out, ","), nil
 }
 
-// ValidateApiKey 验证 API Key 并返回身份信息（用户、scope、允许路径）
-func (s *ApiKeyService) ValidateApiKey(rawKey string) (*ApiKeyIdentity, error) {
+// ValidateApiKey 验证 API Key 并返回身份信息（用户、scope、允许路径）。
+// clientIP 为请求来源 IP；Key 配置了来源限制时，不匹配即返回错误（fail-closed）。
+func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity, error) {
 	// 格式: keyID:rawSecret (keyID 为 8 字符 hex，rawSecret 为 64 字符 hex，加上冒号共 73 字符)
 	if len(rawKey) < 73 || !strings.Contains(rawKey, ":") {
 		utils.Warn("API Key 认证失败: 无效的格式", utils.String("key_length", fmt.Sprintf("%d", len(rawKey))))
@@ -173,7 +187,11 @@ func (s *ApiKeyService) ValidateApiKey(rawKey string) (*ApiKeyIdentity, error) {
 	s.cacheMu.Lock()
 	if e, ok := s.cache[rawKey]; ok && time.Since(e.at) < s.cacheTTL {
 		s.cacheMu.Unlock()
-		return &ApiKeyIdentity{UserID: e.userID, Scopes: e.scopes, AllowedPaths: e.allowedPaths}, nil
+		if !models.AllowsIP(e.allowedIPs, clientIP) {
+			utils.Warn("API Key 认证失败: 来源 IP 不在允许范围内", utils.String("client_ip", clientIP))
+			return nil, fmt.Errorf("来源 IP 不在允许范围内")
+		}
+		return &ApiKeyIdentity{UserID: e.userID, Scopes: e.scopes, AllowedPaths: e.allowedPaths, AllowedIPs: e.allowedIPs}, nil
 	}
 	s.cacheMu.Unlock()
 
@@ -205,6 +223,13 @@ func (s *ApiKeyService) ValidateApiKey(rawKey string) (*ApiKeyIdentity, error) {
 		return nil, fmt.Errorf("API Key 无效")
 	}
 
+	// 校验来源 IP：Key 配置了限制时，来源不匹配直接拒绝（fail-closed）
+	if !models.AllowsIP(key.AllowedIPs, clientIP) {
+		utils.Warn("API Key 认证失败: 来源 IP 不在允许范围内", utils.String("key_id", keyID),
+			utils.String("client_ip", clientIP), utils.String("allowed_ips", key.AllowedIPs))
+		return nil, fmt.Errorf("来源 IP 不在允许范围内")
+	}
+
 	// 更新最后使用时间（节流异步：仅当距上次更新超过 touchTTL 才起协程写库）
 	s.touchMu.Lock()
 	needsTouch := true
@@ -228,12 +253,12 @@ func (s *ApiKeyService) ValidateApiKey(rawKey string) (*ApiKeyIdentity, error) {
 
 	// 缓存成功结果
 	s.cacheMu.Lock()
-	s.cache[rawKey] = apiKeyCacheEntry{userID: key.UserID, scopes: key.Scopes, allowedPaths: key.AllowedPaths, at: utils.Now()}
+	s.cache[rawKey] = apiKeyCacheEntry{userID: key.UserID, scopes: key.Scopes, allowedPaths: key.AllowedPaths, allowedIPs: key.AllowedIPs, at: utils.Now()}
 	s.cacheMu.Unlock()
 
 	utils.Info("API Key 认证成功", utils.String("key_id", keyID), utils.String("scopes", key.Scopes),
-		utils.String("allowed_paths", key.AllowedPaths), utils.Int("user_id", int(key.UserID)))
-	return &ApiKeyIdentity{UserID: key.UserID, Scopes: key.Scopes, AllowedPaths: key.AllowedPaths}, nil
+		utils.String("allowed_paths", key.AllowedPaths), utils.String("allowed_ips", key.AllowedIPs), utils.Int("user_id", int(key.UserID)))
+	return &ApiKeyIdentity{UserID: key.UserID, Scopes: key.Scopes, AllowedPaths: key.AllowedPaths, AllowedIPs: key.AllowedIPs}, nil
 }
 
 // ListApiKeys 分页查询 API Key 列表

@@ -58,7 +58,7 @@
     </el-card>
 
     <!-- 创建 API Key 弹窗 -->
-    <el-dialog v-model="showCreateModal" title="创建 API Key" width="500px">
+    <el-dialog v-model="showCreateModal" title="创建 API Key" width="900px">
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="100px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="createForm.name" :maxlength="128" placeholder="给这个 Key 起个名字" />
@@ -94,6 +94,17 @@
           />
           <div class="field-hint">
             仅约束公开目录操作（列表、搜索、下载、详情、存在性、重复文件、上传、重命名、删除）；配置为目录时包含其所有子路径。
+          </div>
+        </el-form-item>
+        <el-form-item label="允许来源 IP" prop="allowedIPs">
+          <el-input
+            v-model="createForm.allowedIPs"
+            type="textarea"
+            :rows="3"
+            placeholder="每行一个 IP 或网段，如 192.168.1.10 或 10.0.0.0/8；留空或 * 表示不限制来源 IP"
+          />
+          <div class="field-hint">
+            支持单个 IP、IP 段（CIDR）、IPv4/IPv6，换行或逗号分隔；填写后仅允许列表内的来源地址调用该 Key，其余请求将被拒绝。
           </div>
         </el-form-item>
         <el-form-item label="过期时间" prop="expiresIn">
@@ -244,6 +255,7 @@ const createForm = ref({
   name: '',
   scopes: [],
   allowedPaths: '',
+  allowedIPs: '',
   expiresIn: 0
 })
 
@@ -383,6 +395,14 @@ const columns = computed(() => [
     cellRenderer: ({ rowData: row }) => {
       const paths = (row.allowed_paths || '').split('\n').filter(Boolean)
       const text = paths.length ? paths.join(', ') : '所有路径'
+      return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
+    }
+  },
+  {
+    title: '允许来源 IP', key: 'allowed_ips', width: 200,
+    cellRenderer: ({ rowData: row }) => {
+      const ips = (row.allowed_ips || '').split('\n').filter(Boolean)
+      const text = ips.length ? ips.join(', ') : '不限制'
       return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
     }
   },
@@ -547,6 +567,7 @@ async function handleCreate() {
       user_id: currentUserId.value || 1,
       scopes: createForm.value.scopes.join(','),
       allowed_paths: createForm.value.allowedPaths.trim(),
+      allowed_ips: createForm.value.allowedIPs.trim(),
       expires_in: createForm.value.expiresIn
     })
     if (res.success) {
@@ -555,7 +576,7 @@ async function handleCreate() {
       rawKey.value = res.data?.raw_key || ''
       showRawKeyModal.value = true
       loadApiKeys()
-      createForm.value = { name: '', scopes: [], allowedPaths: '', expiresIn: 0 }
+      createForm.value = { name: '', scopes: [], allowedPaths: '', allowedIPs: '', expiresIn: 0 }
     } else {
       ElMessage.error(res.message || '创建失败')
     }

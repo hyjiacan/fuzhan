@@ -201,6 +201,8 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 `ApiKey` 额外包含 `AllowedPaths`（换行分隔的 `/rootName[/sub]` 前缀，空或 `*` 表示所有路径），用于 Open API 公开目录操作的路径授权；校验通过后写入上下文 `auth.ContextAllowedPaths`。
 
+`ApiKey.AllowedIPs`（换行分隔的 IP / CIDR 白名单，裸 IPv4 规范化为 `/32`、IPv6 为 `/128`，空或 `*` 表示不限制来源）为来源 IP 绑定：`ValidateApiKey(rawKey, clientIP)` 在命中缓存与查库两个分支都会调用 `models.AllowsIP`，来源不匹配或无法解析来源 IP 时一律拒绝（fail-closed）。`utils.GetRealIP` 决定来源 IP（仅 `security.trust_proxy` 开启时才信任 `X-Forwarded-For`/`X-Real-IP`）。
+
 ### 6.1 文件索引记录（`file_record.go`，public/temp/private 三表共用字段）
 
 | 字段 | 说明 |

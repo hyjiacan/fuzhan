@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,8 +20,11 @@ type ApiKey struct {
 	Scopes string `gorm:"size:512;not null" json:"scopes"`            // 权限范围（逗号分隔: open_api:reader,open_api:writer）
 	// AllowedPaths 允许操作的公开目录路径（换行分隔的 /rootName[/sub] 前缀）；
 	// 空值或 "*" 表示所有路径。仅对 Open API 的公开目录操作生效。
-	AllowedPaths string     `gorm:"size:4096" json:"allowed_paths"`
-	Status       string     `gorm:"size:20;default:active;index" json:"status"` // active / disabled
+	AllowedPaths string `gorm:"size:4096" json:"allowed_paths"`
+	// AllowedIPs 允许调用该 Key 的客户端 IP / IP 段（换行或逗号分隔，单个 IP 或 CIDR）；
+	// 空值或 "*" 表示不限制来源 IP。
+	AllowedIPs string     `gorm:"size:4096" json:"allowed_ips"`
+	Status     string     `gorm:"size:20;default:active;index" json:"status"` // active / disabled
 	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`                     // 最后使用时间
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`                       // 过期时间（nil 表示永不过期）
 	CreatedAt    time.Time  `json:"created_at"`
@@ -249,6 +253,120 @@ func normalizeAllowedPath(raw string) (string, bool) {
 		return "/", true
 	}
 	return "/" + strings.Join(parts, "/"), true
+}
+
+// NormalizeAllowedIPs 校验并规范化 API Key 的来源 IP 限制配置。
+// 支持换行或逗号分隔的多条 IP / CIDR；空值、"*"、"/" 表示不限制来源 IP。
+// 纯 IPv4 地址统一补足 /32，纯 IPv6 地址补足 /128，便于后续统一按网段匹配。
+func NormalizeAllowedIPs(raw string) (string, error) {
+	entries := splitAllowedIPEntries(raw)
+	if len(entries) == 0 {
+		return "", nil
+	}
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry == "*" || entry == "/" {
+			return "", nil
+		}
+		cidr, ok := normalizeAllowedIP(entry)
+		if !ok {
+			return "", fmt.Errorf("IP 格式非法: %s", entry)
+		}
+		if _, dup := seen[cidr]; dup {
+			continue
+		}
+		seen[cidr] = struct{}{}
+		out = append(out, cidr)
+	}
+	if len(out) == 0 {
+		return "", nil
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// ParseAllowedIPs 解析来源 IP 限制配置并返回网段列表；nil 表示不限制来源 IP。
+// 传入值应已由 NormalizeAllowedIPs 规范化，非法条目在此静默忽略。
+func ParseAllowedIPs(raw string) []*net.IPNet {
+	entries := splitAllowedIPEntries(raw)
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]*net.IPNet, 0, len(entries))
+	for _, entry := range entries {
+		if entry == "*" || entry == "/" {
+			return nil
+		}
+		cidr, ok := normalizeAllowedIP(entry)
+		if !ok {
+			continue
+		}
+		if _, ipNet, err := net.ParseCIDR(cidr); err == nil {
+			out = append(out, ipNet)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// AllowsIP 判断客户端 IP 是否在允许范围内；未配置来源限制时始终允许。
+// clientIP 为空或非法时，只要配置了限制即拒绝（fail-closed）。
+func AllowsIP(raw, clientIP string) bool {
+	nets := ParseAllowedIPs(raw)
+	if len(nets) == 0 {
+		return true
+	}
+	ip := net.ParseIP(strings.TrimSpace(clientIP))
+	if ip == nil {
+		return false
+	}
+	for _, ipNet := range nets {
+		if ipNet.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// splitAllowedIPEntries 拆分来源 IP 配置（换行或逗号分隔，去空白，忽略空项）。
+func splitAllowedIPEntries(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	})
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if v := strings.TrimSpace(f); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// normalizeAllowedIP 把单条配置规范化为 CIDR：支持裸 IP（补全 /32 或 /128）与 CIDR。
+// 非法时返回 ok=false。
+func normalizeAllowedIP(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	if strings.Contains(raw, "/") {
+		_, ipNet, err := net.ParseCIDR(raw)
+		if err != nil {
+			return "", false
+		}
+		return ipNet.String(), true
+	}
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		return "", false
+	}
+	bits := 32
+	if ip.To4() == nil {
+		bits = 128
+	}
+	return fmt.Sprintf("%s/%d", ip.String(), bits), true
 }
 
 // OAuthClient OAuth 2.0 客户端注册
