@@ -395,7 +395,16 @@ export function useUploadQueue({
   )
 
   const uploadSingleFile = async (queueItem) => {
-    const { file, name, size, uploadId: savedUploadId, rootName: itemRootName, uploadDir: itemUploadDir } = queueItem
+    const { file, name, size, uploadId: savedUploadId } = queueItem
+    // 未创建会话的条目使用当前表单中的上传目录（用户可能在入队后修改了路径框）；
+    // 已创建会话的条目沿用创建会话时的路径，避免续传落到其它目录
+    const itemRootName = savedUploadId ? queueItem.rootName : form.rootName
+    const itemUploadDir = savedUploadId ? queueItem.uploadDir : form.uploadDir
+    if (!savedUploadId) {
+      queueItem.rootName = itemRootName
+      queueItem.uploadDir = itemUploadDir
+      queueItem.uploadDirPath = itemUploadDir
+    }
     const createSessionUrl = getApiUrl('createSession')
     const isPrivate = createSessionUrl?.includes('/private/')
 

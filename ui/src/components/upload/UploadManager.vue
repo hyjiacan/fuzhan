@@ -717,26 +717,61 @@ const canStartUpload = computed(() => {
   return uploadQueue.value.some(item => item.status === 'pending')
 })
 
-// 关闭保护：本地上传有活跃任务时需确认；URL 上传任务已入后端队列，关闭后继续执行
+// 关闭保护：上传中需确认；队列中还有未发起上传的文件时，关闭会清空这些文件，需确认
+const closeDialog = () => {
+  emit('update:modelValue', false)
+  emit('close')
+}
+
+// 未发起上传（尚未创建上传会话）的条目数量
+const unstartedCount = computed(() =>
+  uploadQueue.value.filter(item => !item.uploadId && item.status !== 'completed').length
+)
+
+// 清空队列中未发起上传的文件（已创建会话的条目会落 localStorage，续传时恢复）
+const clearUnstartedItems = () => {
+  for (let i = uploadQueue.value.length - 1; i >= 0; i--) {
+    const item = uploadQueue.value[i]
+    if (!item.uploadId && item.status !== 'completed') {
+      uploadQueue.value.splice(i, 1)
+    }
+  }
+  emit('upload-change', uploadQueue.value.length)
+}
+
 const requestClose = () => {
   if (hasActiveUploads.value) {
-    ElMessageBox.confirm('有文件正在上传，关闭弹框将中断所有上传。是否确认关闭？', '上传进行中', {
+    const extra = unstartedCount.value > 0 ? `，队列中 ${unstartedCount.value} 个未上传的文件也将被清空` : ''
+    ElMessageBox.confirm(`有文件正在上传，关闭弹框将中断所有上传${extra}。是否确认关闭？`, '上传进行中', {
       confirmButtonText: '确认关闭',
       cancelButtonText: '继续上传',
       type: 'warning'
     }).then(() => {
-      emit('update:modelValue', false)
-      emit('close')
+      clearUnstartedItems()
+      closeDialog()
+    }).catch(() => {
+      // 不关闭，保持打开
+    })
+  } else if (unstartedCount.value > 0) {
+    ElMessageBox.confirm(
+      `上传队列中有 ${unstartedCount.value} 个文件尚未上传，关闭后将清空这些文件。是否确认关闭？`,
+      '关闭上传窗口',
+      {
+        confirmButtonText: '清空并关闭',
+        cancelButtonText: '继续编辑',
+        type: 'warning'
+      }
+    ).then(() => {
+      clearUnstartedItems()
+      closeDialog()
     }).catch(() => {
       // 不关闭，保持打开
     })
   } else if (urlHasActive.value) {
     ElMessage.info('URL 上传在后台继续执行，您可以在通知中查看进度', { duration: 4000 })
-    emit('update:modelValue', false)
-    emit('close')
+    closeDialog()
   } else {
-    emit('update:modelValue', false)
-    emit('close')
+    closeDialog()
   }
 }
 
