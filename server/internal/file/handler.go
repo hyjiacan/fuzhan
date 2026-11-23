@@ -121,7 +121,7 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 	parts := strings.SplitN(path, "/", 2)
 	rootName := parts[0]
 	if _, exists := appconfig.RootNames[rootName]; !exists {
-		utils.HandleBadRequest(c, "指定的目录不存在: "+rootName, nil)
+		utils.HandleNotFound(c, "指定的目录不存在: "+rootName)
 		return
 	}
 
@@ -156,7 +156,7 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 				rootName, prefix, models.FileStatusActive).
 			Count(&count)
 		if count == 0 {
-			utils.HandleBadRequest(c, "指定的目录不存在: "+rootName+"/"+prefix, nil)
+			utils.HandleNotFound(c, "指定的目录不存在: "+rootName+"/"+prefix)
 			return
 		}
 		// 有索引记录但无子项，返回空列表
