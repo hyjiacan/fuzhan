@@ -10,6 +10,9 @@
           <el-input ref="searchInputRef" v-model="searchQuery" :maxlength="200" placeholder="搜索文件..."
             class="search-input" clearable name="search-query" @keydown.enter="searchFiles" />
           <el-button @click="handleRefresh" :loading="loading">刷新</el-button>
+          <el-button v-if="checkedRowKeys.length > 0" @click="openBatchMoveModal">
+            移动选中 ({{ checkedRowKeys.length }})
+          </el-button>
           <el-button v-if="checkedRowKeys.length > 0" type="danger" @click="handleBatchDelete">
             删除选中 ({{ checkedRowKeys.length }})
           </el-button>
@@ -91,6 +94,30 @@
         <el-space>
           <el-button @click="moveModalVisible = false">取消</el-button>
           <el-button type="primary" :loading="moving" @click="handleMove">确定</el-button>
+        </el-space>
+      </template>
+    </el-dialog>
+
+    <!-- 批量移动对话框：将选中的文件移动到同一子目录 -->
+    <el-dialog v-model="batchMoveModalVisible" title="批量移动文件" :width="moveDialogWidth">
+      <el-form label-width="100px">
+        <el-form-item label="已选文件">
+          <span>
+            共 {{ checkedRowKeys.length }} 项，可移动文件 {{ selectedFileCount }} 个
+            <template v-if="selectedDirCount > 0">（{{ selectedDirCount }} 个目录不支持移动，将被忽略）</template>
+          </span>
+        </el-form-item>
+        <el-form-item label="目标目录">
+          <el-input v-model="batchMoveSubPath" :maxlength="1024" placeholder="输入目标子目录（相对各文件所属根目录），留空表示根目录" />
+          <div class="help-text">
+            <p>文件保持所属根目录与文件名不变，如 <code>subdir</code> 或 <code>a/b</code>；目标目录已存在同名文件时将移动失败。</p>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-space>
+          <el-button @click="batchMoveModalVisible = false">取消</el-button>
+          <el-button type="primary" :loading="batchMoving" @click="handleBatchMove">确定移动</el-button>
         </el-space>
       </template>
     </el-dialog>
@@ -302,6 +329,8 @@ const { searchQuery, searchInputRef, isSearching, searchCompleted, searchResultC
 const {
   scanning, scanProgress, handleScan,
   moveModalVisible, targetRootName, targetSubPath, moving, moveDialogWidth, handleMove,
+  selectedFileCount, selectedDirCount,
+  batchMoveModalVisible, batchMoveSubPath, batchMoving, openBatchMoveModal, handleBatchMove,
   previewDialogVisible, previewFileData, downloadFile,
   handleBatchDelete
 } = actions

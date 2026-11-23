@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { AdminApi, IndexApi } from '@/api'
 import { PathUtils } from '@/utils'
@@ -120,6 +120,82 @@ export const useFileActions = ({
     }
   }
 
+  // ============ 批量移动 ============
+  // 勾选基于当前显示列表（搜索时为搜索结果）
+  const selectedRows = computed(() =>
+    displayList.value.filter(f => checkedRowKeys.value.includes(f.path))
+  )
+  const selectedFileCount = computed(() => selectedRows.value.filter(f => !isDir(f)).length)
+  const selectedDirCount = computed(() => selectedRows.value.filter(f => isDir(f)).length)
+
+  const batchMoveModalVisible = ref(false)
+  const batchMoveSubPath = ref('')
+  const batchMoving = ref(false)
+
+  // 打开批量移动：仅文件可移动（后端 MoveFile 不支持目录）
+  const openBatchMoveModal = () => {
+    if (selectedFileCount.value === 0) {
+      ElMessage.warning('请选择要移动的文件（目录暂不支持移动）')
+      return
+    }
+    // 预填当前目录相对根目录的子路径（currentPath 形如 rootName/sub/dir）
+    const parts = (currentPath.value || '').split('/').filter(Boolean)
+    batchMoveSubPath.value = parts.length > 1 ? parts.slice(1).join('/') : ''
+    batchMoveModalVisible.value = true
+  }
+
+  const handleBatchMove = async () => {
+    const files = selectedRows.value.filter(f => !isDir(f))
+    if (files.length === 0) return
+    const sub = batchMoveSubPath.value.trim().replace(/^\/+/, '').replace(/\/+$/, '')
+    if (sub.includes('..')) {
+      ElMessage.error('目标路径无效，不能包含 ..')
+      return
+    }
+
+    batchMoving.value = true
+    let successCount = 0
+    let skippedCount = 0
+    const failures = []
+    try {
+      for (const file of files) {
+        const rootName = file.root_name || (file.path || '').split('/').filter(Boolean)[0] || ''
+        if (!rootName) {
+          failures.push(`${file.name}: 无法确定根目录`)
+          continue
+        }
+        const target = [rootName, sub, file.name].filter(Boolean).join('/')
+        // 已在目标目录，无需移动
+        if (target === file.path) {
+          skippedCount++
+          continue
+        }
+        try {
+          const data = await AdminApi.move(file.path, target)
+          if (data.success) {
+            successCount++
+          } else {
+            failures.push(`${file.name}: ${data.message || '移动失败'}`)
+          }
+        } catch (e) {
+          failures.push(`${file.name}: ${formatErrorMessage(e, '移动失败')}`)
+        }
+      }
+
+      if (failures.length === 0) {
+        const skippedText = skippedCount > 0 ? `，${skippedCount} 个已在目标目录` : ''
+        ElMessage.success(`已移动 ${successCount} 个文件${skippedText}`)
+      } else {
+        ElMessage.error(`${failures.length} 个文件移动失败：${failures.join('；')}`)
+      }
+      batchMoveModalVisible.value = false
+      checkedRowKeys.value = []
+      loadCurrentDir()
+    } finally {
+      batchMoving.value = false
+    }
+  }
+
   // ============ 预览/下载 ============
   const previewDialogVisible = ref(false)
   const previewFileData = ref({})
@@ -223,6 +299,8 @@ export const useFileActions = ({
     scanning, scanProgress, loadScanProgress, startPollProgress, stopPollProgress, handleScan,
     moveModalVisible, targetRootName, targetSubPath, moving, moveDialogWidth,
     updateMoveDialogWidth, openMoveModal, handleMove,
+    selectedFileCount, selectedDirCount,
+    batchMoveModalVisible, batchMoveSubPath, batchMoving, openBatchMoveModal, handleBatchMove,
     previewDialogVisible, previewFileData, adminDownloadHref, previewFile, downloadFile,
     deleting, handleDelete, handleBatchDelete
   }
