@@ -113,6 +113,34 @@
                     <p class="cli-install">在支持 WebDAV 的客户端（Windows 资源管理器「映射网络驱动器」、macOS Finder、RaiDrive 等）中填写以上地址即可挂载。</p>
                   </div>
                 </el-tab-pane>
+              <el-tab-pane v-if="mcpEnabled" label="MCP" name="mcp">
+                  <div class="tab-scroll">
+                    <h4>端点</h4>
+                    <ul>
+                      <li>服务地址：<code>{{ mcpEndpoint }}</code>（仅支持 streamable-HTTP）</li>
+                      <li>凭证：完全复用 Open API —— 管理后台创建的 API Key，或登录后的 Web 会话 JWT；<strong>不支持匿名访问</strong></li>
+                      <li>权限：API Key 的 scope 与允许路径与 Open API 一致；越权操作返回权限不足</li>
+                    </ul>
+                    <h4>客户端配置</h4>
+                    <p class="cli-install">在 AI 客户端的 MCP 配置中（如 Trae 用户级 <code>mcp.json</code>）加入：</p>
+                    <pre><code>{{ mcpConfigSnippet }}</code></pre>
+                    <h4>可用工具（25 个）</h4>
+                    <ul>
+                      <li><strong>文件操作</strong>：<code>files_list</code>、<code>files_search</code>、<code>files_info</code>、<code>files_exists</code>、<code>files_duplicates</code>、<code>files_rename</code>、<code>files_delete</code></li>
+                      <li><strong>批量整理</strong>：<code>files_export</code>、<code>files_stats</code>、<code>files_batch_move</code>、<code>files_batch_delete</code>、<code>files_batch_notes</code></li>
+                      <li><strong>程序管理</strong>：<code>admin_*</code>（系统统计、索引扫描、用户与任务、API Key 管理）</li>
+                      <li><strong>接入支持</strong>：<code>openapi_spec</code>、<code>openapi_scopes</code>、<code>openapi_integration_guide</code></li>
+                    </ul>
+                    <h4>说明</h4>
+                    <ul>
+                      <li>批量移动 / 删除默认 <code>dry_run=true</code>，只返回执行计划；确认后传 <code>dry_run=false</code> 才会真正落盘</li>
+                      <li>批量写单批最多 500 条，逐条独立成功或失败；分类建议通过目录结构（批量移动）体现</li>
+                      <li>批量写备注需要 scope <code>open_api:files:notes</code>（<code>writer</code> 及以上默认包含）</li>
+                      <li><code>admin_*</code> 工具要求管理员 Web 会话，API Key 无法授予该权限</li>
+                      <li>文件上传与二进制下载无法通过 MCP 传输，请直接调用 Open API</li>
+                    </ul>
+                  </div>
+                </el-tab-pane>
             </el-tabs>
           </div>
           <template #footer>
@@ -185,6 +213,18 @@ const ftpPort = computed(() => store.state.config.ftpPort || 2121)
 const anonymousUsername = computed(() => store.state.config.anonymousUsername || 'public')
 const serverHost = computed(() => window.location.hostname || 'localhost')
 const webdavUrl = computed(() => `${window.location.origin}/webdav`)
+
+// MCP：端点与客户端配置片段（仅在 MCP 开启时展示帮助 tab）
+const mcpEnabled = computed(() => store.state.config.mcpEnabled)
+const mcpEndpoint = computed(() => `${window.location.origin}/api/v1/mcp`)
+const mcpConfigSnippet = computed(() => JSON.stringify({
+  mcpServers: {
+    fuzhan: {
+      url: mcpEndpoint.value,
+      headers: { Authorization: 'Bearer <keyId>:<secret>' }
+    }
+  }
+}, null, 2))
 
 const showUploadStatus = ref(false)
 

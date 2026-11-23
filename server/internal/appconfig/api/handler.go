@@ -132,6 +132,10 @@ func (h *Handler) GetRuntimeConfig(c *gin.Context) {
 		"open_api": gin.H{
 			"enabled": currentConfig.OpenAPI.Enabled,
 		},
+		// MCP 仅暴露开关：客户端接入地址、鉴权方式等均由 Open API 配置决定
+		"mcp": gin.H{
+			"enabled": currentConfig.MCP.Enabled,
+		},
 		// 文件名检索建议开关：分词关闭时前端不应再请求自动补全/纠错/相关词
 		"search": gin.H{
 			"suggest_enabled": currentConfig.Index.EffectiveIndexSegmenter() != appconfig.SegmenterOff,

@@ -904,6 +904,7 @@ const doSaveSettings = async () => {
             ftpPort: optionsRes.data.ftp?.port ?? null,
             webdavEnabled: optionsRes.data.webdav?.enabled ?? false,
             openApiEnabled: optionsRes.data.open_api?.enabled ?? false,
+            mcpEnabled: optionsRes.data.mcp?.enabled ?? false,
             searchSuggestEnabled: optionsRes.data.search?.suggest_enabled ?? true,
             urlUploadEnabled: optionsRes.data.upload?.url_upload?.enabled ?? false,
             allowRegistration: optionsRes.data.account?.allow_registration ?? false,

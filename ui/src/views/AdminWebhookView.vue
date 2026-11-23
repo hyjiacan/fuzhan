@@ -406,6 +406,7 @@ const refreshStoreOptions = async () => {
         ftpPort: optionsRes.data.ftp?.port ?? null,
         webdavEnabled: optionsRes.data.webdav?.enabled ?? false,
         openApiEnabled: optionsRes.data.open_api?.enabled ?? false,
+        mcpEnabled: optionsRes.data.mcp?.enabled ?? false,
         allowRegistration: optionsRes.data.account?.allow_registration ?? false,
         requireLogin: optionsRes.data.account?.require_login ?? false,
         captchaMode: optionsRes.data.account?.captcha?.mode ?? 'disabled',

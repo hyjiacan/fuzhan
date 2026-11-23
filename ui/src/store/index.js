@@ -31,6 +31,8 @@ const state = reactive({
     ftpPort: null,
     webdavEnabled: false,
     openApiEnabled: false,
+    // MCP 服务开关（仅影响帮助入口展示；端点鉴权全部复用 Open API）
+    mcpEnabled: false,
     searchSuggestEnabled: true,
     // URL 上传总开关（关闭时上传面板不显示「从 URL 上传」）
     urlUploadEnabled: false,
