@@ -760,6 +760,17 @@ watch(
   flex-wrap: nowrap;
 }
 
+// 操作下拉菜单中的危险项（弹层挂载到 body，不能依赖 scoped 选择器）
+.row-action-dropdown-item--danger {
+  color: @error-color;
+
+  &:not(.is-disabled):focus,
+  &:not(.is-disabled):hover {
+    color: @error-color;
+    background-color: fade(@error-color, 10%);
+  }
+}
+
 // 无 href 的自定义目录链接/路径段：鼠标手型，键盘焦点环交给全局 :focus-visible
 .file-link:not([href]),
 .path-segment {

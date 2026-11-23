@@ -1,5 +1,5 @@
 import { h } from 'vue'
-import { ElButton } from 'element-plus'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { NumberUtils, TimeUtils, PathUtils } from '@/utils'
 import { downloadWithTicket, TicketMode } from '@/utils/download'
 import { keyNav } from '@/utils/a11y'
@@ -178,29 +178,47 @@ export function createColumns(ctx) {
       }, () => h('span', { class: 'notes-text' }, row.notes || '添加备注'))
     },
     {
-      title: '操作', key: 'actions', width: 230,
+      title: '操作', key: 'actions', width: 200,
       cellRenderer: ({ rowData: row }) => {
-        const buttons = []
         const dir = isDir(row)
-        // 目录仅支持删除（后端不支持重命名/移动目录）
+        // 默认只展示依赖操作；其余有权限的操作收进「更多」下拉菜单
+        const extraActions = []
         if (!dir && row.can_rename) {
-          buttons.push(h(ElButton, { size: 'small', link: true, onClick: () => openRenameModal(row) }, () => '重命名'))
+          extraActions.push({ label: '重命名', onClick: () => openRenameModal(row) })
         }
         if (!dir && row.can_move) {
-          buttons.push(h(ElButton, { size: 'small', link: true, onClick: () => openMoveModal(row) }, () => '移动'))
+          extraActions.push({ label: '移动', onClick: () => openMoveModal(row) })
         }
         if (row.can_delete) {
-          buttons.push(h(ElButton, {
-            size: 'small', link: true, type: 'danger', onClick: () => handleDeleteRow(row)
-          }, () => '删除'))
+          extraActions.push({ label: '删除', danger: true, onClick: () => handleDeleteRow(row) })
         }
+
+        const children = []
         if (!dir) {
           const count = row.dependency_count || 0
-          buttons.push(h(ElButton, { size: 'small', link: true, onClick: () => openDepTree(row) },
+          children.push(h(ElButton, { size: 'small', link: true, onClick: () => openDepTree(row) },
             () => (count > 0 ? `依赖 (${count})` : '依赖')))
         }
-        if (buttons.length === 0) return null
-        return h('div', { class: 'row-actions' }, buttons)
+        if (extraActions.length > 0) {
+          const handlers = {}
+          const items = extraActions.map((action, index) => {
+            const command = String(index)
+            handlers[command] = action
+            return h(ElDropdownItem, {
+              command,
+              class: action.danger ? 'row-action-dropdown-item--danger' : ''
+            }, () => action.label)
+          })
+          children.push(h(ElDropdown, {
+            trigger: 'click',
+            onCommand: (command) => handlers[command]?.onClick()
+          }, {
+            default: () => h(ElButton, { size: 'small', link: true }, () => '更多'),
+            dropdown: () => h(ElDropdownMenu, null, () => items)
+          }))
+        }
+        if (children.length === 0) return null
+        return h('div', { class: 'row-actions' }, children)
       }
     }
   ]
