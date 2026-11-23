@@ -2,6 +2,8 @@ import { reactive, readonly } from 'vue'
 import { useToast } from '@/composables/useToast'
 import { FileApi, AdminApi, SearchApi, AuthApi } from '@/api'
 import { compareFileNames } from '@/utils'
+import { ErrorCode } from '@/utils/error'
+import router from '@/router'
 
 // 检查是否有保存的登录状态（登录凭证由后端 HttpOnly Cookie 承载，
 // 本地 token/uuid/username 仅作为界面登录态的标志，供 isLoggedIn 等判断）
@@ -275,31 +277,44 @@ const actions = {
       // 转换路径格式：空或 "/" 转为空传给 API，API 会列出所有根目录
       const apiPath = path === '/' ? '' : path
 
-      const result = await FileApi.list(apiPath)
+      // 错误提示由下方 catch 统一给出，跳过全局提示避免重复
+      const result = await FileApi.list(apiPath, { skipGlobalError: true })
 
       if (result.success && result.data) {
         mutations.setFileList(result.data)
         mutations.setCurrentPath(path)
         mutations.clearMessage()
+
+        // 面包屑只在加载成功后更新，避免把不存在的目录显示成有效路径
+        if (path === '' || path === '/') {
+          mutations.setBreadcrumb([{ name: '文件', path: '/' }])
+        } else {
+          // 构建面包屑：文件 > 一级 > 二级 > ... > 当前目录
+          const parts = path.replace(/^\//, '').split('/')
+          const breadcrumbItems = [{ name: '文件', path: '/' }]
+          for (let i = 0; i < parts.length; i++) {
+            const itemPath = '/' + parts.slice(0, i + 1).join('/')
+            breadcrumbItems.push({ name: parts[i], path: itemPath })
+          }
+          mutations.setBreadcrumb(breadcrumbItems)
+        }
       } else {
         toast.error(result.message || '加载文件列表失败')
       }
-
-      // 更新面包屑
-      if (path === '' || path === '/') {
-        mutations.setBreadcrumb([{ name: '文件', path: '/' }])
-      } else {
-        // 构建面包屑：文件 > 一级 > 二级 > ... > 当前目录
-        const parts = path.replace(/^\//, '').split('/')
-        const breadcrumbItems = [{ name: '文件', path: '/' }]
-        for (let i = 0; i < parts.length; i++) {
-          const itemPath = '/' + parts.slice(0, i + 1).join('/')
-          breadcrumbItems.push({ name: parts[i], path: itemPath })
-        }
-        mutations.setBreadcrumb(breadcrumbItems)
-      }
     } catch (error) {
-      toast.error('加载文件列表失败')
+      // 目录不存在：明确提示并返回首页，避免停在“目录为空”的假象上。
+      // 用 replace 而非 push，防止浏览器「后退」回到不存在的地址后重复触发。
+      if (error?.code === ErrorCode.NOT_FOUND) {
+        // 根目录本身也不存在时无处可退，只提示不跳转
+        if (path && path !== '/') {
+          toast.error(`目录「${path}」不存在，已返回首页`)
+          router.replace('/files')
+        } else {
+          toast.error('文件列表加载失败：根目录不存在')
+        }
+      } else {
+        toast.error(error?.message || '加载文件列表失败')
+      }
     } finally {
       mutations.setLoading(false)
     }

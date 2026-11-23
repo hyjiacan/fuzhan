@@ -298,8 +298,8 @@ export const ResourceApi = {
 
 // ========== 文件 API ==========
 export const FileApi = {
-  list(path = '') {
-    return request.get(fileUrl('/files/list', path))
+  list(path = '', config = {}) {
+    return request.get(fileUrl('/files/list', path), config)
   },
 
   recent(page = 1, pageSize = 20, action = 'upload') {
