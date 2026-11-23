@@ -133,24 +133,6 @@
         </el-form>
       </el-card>
     </el-col>
-
-    <el-col :span="12" :sm="12" :xs="24" style="margin-bottom: 16px;">
-      <el-card>
-        <template #header><span>MCP 服务</span></template>
-        <el-alert type="info" :show-icon="false" :closable="false" style="margin-bottom: 16px;">
-          <span class="field-hint">MCP 提供 streamable-HTTP 端点 <code>/api/v1/mcp</code>，供 AI 客户端接入文件操作与管理能力。</span>
-        </el-alert>
-        <el-form autocomplete="off" label-width="120px">
-          <el-form-item label="启用 MCP">
-            <el-switch v-model="settings.mcp.enabled" />
-            <div class="field-hint">关闭后端点返回 404，对外表现为接口不存在</div>
-          </el-form-item>
-          <el-form-item label="身份与授权">
-            <span class="field-hint">完全复用 Open API：鉴权方式（auth_mode）、IP 访问控制、频率限制与 API Key scope 均与「访问控制」中的设置一致。</span>
-          </el-form-item>
-        </el-form>
-      </el-card>
-    </el-col>
   </el-row>
 </template>
 

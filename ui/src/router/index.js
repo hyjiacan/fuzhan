@@ -29,6 +29,7 @@ const AdminApiKeyView = () => import(/* webpackChunkName: "views-admin-api-key" 
 const AdminUploadsView = () => import(/* webpackChunkName: "views-admin-uploads" */ '../views/AdminUploadsView.vue')
 const AdminTasksView = () => import(/* webpackChunkName: "views-admin-tasks" */ '../views/AdminTasksView.vue')
 const AdminOpenApiView = () => import(/* webpackChunkName: "views-admin-openapi" */ '../views/AdminOpenApiView.vue')
+const AdminMcpView = () => import(/* webpackChunkName: "views-admin-mcp" */ '../views/AdminMcpView.vue')
 const AdminDuplicatesView = () => import(/* webpackChunkName: "views-admin-duplicates" */ '../views/AdminDuplicatesView.vue')
 const AdminOnlineView = () => import(/* webpackChunkName: "views-admin-online" */ '../views/AdminOnlineView.vue')
 const AdminResourceView = () => import(/* webpackChunkName: "views-admin-resource" */ '../views/AdminResourceView.vue')
@@ -168,6 +169,12 @@ const router = createRouter({
           path: 'openapi',
           name: 'admin-openapi',
           component: AdminOpenApiView
+        },
+        {
+          path: 'mcp',
+          name: 'admin-mcp',
+          component: AdminMcpView,
+          meta: { title: 'AI 集成' }
         },
         {
           path: 'duplicates',

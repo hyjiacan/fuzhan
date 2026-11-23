@@ -493,7 +493,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `/recent` / `/hot` | RecentView / HotView | 最近 / 热门 |
 | `/oauth2/callback` | OAuth2CallbackView | OAuth2 回调 |
 | `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records` |
-| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`security`、`logs`、`api-keys`、`webhook`、`mime`、`settings` |
+| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`security`、`logs`、`api-keys`、`webhook`、`mime`、`settings` |
 
 重定向：`/private → /user/files`、`/settings → /admin/settings`、`/admin/api-keys → /admin/openapi`；末尾 catch-all。
 

@@ -480,7 +480,7 @@ ftp://localhost:2121
 
 服务端内置 MCP（Model Context Protocol）服务，可让 Trae、Claude Desktop 等 AI 客户端直接读写文件、查询索引与管理系统。
 
-- **开关**：系统设置 → 服务 → 「MCP 服务」→ 启用 MCP（对应配置项 `mcp.enabled`，保存后立即生效，无需重启）。
+- **开关与说明**：管理后台 → 「AI 集成」页 → 启用 MCP（对应配置项 `mcp.enabled`，保存后立即生效，无需重启）。该页同时展示接入地址、客户端配置片段、25 个工具清单与使用约束。
 - **端点**：`http://<host>:<port>/api/v1/mcp`，仅支持 streamable-HTTP。
 - **凭证**：完全复用 Open API —— 在管理后台创建 API Key，或直接使用登录后的 Web 会话 JWT；**不支持匿名访问**。
 - **接入示例**（Trae 用户级配置 `%APPDATA%\Trae CN\User\mcp.json`）：
