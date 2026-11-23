@@ -42,7 +42,7 @@ func TestToolsListAndScopeGating(t *testing.T) {
 		t.Fatalf("tools/list 响应不是合法 JSON: %v", err)
 	}
 	// 三组工具都应可见：文件操作、程序管理、Open API 接入
-	for _, name := range []string{"files_list", "files_delete", "admin_system_stats", "admin_api_key_create", "openapi_spec", "openapi_scopes", "openapi_integration_guide"} {
+	for _, name := range []string{"files_list", "files_delete", "files_export", "files_stats", "files_batch_move", "files_batch_delete", "files_batch_notes", "admin_system_stats", "admin_api_key_create", "openapi_spec", "openapi_scopes", "openapi_integration_guide"} {
 		if !strings.Contains(w.Body.String(), name) {
 			t.Fatalf("tools/list 缺少工具 %s: %s", name, w.Body.String())
 		}

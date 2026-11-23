@@ -47,6 +47,7 @@ const (
 	ScopeFilesDelete     = "open_api:files:delete"
 	ScopeFilesDeleteDir  = "open_api:files:delete_dir"
 	ScopeFilesRename     = "open_api:files:rename"
+	ScopeFilesNotes      = "open_api:files:notes"
 )
 
 // ScopeCatalogItem 一项可授予的 OpenAPI 接口权限
@@ -68,7 +69,8 @@ func OpenAPIScopeCatalog() []ScopeCatalogItem {
 		{ScopeFilesOverwrite, "覆盖已有文件", "文件操作"},
 		{ScopeFilesDelete, "删除文件", "文件操作"},
 		{ScopeFilesDeleteDir, "删除目录（递归删除目录及其内容）", "文件操作"},
-		{ScopeFilesRename, "重命名/移动文件", "文件操作"},
+		{ScopeFilesRename, "重命名/移动文件（含批量移动）", "文件操作"},
+		{ScopeFilesNotes, "写入文件备注（含批量备注）", "文件操作"},
 	}
 }
 
@@ -86,17 +88,19 @@ func IsGrantableScope(scope string) bool {
 }
 
 // scopeHierarchy 定义 scope 的层级关系（包含关系）；兼容 reader/writer 授予全部读取类权限，
-// 上传、覆盖、删除、重命名属于写入能力，仅 writer/admin 覆盖。
+// 上传、覆盖、删除、重命名、备注属于写入能力，仅 writer/admin 覆盖。
 var scopeHierarchy = map[string][]string{
 	ScopeOpenAPIAdmin: {
 		ScopeOpenAPIReader, ScopeOpenAPIWriter, ScopeOpenAPIAdmin,
 		ScopeFilesDuplicates, ScopeFilesInfo, ScopeFilesExists,
 		ScopeFilesUpload, ScopeFilesOverwrite, ScopeFilesDelete, ScopeFilesDeleteDir, ScopeFilesRename,
+		ScopeFilesNotes,
 	},
 	ScopeOpenAPIWriter: {
 		ScopeOpenAPIReader, ScopeOpenAPIWriter,
 		ScopeFilesDuplicates, ScopeFilesInfo, ScopeFilesExists,
 		ScopeFilesUpload, ScopeFilesOverwrite, ScopeFilesDelete, ScopeFilesDeleteDir, ScopeFilesRename,
+		ScopeFilesNotes,
 	},
 	ScopeOpenAPIReader: {
 		ScopeOpenAPIReader, ScopeFilesDuplicates, ScopeFilesInfo, ScopeFilesExists,

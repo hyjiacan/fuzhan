@@ -628,12 +628,16 @@ Content-Type: application/json
 - Trae 侧的 HTTP 条目只需 `url`，**不要**额外写 `type` 字段（其 schema 为 `additionalProperties: false`，有 `url` 即判定为 HTTP 传输）。
 - Trae 用户级配置文件：`%APPDATA%\Trae CN\User\mcp.json`；工作区级 `.trae/mcp.json` 需开启 `trae.mcp.enableWorkspaceMcp`。
 
-### 工具清单（20 个）
+### 工具清单（25 个）
 
 | 分组 | 工具 | 所需权限 |
 |------|------|----------|
 | 文件操作 | `files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates` | 对应 `open_api:files:*` 读类 scope |
 | 文件操作 | `files_rename`、`files_delete` | 对应写类 / 删除类 scope |
+| 批量能力 | `files_export`、`files_stats`（只读） | `open_api:reader`（兼容 `writer`） |
+| 批量能力 | `files_batch_move` | `open_api:files:rename` |
+| 批量能力 | `files_batch_delete` | `open_api:files:delete` / `open_api:files:delete_dir`（按目标类型） |
+| 批量能力 | `files_batch_notes` | `open_api:files:notes` |
 | 程序管理 | `admin_system_stats`、`admin_index_scan`、`admin_list_users`、`admin_list_tasks`、`admin_get_task`、`admin_cancel_task` | 管理员 Web 会话（`role=admin`） |
 | 程序管理 | `admin_api_key_list`、`admin_api_key_create`、`admin_api_key_set_status`、`admin_api_key_delete` | 管理员 Web 会话（`open_api:admin` 不可授予 API Key） |
 | 接入支持 | `openapi_spec`（按 `path_prefix` 裁剪）、`openapi_scopes`、`openapi_integration_guide` | 任意有效凭证 |
@@ -641,6 +645,22 @@ Content-Type: application/json
 - 工具在进程内通过 `openapi.InvokeHandler` 复用既有 handler，不产生额外 HTTP 往返，scope 与允许路径校验与 Open API 完全一致。
 - API Key 无法调用 `admin_*` 工具（`open_api:admin` 不可授予 Key），需用管理员 Web 会话的 JWT。
 - 文件上传与二进制下载**不**提供 MCP 工具（大文件与流式内容不适合 JSON-RPC）。
+
+### 批量能力（整理与分类）
+
+AI 客户端可用「只读导出 → 局部统计 → 预览 → 执行」的流程重组目录，不需要读取文件内容，也不引入额外的分类字段（分类通过目录结构表达）。
+
+| Open API 路由 | 说明 | 关键约束 |
+|---|---|---|
+| `GET /api/v1/open/files/export` | 一次性返回目录下全部后代元数据（含备注、下载次数），不分页 | 默认 5000 条、最多 50000 条，超出置 `truncated=true` |
+| `GET /api/v1/open/files/stats` | 对象/文件/目录数量、总大小、扩展名分布、最大与最近文件 | 扩展名分布最多 200000 行扫描、前 50 项分组 |
+| `POST /api/v1/open/files/batch/move` | 批量移动到同一目标目录（保持文件名） | 单批 ≤500，逐条独立成败；`dry_run` 默认 `true` |
+| `POST /api/v1/open/files/batch/delete` | 批量删除文件/目录（目录递归） | 单批 ≤500；`dry_run` 默认 `true`，目录额外返回 `child_count` |
+| `POST /api/v1/open/files/batch/notes` | 批量写备注（可用作分类标签） | 单批 ≤500；`mode=replace/append`，备注 ≤4096 字符 |
+
+- 所有批量接口的路径都受 API Key `allowed_paths` 约束，越界条目单独失败而不中断整批。
+- 批量写接口**不做整体事务**：单条失败只体现在该条的 `ok=false` / `error` 中，其余条目照常执行。
+- 删除走服务层真实删除（无回收站），因此默认 `dry_run=true`，需显式传 `dry_run=false` 才执行。
 
 ---
 

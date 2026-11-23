@@ -160,6 +160,13 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 		// 文件删除 API（需认证）：删除文件需 open_api:files:delete，删除目录需 open_api:files:delete_dir；
 		// 路由层只做「二者具备其一」的粗粒度拦截，具体类型由 handler stat 目标后精确校验。
 		openAPI.DELETE("/files", openapi.RequireAnyScope(rt.rbacService, models.ScopeFilesDelete, models.ScopeFilesDeleteDir), rt.openAPIHandler.DeleteFile)
+		// 批量只读：全量元数据导出与目录统计（读取类权限；路径范围受 API Key allowed_paths 约束）
+		openAPI.GET("/files/export", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.ExportFiles)
+		openAPI.GET("/files/stats", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.StatsFiles)
+		// 批量写：移动 / 删除 / 备注，均支持 dry_run 预览；单批最多 500 条，逐条独立成败。
+		openAPI.POST("/files/batch/move", rt.rbacService.RequireScope(models.ScopeFilesRename), rt.openAPIHandler.BatchMove)
+		openAPI.POST("/files/batch/delete", openapi.RequireAnyScope(rt.rbacService, models.ScopeFilesDelete, models.ScopeFilesDeleteDir), rt.openAPIHandler.BatchDelete)
+		openAPI.POST("/files/batch/notes", rt.rbacService.RequireScope(models.ScopeFilesNotes), rt.openAPIHandler.BatchNotes)
 	}
 
 	// OpenAPI 文档：从组级 AuthGate 中单独抽出，改走 LoginRequiredWhenForced。

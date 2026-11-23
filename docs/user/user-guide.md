@@ -497,7 +497,8 @@ ftp://localhost:2121
 ```
 
 - **能力范围**：文件列表 / 搜索 / 详情 / 存在性 / 重复文件 / 重命名 / 删除，管理员侧系统统计、索引扫描、用户与任务查询、API Key 管理，以及 Open API 文档与接入示例。上传与文件下载不提供 MCP 工具。
-- **注意**：`admin_*` 管理类工具要求管理员 Web 会话（`role=admin`）；API Key 无法授予管理权限，因此用 API Key 接入时这些工具会返回权限不足。
+- **批量整理**：AI 可先调用 `files_export`（一次导出目录全部元数据）与 `files_stats`（规模与扩展名分布）了解现状，再用 `files_batch_move` 把文件移入分类目录、用 `files_batch_notes` 打标签、用 `files_batch_delete` 清理。三个写工具单批最多 500 条，且默认 `dry_run=true` 只返回执行计划，确认后传 `dry_run=false` 才真正落盘。分类结果通过目录结构体现，不额外引入分类字段。
+- **注意**：`admin_*` 管理类工具要求管理员 Web 会话（`role=admin`）；API Key 无法授予管理权限，因此用 API Key 接入时这些工具会返回权限不足。批量写备注需要 scope `open_api:files:notes`（`writer` 及以上默认包含）。
 
 ---
 

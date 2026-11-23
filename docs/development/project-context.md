@@ -167,7 +167,7 @@ user, utils, webdav, webhook
 - `services`：业务服务（§5.2 关键文件：`upload_service/session/storage/finalizer`、`download_*`、`session_*`、`record_writer`、`task_service`、`temp_file_service`、`file_service`、`search_service`、`admin_service`、`auth_service`、`monitor_service`、`storage_alert_service`、`user_cleanup`、`disk_space_*`、`prealloc_*`、`builder.go`）。
 - `storage`：`storage.go`（接口）+ `local.go` / `s3.go` / `oss.go` / `webdav.go` + `factory.go`。
 - `file`：公开文件浏览/下载/预览/分片上传/私有存储/最近列表等 handler。
-- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。`mcp`：MCP streamable-HTTP handler 与 20 个工具定义（`mcp.go`，依赖 `github.com/mark3labs/mcp-go` v1.6.0）。
+- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。`mcp`：MCP streamable-HTTP handler 与 25 个工具定义（`mcp.go`，依赖 `github.com/mark3labs/mcp-go` v1.6.0）。
 - `repositories`：审计/操作记录存储接口。`response`：统一响应体。
 
 ### 5.2 服务装配（`bootstrap.go` 阶段3，按顺序）
@@ -394,13 +394,18 @@ API Key / 索引记录 / Open API / 日志 / 资源
   - `GET /files/list/*path`、`GET /files/search`、`GET /files/download/*path`（Reader scope）
   - `GET /files/info/*path`、`POST /files/exists`、`POST /files/upload`、`POST /files/upload/init|chunk|finalize`、`GET /files/upload/:id`
   - `GET /files/duplicates`、`POST /files/rename`、`DELETE /files`（任意 delete scope）
+  - 批量能力（`server/internal/openapi/batch.go`）：
+    - `GET /files/export`（全量元数据导出，默认 5000 / 最多 50000 条）、`GET /files/stats`（规模 + 扩展名分布 + Top-N）：`RequireReaderScope`
+    - `POST /files/batch/move`（`open_api:files:rename`）、`POST /files/batch/delete`（`delete` / `delete_dir` 任一，handler 按目标类型精确校验）、`POST /files/batch/notes`（`open_api:files:notes`）
+    - 三个写批量接口均支持 `dry_run`（move/delete 默认 `true`，notes 默认 `false`），单批 ≤500 条，逐条独立成败、不回滚；路径全部受 `allowed_paths` 约束
   - `GET /docs`（301 → `/scalar.html`）、`GET /openapi.json`：独立分组，走 `LoginRequiredWhenForced`，未开启强制登录时匿名可读，开启后需凭证，不做 scope 校验
   - API Key 的 `allowedPaths` 路径授权：越界操作 403；列表/搜索/重复文件按允许路径裁剪（搜索建议词在启用路径限制时为空）；Web 会话不受限制
 - `/api/v1/mcp`（`server/internal/mcp`）：MCP streamable-HTTP 端点，`POST|GET|DELETE`，同时注册空路径与 `/*path`（兼容客户端尾斜杠，避免 POST 被 301）
   - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（JSON-RPC/SSE 不能被统一信封包裹）
   - 鉴权：与 `/api/v1/open` 完全一致，由 `open_api.auth_mode` 决定 —— `none` 模式接受 API Key 或已登录 Web 会话，`api_key` 模式只接受 API Key；任何模式都不允许匿名
-  - 工具分三组（共 20 个）：
+  - 工具分三组（共 25 个）：
     - 文件操作：`files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates`、`files_rename`、`files_delete`
+    - 批量能力：`files_export`、`files_stats`（只读，reader scope）；`files_batch_move`（`open_api:files:rename`）、`files_batch_delete`（delete / delete_dir）、`files_batch_notes`（`open_api:files:notes`）
     - 程序管理（需管理员 Web 会话角色 `admin`；`open_api:admin` 不可授予 API Key）：`admin_system_stats`、`admin_index_scan`、`admin_list_users`、`admin_list_tasks`、`admin_get_task`、`admin_cancel_task`、`admin_api_key_list`、`admin_api_key_create`、`admin_api_key_set_status`、`admin_api_key_delete`
     - 接入支持：`openapi_spec`（按 path_prefix 裁剪）、`openapi_scopes`、`openapi_integration_guide`（curl/python/go 示例，基地址取自 `X-Forwarded-*`）
   - 工具经 `openapi.InvokeHandler` 进程内调用现有 handler（不经 HTTP 自调用），身份由 `openapi.ContextWithCaller` 注入，scope/路径授权与 Open API 完全一致；上传与二进制下载不提供 MCP 工具

@@ -219,6 +219,11 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 	openAPI.GET("/files/info/*path", dummy)
 	openAPI.POST("/files/exists", dummy)
 	openAPI.POST("/files/rename", dummy)
+	openAPI.GET("/files/export", dummy)
+	openAPI.GET("/files/stats", dummy)
+	openAPI.POST("/files/batch/move", dummy)
+	openAPI.POST("/files/batch/delete", dummy)
+	openAPI.POST("/files/batch/notes", dummy)
 	openAPI.DELETE("/files", dummy)
 	openAPI.GET("/docs", dummy)
 

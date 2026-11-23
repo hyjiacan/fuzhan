@@ -16,7 +16,6 @@ import (
 	"fuzhan/internal/index"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
-	"fuzhan/internal/repositories"
 	"fuzhan/internal/search"
 	"fuzhan/internal/services"
 	"fuzhan/internal/storage"
@@ -1085,46 +1084,8 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 		handleFileServiceError(c, err)
 		return
 	}
-
-	if h.indexSvc != nil {
-		var records []models.FileRecordPublic
-		var queryErr error
-		if isDir {
-			// 目录删除：同时清理目录自身的索引记录与其所有子项（前缀匹配）
-			prefix := strings.TrimPrefix(relPath, "/") + "/"
-			queryErr = h.db.Where("root_name = ? AND (file_path = ? OR file_path LIKE ?) AND status = ?",
-				rootName, relPath, "/"+escapeLike(prefix)+"%", models.FileStatusActive).Find(&records).Error
-		} else {
-			queryErr = h.db.Where("root_name = ? AND file_path = ? AND status = ?",
-				rootName, relPath, models.FileStatusActive).Find(&records).Error
-		}
-		if queryErr != nil {
-			utils.Warn("开放接口删除后查找索引记录失败",
-				utils.String("root", rootName), utils.String("path", relPath), utils.Err(queryErr))
-		} else {
-			recordIDs := make([]uint, 0, len(records))
-			for _, rec := range records {
-				recordIDs = append(recordIDs, rec.ID)
-				if err := h.indexSvc.DeleteRecord(rec.ID); err != nil {
-					utils.Warn("开放接口删除索引记录失败",
-						utils.Int("id", int(rec.ID)),
-						utils.String("root", rootName),
-						utils.String("path", rec.FilePath),
-						utils.Err(err))
-				}
-			}
-			// 与 Web 端删除保持一致：级联清理该文件/目录的上传、下载操作记录
-			if removed, err := repositories.NewRecordRepository(h.db).
-				DeleteByFile(rootName, relPath, isDir, recordIDs); err != nil {
-				utils.Warn("开放接口删除后清理操作记录失败",
-					utils.String("root", rootName), utils.String("path", relPath), utils.Err(err))
-			} else if removed > 0 {
-				utils.Info("开放接口删除已清理操作记录",
-					utils.Int("count", int(removed)),
-					utils.String("root", rootName), utils.String("path", relPath))
-			}
-		}
-	}
+	// 索引与操作记录清理：与批量删除共用同一实现，保证两条路径语义一致。
+	h.purgePublicRecords(rootName, relPath, isDir)
 
 	middleware.LogOperation(c, "file.delete", cleanPath, nil)
 	response.HandleSuccess(c, http.StatusOK, "删除成功", gin.H{

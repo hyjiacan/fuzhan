@@ -423,6 +423,180 @@ func GenerateOpenAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/files/export": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":          "导出目录全部元数据",
+					"description":      "一次性返回目录下全部后代的索引元数据（不分页，含备注与下载次数），用于批量整理与分类。默认返回 5000 条，最多 50000 条；超出 `limit` 时 `truncated=true`。\n\n所需 scope：`open_api:reader`（兼容 `open_api:writer`）；路径受 API Key `allowed_paths` 约束",
+					"tags":             []string{"文件信息"},
+					"security":         dataEndpointSecurity(),
+					"x-required-scope": "open_api:reader",
+					"parameters": []map[string]interface{}{
+						{"name": "path", "in": "query", "description": "目录路径，形如 `/rootName/subdir`；省略表示全部根目录", "schema": map[string]interface{}{"type": "string", "example": "/docs"}},
+						{"name": "limit", "in": "query", "description": "最多导出条数，1-50000；提供非法值返回 400", "schema": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 50000, "default": 5000}},
+					},
+					"responses": map[string]interface{}{
+						"200": successResponse("文件元数据列表", objectSchema(map[string]interface{}{
+							"path":      map[string]interface{}{"type": "string", "description": "实际查询的目录路径"},
+							"files":     arraySchema(schemaRef("FileMetaItem")),
+							"total":     map[string]interface{}{"type": "integer", "description": "目录下匹配的对象总数"},
+							"returned":  map[string]interface{}{"type": "integer", "description": "本次返回条数"},
+							"truncated": map[string]interface{}{"type": "boolean", "description": "是否因 limit 截断"},
+							"limit":     map[string]interface{}{"type": "integer", "description": "本次应用的 limit"},
+						}, "path", "files", "total", "returned", "truncated", "limit")),
+						"400": errorResponse("path 或 limit 参数非法"),
+						"401": guardResponse("缺少或无效凭证"),
+						"403": mixedErrorResponse("API Key 缺少 open_api:reader scope，或路径不在允许范围内"),
+						"429": errorResponse("请求过于频繁"),
+						"500": errorResponse("导出文件元数据失败"),
+					},
+				},
+			},
+			"/files/stats": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":          "目录规模统计",
+					"description":      "汇总目录规模：对象/文件/目录数量、总字节数、扩展名分布（按数量降序，最多 50 项）、最大的文件与最近修改的文件（各 `top` 条）。\n\n所需 scope：`open_api:reader`（兼容 `open_api:writer`）；路径受 API Key `allowed_paths` 约束",
+					"tags":             []string{"文件信息"},
+					"security":         dataEndpointSecurity(),
+					"x-required-scope": "open_api:reader",
+					"parameters": []map[string]interface{}{
+						{"name": "path", "in": "query", "description": "目录路径，形如 `/rootName/subdir`；省略表示全部根目录", "schema": map[string]interface{}{"type": "string", "example": "/docs"}},
+						{"name": "top", "in": "query", "description": "大文件/最近文件各返回条数，1-100", "schema": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 100, "default": 10}},
+					},
+					"responses": map[string]interface{}{
+						"200": successResponse("目录统计结果", objectSchema(map[string]interface{}{
+							"path":             map[string]interface{}{"type": "string", "description": "实际查询的目录路径"},
+							"total_count":      map[string]interface{}{"type": "integer", "description": "对象总数（含目录）"},
+							"file_count":       map[string]interface{}{"type": "integer", "description": "文件数量"},
+							"dir_count":        map[string]interface{}{"type": "integer", "description": "目录数量"},
+							"total_size":       map[string]interface{}{"type": "integer", "format": "int64", "description": "文件总字节数"},
+							"ext_distribution": arraySchema(schemaRef("ExtStat")),
+							"ext_partial":      map[string]interface{}{"type": "boolean", "description": "扩展名分布是否因扫描上限而只统计了部分文件"},
+							"largest_files":    arraySchema(schemaRef("FileBrief")),
+							"recent_files":     arraySchema(schemaRef("FileBrief")),
+						}, "path", "total_count", "file_count", "dir_count", "total_size", "ext_distribution", "ext_partial", "largest_files", "recent_files")),
+						"400": errorResponse("path 或 top 参数非法"),
+						"401": guardResponse("缺少或无效凭证"),
+						"403": mixedErrorResponse("API Key 缺少 open_api:reader scope，或路径不在允许范围内"),
+						"429": errorResponse("请求过于频繁"),
+						"500": errorResponse("统计目录规模失败"),
+					},
+				},
+			},
+			"/files/batch/move": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":          "批量移动文件",
+					"description":      "把多个文件移动到同一目标目录（保持文件名）。单批最多 500 个，逐条独立成功/失败，互不回滚。`dry_run=true`（默认）只返回执行计划，不产生任何写操作。\n\n所需 scope：`open_api:files:rename`（兼容 `open_api:writer`）",
+					"tags":             []string{"文件操作"},
+					"security":         dataEndpointSecurity(),
+					"x-required-scope": "open_api:files:rename",
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type":     "object",
+									"required": []string{"paths", "target_dir"},
+									"properties": map[string]interface{}{
+										"paths": map[string]interface{}{
+											"type":        "array",
+											"description": "待移动的文件完整路径列表（1-500 个）",
+											"minItems":    1,
+											"maxItems":    500,
+											"items":       map[string]interface{}{"type": "string", "example": "/docs/report.pdf"},
+										},
+										"target_dir": map[string]interface{}{"type": "string", "description": "目标目录，形如 `/rootName/category`", "example": "/docs/finance"},
+										"dry_run":    map[string]interface{}{"type": "boolean", "description": "仅返回执行计划，不实际移动", "default": true},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": successResponse("批量移动结果", schemaRef("BatchResult")),
+						"400": errorResponse("请求数据格式错误，或 paths 为空/超过 500 个，或 target_dir 非法"),
+						"401": guardResponse("缺少或无效凭证"),
+						"403": mixedErrorResponse("API Key 缺少 open_api:files:rename scope，或路径不在允许范围内"),
+						"429": errorResponse("请求过于频繁"),
+					},
+				},
+			},
+			"/files/batch/delete": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":     "批量删除文件或目录",
+					"description": "批量删除文件/目录（目录递归删除），单批最多 500 个，逐条独立成功/失败，互不回滚。删除权限按目标类型区分：文件需 `open_api:files:delete`，目录需 `open_api:files:delete_dir`。`dry_run=true`（默认）只预览影响面（目录会返回 `child_count`）。\n\n所需 scope：`open_api:files:delete`（文件）/ `open_api:files:delete_dir`（目录）",
+					"tags":        []string{"文件操作"},
+					"security":    dataEndpointSecurity(),
+					// 权限按目标类型动态判定，故同时声明两种 scope。
+					"x-required-scopes": []string{"open_api:files:delete", "open_api:files:delete_dir"},
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type":     "object",
+									"required": []string{"paths"},
+									"properties": map[string]interface{}{
+										"paths": map[string]interface{}{
+											"type":        "array",
+											"description": "待删除的完整路径列表（1-500 个）",
+											"minItems":    1,
+											"maxItems":    500,
+											"items":       map[string]interface{}{"type": "string", "example": "/docs/report.pdf"},
+										},
+										"dry_run": map[string]interface{}{"type": "boolean", "description": "仅预览，不实际删除", "default": true},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": successResponse("批量删除结果", schemaRef("BatchResult")),
+						"400": errorResponse("请求数据格式错误，或 paths 为空/超过 500 个"),
+						"401": guardResponse("缺少或无效凭证"),
+						"403": mixedErrorResponse("API Key 缺少删除 scope，或路径不在允许范围内"),
+						"429": errorResponse("请求过于频繁"),
+					},
+				},
+			},
+			"/files/batch/notes": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":          "批量写入文件备注",
+					"description":      "批量写入文件备注（可用作分类标签）。单批最多 500 个，逐条独立成功/失败，互不回滚。`mode=replace`（默认）覆盖备注，`notes` 可为空以清空；`mode=append` 追加一行。备注最长 4096 字符。`dry_run=true` 只校验不写库。\n\n所需 scope：`open_api:files:notes`（兼容 `open_api:writer`）",
+					"tags":             []string{"文件操作"},
+					"security":         dataEndpointSecurity(),
+					"x-required-scope": "open_api:files:notes",
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type":     "object",
+									"required": []string{"paths"},
+									"properties": map[string]interface{}{
+										"paths": map[string]interface{}{
+											"type":        "array",
+											"description": "待更新备注的文件完整路径列表（1-500 个）",
+											"minItems":    1,
+											"maxItems":    500,
+											"items":       map[string]interface{}{"type": "string", "example": "/docs/report.pdf"},
+										},
+										"notes":   map[string]interface{}{"type": "string", "maxLength": 4096, "description": "备注内容"},
+										"mode":    map[string]interface{}{"type": "string", "enum": []string{"replace", "append"}, "default": "replace", "description": "写入方式"},
+										"dry_run": map[string]interface{}{"type": "boolean", "description": "仅校验，不写库", "default": false},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": successResponse("批量备注结果", schemaRef("BatchResult")),
+						"400": errorResponse("请求数据格式错误，或 paths 为空/超过 500 个，或 notes 超长"),
+						"401": guardResponse("缺少或无效凭证"),
+						"403": mixedErrorResponse("API Key 缺少 open_api:files:notes scope，或路径不在允许范围内"),
+						"429": errorResponse("请求过于频繁"),
+					},
+				},
+			},
 			"/files": map[string]interface{}{
 				"delete": map[string]interface{}{
 					"summary":     "删除文件或目录",
@@ -750,6 +924,62 @@ func componentSchemas() map[string]interface{} {
 			"children":      arraySchema(schemaRef("DependencyTreeNode")),
 			"downstream":    arraySchema(schemaRef("DependencyTreeNode")),
 		}, "id", "dependency_id", "file_name", "file_path", "full_path", "root_name", "file_size", "is_dir", "relation", "download_url", "children", "downstream"),
+
+		"FileMetaItem": objectSchema(map[string]interface{}{
+			"id":             map[string]interface{}{"type": "integer", "format": "int64", "description": "文件记录 ID", "example": 1},
+			"name":           map[string]interface{}{"type": "string", "description": "文件名", "example": "report.pdf"},
+			"path":           map[string]interface{}{"type": "string", "description": "完整路径 /rootName/...", "example": "/docs/report.pdf"},
+			"full_path":      map[string]interface{}{"type": "string", "description": "完整路径，与 path 相同"},
+			"root":           map[string]interface{}{"type": "string", "description": "根目录名称", "example": "docs"},
+			"file_path":      map[string]interface{}{"type": "string", "description": "根目录内的相对路径", "example": "/report.pdf"},
+			"size":           map[string]interface{}{"type": "integer", "format": "int64", "description": "文件大小（字节）", "example": 10240},
+			"is_dir":         map[string]interface{}{"type": "boolean", "description": "是否为目录"},
+			"mod_time":       map[string]interface{}{"type": "string", "format": "date-time", "description": "文件修改时间"},
+			"xxh3_hash":      map[string]interface{}{"type": "string", "description": "xxh3 哈希值，未计算时为空"},
+			"notes":          map[string]interface{}{"type": "string", "description": "文件备注"},
+			"download_count": map[string]interface{}{"type": "integer", "format": "int64", "description": "下载次数"},
+		}, "id", "name", "path", "full_path", "root", "file_path", "size", "is_dir", "mod_time", "xxh3_hash", "notes", "download_count"),
+
+		"ExtStat": objectSchema(map[string]interface{}{
+			"ext":   map[string]interface{}{"type": "string", "description": "扩展名（小写，无扩展名归为 (无扩展名)）", "example": "pdf"},
+			"count": map[string]interface{}{"type": "integer", "format": "int64", "description": "该扩展名的文件数量"},
+			"size":  map[string]interface{}{"type": "integer", "format": "int64", "description": "该扩展名的文件总字节数"},
+		}, "ext", "count", "size"),
+
+		"FileBrief": objectSchema(map[string]interface{}{
+			"name":     map[string]interface{}{"type": "string", "description": "文件名"},
+			"path":     map[string]interface{}{"type": "string", "description": "完整路径"},
+			"root":     map[string]interface{}{"type": "string", "description": "根目录名称"},
+			"size":     map[string]interface{}{"type": "integer", "format": "int64", "description": "文件大小（字节）"},
+			"mod_time": map[string]interface{}{"type": "string", "format": "date-time", "description": "文件修改时间"},
+		}, "name", "path", "root", "size", "mod_time"),
+
+		"BatchItemResult": map[string]interface{}{
+			"type":        "object",
+			"description": "单条批量操作结果；`from`/`path` 为原始入参，`error` 仅在失败时出现",
+			"properties": map[string]interface{}{
+				"from":        map[string]interface{}{"type": "string", "description": "批量移动的源路径"},
+				"to":          map[string]interface{}{"type": "string", "description": "批量移动的目标路径"},
+				"path":        map[string]interface{}{"type": "string", "description": "批量删除/备注的目标路径"},
+				"ok":          map[string]interface{}{"type": "boolean", "description": "该条是否成功（dry_run 时为是否可执行）"},
+				"is_dir":      map[string]interface{}{"type": "boolean", "description": "目标是否为目录"},
+				"size":        map[string]interface{}{"type": "integer", "format": "int64", "description": "目标大小（字节）"},
+				"child_count": map[string]interface{}{"type": "integer", "format": "int64", "description": "目录在索引中的子项数量（仅批量删除目录且 dry_run 时给出）"},
+				"conflict":    map[string]interface{}{"type": "boolean", "description": "批量移动时目标路径是否已被占用"},
+				"error":       map[string]interface{}{"type": "string", "description": "失败原因"},
+			},
+			"required": []string{"ok"},
+		},
+
+		"BatchResult": objectSchema(map[string]interface{}{
+			"dry_run":    map[string]interface{}{"type": "boolean", "description": "是否为 dry_run（预览）"},
+			"target_dir": map[string]interface{}{"type": "string", "description": "批量移动的目标目录"},
+			"mode":       map[string]interface{}{"type": "string", "enum": []string{"replace", "append"}, "description": "批量备注的写入方式"},
+			"total":      map[string]interface{}{"type": "integer", "description": "去重后的条目总数"},
+			"succeeded":  map[string]interface{}{"type": "integer", "description": "成功（或 dry_run 可执行）条数"},
+			"failed":     map[string]interface{}{"type": "integer", "description": "失败条数"},
+			"items":      arraySchema(schemaRef("BatchItemResult")),
+		}, "dry_run", "total", "succeeded", "failed", "items"),
 
 		"ErrorResponse": objectSchema(map[string]interface{}{
 			"success": map[string]interface{}{"type": "boolean", "example": false},

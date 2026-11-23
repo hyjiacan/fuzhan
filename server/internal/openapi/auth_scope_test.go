@@ -29,6 +29,7 @@ func TestInjectWebSessionGrantsWriterCompatScope(t *testing.T) {
 		models.ScopeFilesDelete,
 		models.ScopeFilesDeleteDir,
 		models.ScopeFilesRename,
+		models.ScopeFilesNotes,
 	} {
 		if !rbac.HasContextScope(c, scope) {
 			t.Errorf("Web 会话应覆盖 scope %s", scope)

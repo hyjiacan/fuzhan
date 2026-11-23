@@ -61,10 +61,11 @@ func NewHTTPHandler(h Handlers) http.Handler {
 		mcpserver.WithToolCapabilities(false),
 		mcpserver.WithRecovery(),
 		mcpserver.WithInstructions(
-			"浮栈（Fuzhan）MCP 服务，提供三组能力：\n"+
+			"浮栈（Fuzhan）MCP 服务，提供四组能力：\n"+
 				"1) 文件操作：列表、搜索、详情、存在性、重复文件、重命名、删除（复用 Open API 的 scope 与路径授权）；\n"+
-				"2) 程序管理：索引统计与扫描、用户与任务、Open API 调用统计、API Key 管理（需要管理员身份）；\n"+
-				"3) 接入支持：导出 OpenAPI 文档、scope 目录与接入指南，帮助其他应用快速对接。\n"+
+				"2) 批量整理：导出目录全部元数据（files_export）、目录规模统计（files_stats），以及批量移动 / 删除 / 写备注（支持 dry_run 预览），便于按目录结构做分类整理；\n"+
+				"3) 程序管理：索引统计与扫描、用户与任务、Open API 调用统计、API Key 管理（需要管理员身份）；\n"+
+				"4) 接入支持：导出 OpenAPI 文档、scope 目录与接入指南，帮助其他应用快速对接。\n"+
 				"鉴权使用 Open API 的 API Key（Authorization: Bearer <keyId>:<secret>）或已登录的 Web 会话；"+
 				"管理类工具要求管理员 Web 会话（role=admin），API Key 不可授予该权限。\n"+
 				"文件上传与二进制下载无法通过 MCP 传输，请直接调用 Open API。",
@@ -172,6 +173,76 @@ func (t *toolset) fileTools() []toolDef {
 				mcpgo.WithString("path", mcpgo.Description("待删除的路径，形如 /rootName/path/to/file"), mcpgo.Required()),
 			),
 			handler: t.deleteFile,
+		},
+		{
+			def: mcpgo.NewTool("files_export",
+				mcpgo.WithDescription("一次性导出目录下全部后代的元数据（不分页，含备注与下载次数），用于批量整理/分类。"+
+					"默认 5000 条、最多 50000 条；超出时返回 truncated=true。"),
+				mcpgo.WithReadOnlyHintAnnotation(true),
+				mcpgo.WithString("path", mcpgo.Description("目录路径，形如 /rootName/subdir；省略表示全部根目录")),
+				mcpgo.WithNumber("limit", mcpgo.Description("最多导出条数，1-50000"), mcpgo.DefaultNumber(5000)),
+			),
+			handler: t.exportFiles,
+		},
+		{
+			def: mcpgo.NewTool("files_stats",
+				mcpgo.WithDescription("汇总目录规模：文件/目录数量、总大小、扩展名分布、最大的文件与最近修改的文件。"),
+				mcpgo.WithReadOnlyHintAnnotation(true),
+				mcpgo.WithString("path", mcpgo.Description("目录路径，形如 /rootName/subdir；省略表示全部根目录")),
+				mcpgo.WithNumber("top", mcpgo.Description("大文件/最近文件各返回条数，1-100"), mcpgo.DefaultNumber(10)),
+			),
+			handler: t.statsFiles,
+		},
+		{
+			def: mcpgo.NewTool("files_batch_move",
+				mcpgo.WithDescription("批量把文件移动到目标目录（保持文件名），单批最多 500 个，逐条独立成败。"+
+					"默认 dry_run=true 只返回执行计划；确认无误后传 dry_run=false 真正执行。可用于按分类整理目录。"),
+				mcpgo.WithDestructiveHintAnnotation(true),
+				mcpgo.WithArray("paths",
+					mcpgo.Description("待移动的文件完整路径列表，形如 /rootName/path/to/file"),
+					mcpgo.Required(),
+					mcpgo.MinItems(1),
+					mcpgo.MaxItems(500),
+					mcpgo.WithStringItems(),
+				),
+				mcpgo.WithString("target_dir", mcpgo.Description("目标目录，形如 /rootName/category"), mcpgo.Required()),
+				mcpgo.WithBoolean("dry_run", mcpgo.Description("仅返回执行计划，不实际移动"), mcpgo.DefaultBool(true)),
+			),
+			handler: t.batchMove,
+		},
+		{
+			def: mcpgo.NewTool("files_batch_delete",
+				mcpgo.WithDescription("批量删除文件/目录（目录递归删除），单批最多 500 个，逐条独立成败。"+
+					"默认 dry_run=true 只返回影响面（含目录内子项数量）；确认后传 dry_run=false 执行。"),
+				mcpgo.WithDestructiveHintAnnotation(true),
+				mcpgo.WithArray("paths",
+					mcpgo.Description("待删除的完整路径列表"),
+					mcpgo.Required(),
+					mcpgo.MinItems(1),
+					mcpgo.MaxItems(500),
+					mcpgo.WithStringItems(),
+				),
+				mcpgo.WithBoolean("dry_run", mcpgo.Description("仅预览，不实际删除"), mcpgo.DefaultBool(true)),
+			),
+			handler: t.batchDelete,
+		},
+		{
+			def: mcpgo.NewTool("files_batch_notes",
+				mcpgo.WithDescription("批量写入文件备注（可用作分类标签），单批最多 500 个，逐条独立成败；需 open_api:files:notes。"+
+					"mode=replace 覆盖（默认，notes 可为空以清空），mode=append 追加一行。"),
+				mcpgo.WithDestructiveHintAnnotation(false),
+				mcpgo.WithArray("paths",
+					mcpgo.Description("待更新备注的文件完整路径列表"),
+					mcpgo.Required(),
+					mcpgo.MinItems(1),
+					mcpgo.MaxItems(500),
+					mcpgo.WithStringItems(),
+				),
+				mcpgo.WithString("notes", mcpgo.Description("备注内容，最长 4096 字符")),
+				mcpgo.WithString("mode", mcpgo.Description("写入方式"), mcpgo.Enum("replace", "append"), mcpgo.DefaultString("replace")),
+				mcpgo.WithBoolean("dry_run", mcpgo.Description("仅校验，不写库"), mcpgo.DefaultBool(false)),
+			),
+			handler: t.batchNotes,
 		},
 	}
 }
@@ -416,6 +487,105 @@ func (t *toolset) deleteFile(ctx context.Context, req mcpgo.CallToolRequest) (*m
 	q := url.Values{}
 	q.Set("path", path)
 	return t.invoke(ctx, http.MethodDelete, "/api/v1/open/files?"+q.Encode(), nil, "", nil, t.h.File.DeleteFile)
+}
+
+func (t *toolset) exportFiles(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	q := url.Values{}
+	if v := strings.TrimSpace(req.GetString("path", "")); v != "" {
+		q.Set("path", v)
+	}
+	q.Set("limit", strconv.Itoa(req.GetInt("limit", 5000)))
+	return t.invoke(ctx, http.MethodGet, "/api/v1/open/files/export?"+q.Encode(), nil, "", nil, t.h.File.ExportFiles)
+}
+
+func (t *toolset) statsFiles(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	q := url.Values{}
+	if v := strings.TrimSpace(req.GetString("path", "")); v != "" {
+		q.Set("path", v)
+	}
+	q.Set("top", strconv.Itoa(req.GetInt("top", 10)))
+	return t.invoke(ctx, http.MethodGet, "/api/v1/open/files/stats?"+q.Encode(), nil, "", nil, t.h.File.StatsFiles)
+}
+
+func (t *toolset) batchMove(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	if res := requireScope(ctx, models.ScopeFilesRename); res != nil {
+		return res, nil
+	}
+	paths, res := stringSliceArg(req, "paths")
+	if res != nil {
+		return res, nil
+	}
+	targetDir := strings.TrimSpace(req.GetString("target_dir", ""))
+	if targetDir == "" {
+		return mcpgo.NewToolResultError("缺少参数 target_dir"), nil
+	}
+	body, err := json.Marshal(gin.H{
+		"paths":      paths,
+		"target_dir": targetDir,
+		"dry_run":    req.GetBool("dry_run", true),
+	})
+	if err != nil {
+		return mcpgo.NewToolResultError("构造请求数据失败: " + err.Error()), nil
+	}
+	return t.invoke(ctx, http.MethodPost, "/api/v1/open/files/batch/move", body, "application/json", nil, t.h.File.BatchMove)
+}
+
+func (t *toolset) batchDelete(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	// 与路由层的 RequireAnyScope 一致：文件/目录的具体 scope 由 handler 按目标类型精确校验。
+	if res := requireScope(ctx, models.ScopeFilesDelete, models.ScopeFilesDeleteDir); res != nil {
+		return res, nil
+	}
+	paths, res := stringSliceArg(req, "paths")
+	if res != nil {
+		return res, nil
+	}
+	body, err := json.Marshal(gin.H{"paths": paths, "dry_run": req.GetBool("dry_run", true)})
+	if err != nil {
+		return mcpgo.NewToolResultError("构造请求数据失败: " + err.Error()), nil
+	}
+	return t.invoke(ctx, http.MethodPost, "/api/v1/open/files/batch/delete", body, "application/json", nil, t.h.File.BatchDelete)
+}
+
+func (t *toolset) batchNotes(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	if res := requireScope(ctx, models.ScopeFilesNotes); res != nil {
+		return res, nil
+	}
+	paths, res := stringSliceArg(req, "paths")
+	if res != nil {
+		return res, nil
+	}
+	body, err := json.Marshal(gin.H{
+		"paths":   paths,
+		"notes":   req.GetString("notes", ""),
+		"mode":    req.GetString("mode", "replace"),
+		"dry_run": req.GetBool("dry_run", false),
+	})
+	if err != nil {
+		return mcpgo.NewToolResultError("构造请求数据失败: " + err.Error()), nil
+	}
+	return t.invoke(ctx, http.MethodPost, "/api/v1/open/files/batch/notes", body, "application/json", nil, t.h.File.BatchNotes)
+}
+
+// stringSliceArg 读取字符串数组参数并去空白；缺失或为空时返回错误结果。
+func stringSliceArg(req mcpgo.CallToolRequest, name string) ([]string, *mcpgo.CallToolResult) {
+	raw, ok := req.GetArguments()[name]
+	if !ok {
+		return nil, mcpgo.NewToolResultError("缺少参数 " + name)
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, mcpgo.NewToolResultError("参数 " + name + " 必须是字符串数组")
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	if len(out) == 0 {
+		return nil, mcpgo.NewToolResultError("参数 " + name + " 不能为空")
+	}
+	return out, nil
 }
 
 // ==================== 程序管理实现 ====================
