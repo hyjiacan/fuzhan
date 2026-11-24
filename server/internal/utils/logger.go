@@ -382,6 +382,27 @@ func APIAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.apiLogger })
 }
 
+// ActivityLogEnabled 判断 API 活动日志（请求数据/异常）是否真的会落盘。
+// access_log 开启时活动日志固定以 info 级别写入 api.log，必然写入；
+// 未开启时回退到 appLogger（见 channelLoggerOf），仅当 info 级别可用时才需要采集。
+// 调用方据此在“日志根本不会写入”时跳过请求体读取与脱敏等开销。
+// 注意：这里只判断日志是否写入，不改变脱敏策略，避免 info 级别明文落盘。
+func ActivityLogEnabled() bool {
+	lm := globalLogManager.Load()
+	if lm == nil {
+		return false
+	}
+	lm.mu.RLock()
+	defer lm.mu.RUnlock()
+	if lm.apiLogger != nil {
+		return true
+	}
+	if lm.appLogger == nil {
+		return false
+	}
+	return lm.appLogger.Core().Enabled(zapcore.InfoLevel)
+}
+
 // WebDAVAccessLogger 获取 WebDAV 访问日志器（webdav.log）
 func WebDAVAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.webdavLogger })

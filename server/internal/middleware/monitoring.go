@@ -84,9 +84,11 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		// API 渠道：在 c.Next() 前捕获请求数据并包装响应写入器，
 		// 以便请求结束后记录"做了什么/请求数据/异常"，而非只有一条访问记录。
 		// 响应到前端的具体数据不写入日志，避免敏感业务数据落盘。
+		// 仅当活动日志确实会写入时才采集（access_log 关闭且 app 日志级别高于 info 时整体跳过），
+		// 避免为不会落盘的日志付出读 body / 脱敏的开销；脱敏策略本身不随级别变化。
 		var activity *apiActivity
 		var capture *bodyCaptureWriter
-		if isAPI {
+		if isAPI && utils.ActivityLogEnabled() {
 			activity, capture = startAPIActivity(c)
 		}
 
@@ -128,14 +130,15 @@ func MonitoringMiddleware() gin.HandlerFunc {
 			utils.OpenAPIAccess("API操作", fields...)
 		case isAPI:
 			// 补充操作详情：做了什么（action）、请求数据、异常消息。
+			// 未开启活动日志采集时 activity 为 nil，跳过请求数据/异常字段。
 			// 不记录响应到前端的具体数据（result），避免业务数据落盘。
-			activity.finish(capture)
-			fields = append(fields,
-				utils.String("action", method+" "+endpoint),
-				utils.String("request", activity.request),
-			)
-			if activity.errMsg != "" {
-				fields = append(fields, utils.String("error", activity.errMsg))
+			fields = append(fields, utils.String("action", method+" "+endpoint))
+			if activity != nil {
+				activity.finish(capture)
+				fields = append(fields, utils.String("request", activity.request))
+				if activity.errMsg != "" {
+					fields = append(fields, utils.String("error", activity.errMsg))
+				}
 			}
 			// Web 界面请求按具体业务操作命名（如「创建用户」「下载文件」），
 			// 使 api.log 的 message 直接可读；「API操作」仅用于开放 API 渠道。
