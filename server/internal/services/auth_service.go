@@ -514,7 +514,9 @@ func (s *AuthService) UpdateProfile(uuid, displayName, nickname string) (*models
 	return &user, nil
 }
 
-// RefreshTokenIfNeeded 检查 token 是否快过期，如果是则返回新 token
+// RefreshTokenIfNeeded 检查 token 是否快过期，如果是则返回新 token。
+// 直接复用认证中间件已解析并写入上下文的 claims（tokenClaims），
+// 不再对 Authorization 头重复验签，避免每个请求多一次 HMAC 校验。
 func (s *AuthService) RefreshTokenIfNeeded(c *gin.Context) (string, error) {
 	uuidInterface, exists := c.Get("userUUID")
 	if !exists {
@@ -526,24 +528,25 @@ func (s *AuthService) RefreshTokenIfNeeded(c *gin.Context) (string, error) {
 		return "", nil
 	}
 
-	tokenString := c.GetHeader("Authorization")
-	if tokenString == "" {
+	// 缺少上下文 claims 时直接放弃刷新（不回退解析请求头）
+	claimsInterface, exists := c.Get("tokenClaims")
+	if !exists {
 		return "", nil
 	}
-	tokenString = strings.TrimPrefix(tokenString, "Bearer ")
-
-	claims, err := jwt.ParseJWT(tokenString)
-	if err != nil {
+	claims, ok := claimsInterface.(*jwt.Claims)
+	if !ok || claims == nil {
 		return "", nil
 	}
 
-	refreshThreshold := 6 * time.Hour
+	// 仅在最后 30 分钟内刷新，避免过频签发新令牌
+	const refreshThreshold = 30 * time.Minute
 	if time.Until(claims.ExpiresAt.Time) > refreshThreshold {
 		return "", nil
 	}
 
+	// 只取签发新令牌所需的列；role/disabled 每次实时读库，保证权限/禁用状态及时生效
 	var user models.User
-	if err := s.db.Where("uuid = ?", uuid).First(&user).Error; err != nil {
+	if err := s.db.Select("username", "role", "disabled").Where("uuid = ?", uuid).First(&user).Error; err != nil {
 		return "", nil
 	}
 
