@@ -153,6 +153,23 @@ func (w *s3Writer) Close() error {
 	return err
 }
 
+// OpenStreamWriter 以流式方式写入对象（已知总大小），不缓冲整对象。
+// 通过 io.Pipe 把调用方写入直接喂给 minio.PutObject；超过分片阈值时由 SDK 自动走分片上传。
+func (s *S3Storage) OpenStreamWriter(ctx context.Context, path string, size int64) (io.WriteCloser, error) {
+	pr, pw := io.Pipe()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := s.client.PutObject(ctx, s.bucket, s.resolve(path), pr, size, minio.PutObjectOptions{})
+		if err != nil {
+			pr.CloseWithError(err)
+		} else {
+			pr.Close()
+		}
+		errCh <- err
+	}()
+	return newPipeWriteCloser(pw, size, errCh), nil
+}
+
 // ReadFile 读取整个对象内容。
 func (s *S3Storage) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	obj, err := s.Open(ctx, path)
@@ -304,5 +321,6 @@ func (s *S3Storage) ServeContent(ctx context.Context, w http.ResponseWriter, r *
 	return nil
 }
 
-// ensureInterfaceCompile 编译期断言：S3Storage 实现 Storage。
+// ensureInterfaceCompile 编译期断言：S3Storage 实现 Storage 与 StreamWriter。
 var _ Storage = (*S3Storage)(nil)
+var _ StreamWriter = (*S3Storage)(nil)

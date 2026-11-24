@@ -1,12 +1,15 @@
 package openapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"fuzhan/internal/middleware"
@@ -26,10 +29,50 @@ const (
 	maxExportLimit      = 50000  // files/export 单次最大导出条数
 	maxBatchItems       = 500    // 批量写接口单次最大条目数
 	maxBatchNotesRunes  = 4096   // 备注最大字符数（与 Web 端一致）
-	maxStatsScanLimit   = 200000 // files/stats 扩展名分布的最大扫描行数
+	maxStatsScanLimit   = 20000  // files/stats 扩展名分布的最大扫描行数
 	maxStatsExtBuckets  = 50     // files/stats 扩展名分布的返回条目上限
 	maxStatsTopFilesNum = 100    // files/stats 大文件/最近文件的最大条数
+
+	statsCacheTTL        = 60 * time.Second // files/stats 结果缓存时长
+	statsCacheMaxEntries = 128              // 缓存条目上限，超出后整体清空
 )
+
+// statsCacheEntry files/stats 的进程内缓存项。
+// 聚合结果对秒级新鲜度不敏感，缓存可显著降低高频轮询的重复全量聚合。
+type statsCacheEntry struct {
+	expiresAt time.Time
+	data      gin.H
+}
+
+// loadStatsCache 读取未过期的统计缓存。
+func (h *Handler) loadStatsCache(key string) (gin.H, bool) {
+	h.statsMu.Lock()
+	defer h.statsMu.Unlock()
+	entry, ok := h.statsCache[key]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(entry.expiresAt) {
+		delete(h.statsCache, key)
+		return nil, false
+	}
+	return entry.data, true
+}
+
+// storeStatsCache 写入统计缓存；条目数达到上限时整体清空，避免路径维度无界增长。
+func (h *Handler) storeStatsCache(key string, data gin.H) {
+	h.statsMu.Lock()
+	defer h.statsMu.Unlock()
+	if h.statsCache == nil || len(h.statsCache) >= statsCacheMaxEntries {
+		h.statsCache = make(map[string]statsCacheEntry, statsCacheMaxEntries)
+	}
+	h.statsCache[key] = statsCacheEntry{expiresAt: time.Now().Add(statsCacheTTL), data: data}
+}
+
+// statsCacheKey 组合缓存键：路径 + top + 允许路径集合（不同 API Key 的可见范围不同）。
+func statsCacheKey(cleanPath string, top int64, allowed []string) string {
+	return cleanPath + "\x00" + strconv.FormatInt(top, 10) + "\x00" + strings.Join(allowed, "\x01")
+}
 
 // publicScopeQuery 返回一个查询构造器：每次调用都生成全新的 *gorm.DB，
 // 避免 GORM 链式语句被复用后条件/排序/分页互相污染。
@@ -93,21 +136,44 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 		return
 	}
 
+	// total 用于告知调用方是否被 limit 截断，必须保留；Count 只读索引，内存恒定。
 	var total int64
 	if err := query().Count(&total).Error; err != nil {
 		response.HandleInternalServerError(c, "查询文件总数失败: "+err.Error())
 		return
 	}
 
-	var records []models.FileRecordPublic
-	if err := query().Order("root_name ASC, file_path ASC").Limit(int(limit)).Find(&records).Error; err != nil {
+	// 逐行读取并以 JSON 流写出：避免把最多 50000 条记录一次性 Find 进内存、
+	// 再拼 []gin.H 整体序列化（峰值内存与导出条数解耦）。
+	rows, err := query().
+		Select("id, file_name, full_path, root_name, file_path, file_size, is_dir, mod_time, xxh3_hash, notes, download_count").
+		Order("root_name ASC, file_path ASC").Limit(int(limit)).Rows()
+	if err != nil {
 		response.HandleInternalServerError(c, "导出文件元数据失败: "+err.Error())
 		return
 	}
+	defer rows.Close()
 
-	files := make([]gin.H, 0, len(records))
-	for _, r := range records {
-		files = append(files, gin.H{
+	pathJSON, _ := json.Marshal(cleanPath)
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	c.Status(http.StatusOK)
+	w := c.Writer
+	_, _ = w.WriteString(`{"success":true,"code":0,"message":"","data":{"path":`)
+	_, _ = w.Write(pathJSON)
+	_, _ = w.WriteString(`,"files":[`)
+
+	enc := json.NewEncoder(w)
+	returned := 0
+	for rows.Next() {
+		var r models.FileRecordPublic
+		if err := h.db.ScanRows(rows, &r); err != nil {
+			utils.Warn("导出文件元数据时读取行失败", utils.Err(err))
+			break
+		}
+		if returned > 0 {
+			_, _ = w.WriteString(",")
+		}
+		if err := enc.Encode(gin.H{
 			"id":             r.ID,
 			"name":           r.FileName,
 			"path":           r.FullPath,
@@ -120,17 +186,20 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 			"xxh3_hash":      r.Xxh3Hash,
 			"notes":          r.Notes,
 			"download_count": r.DownloadCount,
-		})
+		}); err != nil {
+			// 客户端断开或写入失败，直接结束（此时响应可能不完整，但连接已不可用）。
+			return
+		}
+		returned++
+	}
+	if err := rows.Err(); err != nil {
+		utils.Warn("导出文件元数据时遍历行失败", utils.Err(err))
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
-		"path":      cleanPath,
-		"files":     files,
-		"total":     total,
-		"returned":  len(files),
-		"truncated": total > int64(len(files)),
-		"limit":     limit,
-	})
+	_, _ = w.WriteString(`],"total":` + strconv.FormatInt(total, 10) +
+		`,"returned":` + strconv.Itoa(returned) +
+		`,"truncated":` + strconv.FormatBool(total > int64(returned)) +
+		`,"limit":` + strconv.FormatInt(limit, 10) + `}}`)
 }
 
 // StatsFiles GET /api/v1/open/files/stats
@@ -151,6 +220,13 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 
 	query, ok := h.publicScopeQuery(c, cleanPath)
 	if !ok {
+		return
+	}
+
+	// 聚合结果短时缓存：同一路径 + top + 可见范围在 60s 内直接复用，避免高频轮询重复全量统计。
+	cacheKey := statsCacheKey(cleanPath, top, allowedPathEntries(c))
+	if data, hit := h.loadStatsCache(cacheKey); hit {
+		response.HandleSuccess(c, http.StatusOK, "", data)
 		return
 	}
 
@@ -243,7 +319,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		return out
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	data := gin.H{
 		"path":             cleanPath,
 		"total_count":      agg.Total,
 		"file_count":       agg.FileCount,
@@ -253,7 +329,9 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		"ext_partial":      partial,
 		"largest_files":    toBrief(largest),
 		"recent_files":     toBrief(recent),
-	})
+	}
+	h.storeStatsCache(cacheKey, data)
+	response.HandleSuccess(c, http.StatusOK, "", data)
 }
 
 // fileExtKey 归一化文件扩展名：小写、去点；无扩展名统一归为「(无扩展名)」。

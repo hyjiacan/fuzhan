@@ -24,6 +24,9 @@ type StorageStats struct {
 	Roots      []RootStorage `json:"roots"`
 	Temp       TempUsage     `json:"temp"`
 	Private    PrivateUsage  `json:"private"`
+	// Stale 为 true 表示本次返回的是上一次缓存结果（已过期，后台正在刷新），
+	// 调用方可用于提示"数据可能略有延迟"。
+	Stale bool `json:"stale,omitempty"`
 }
 
 // RootStorage 根目录存储
@@ -104,12 +107,13 @@ type MonitorService struct {
 	recordRepo repositories.AuditStore
 	db         *gorm.DB
 
-	// 存储统计缓存：GetStorageStats 会对全部根目录做整盘 filepath.Walk，
-	// 加短 TTL 缓存避免管理面板高频刷新时反复触发磁盘 IO（也规避无节制的重查询）。
-	storageMu    sync.Mutex
-	storageCache *StorageStats
-	storageAt    time.Time
-	storageTTL   time.Duration
+	// 存储统计缓存：GetStorageStats 会对全部根目录做整盘 filepath.Walk。
+	// 采用「5 分钟 TTL + 过期后先返回旧值并异步刷新」的策略，避免管理面板刷新时请求阻塞在磁盘遍历上。
+	storageMu         sync.Mutex
+	storageCache      *StorageStats
+	storageAt         time.Time
+	storageTTL        time.Duration
+	storageRefreshing bool
 }
 
 // NewMonitorService 创建监控服务
@@ -117,7 +121,7 @@ func NewMonitorService(recordRepo repositories.AuditStore, db *gorm.DB) *Monitor
 	return &MonitorService{
 		recordRepo: recordRepo,
 		db:         db,
-		storageTTL: 60 * time.Second,
+		storageTTL: 5 * time.Minute,
 	}
 }
 
@@ -252,17 +256,46 @@ func hotStatFromRecord(rec models.FileRecordPublic, count int) HotDownloadStat {
 	}
 }
 
-// GetStorageStats 获取存储统计
+// GetStorageStats 获取存储统计。
+// 缓存命中直接返回；缓存过期时先返回旧值（stale=true）并触发一次后台刷新，
+// 请求路径不再同步等待整盘 Walk；仅冷启动（无任何缓存）时才同步计算一次。
 func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
-	// 命中缓存则直接返回，避免每次请求对全部根目录重新整盘 Walk。
 	s.storageMu.Lock()
 	if s.storageCache != nil && time.Since(s.storageAt) < s.storageTTL {
 		stats := s.storageCache
 		s.storageMu.Unlock()
 		return stats, nil
 	}
+	if s.storageCache != nil {
+		stale := *s.storageCache
+		stale.Stale = true
+		if !s.storageRefreshing {
+			s.storageRefreshing = true
+			go func() {
+				fresh := s.computeStorageStats()
+				s.storageMu.Lock()
+				s.storageRefreshing = false
+				s.storageCache = fresh
+				s.storageAt = utils.Now()
+				s.storageMu.Unlock()
+			}()
+		}
+		s.storageMu.Unlock()
+		return &stale, nil
+	}
 	s.storageMu.Unlock()
 
+	fresh := s.computeStorageStats()
+	s.storageMu.Lock()
+	s.storageCache = fresh
+	s.storageAt = utils.Now()
+	s.storageMu.Unlock()
+	return fresh, nil
+}
+
+// computeStorageStats 执行一次完整存储统计（磁盘 Walk + 临时/私有用量）。
+// 每次都构造全新的 map/slice，调用方可安全返回旧缓存值而不受刷新影响。
+func (s *MonitorService) computeStorageStats() *StorageStats {
 	stats := &StorageStats{
 		Roots:   []RootStorage{},
 		Temp:    TempUsage{UsedByIP: make(map[string]int64)},
@@ -356,27 +389,54 @@ func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if appconfig.GlobalConfig.Storage.Private.Enabled && appconfig.GlobalConfig.Storage.Private.Path != "" {
-			usersDir := filepath.Join(appconfig.GlobalConfig.Storage.Private.Path, "users")
-			userEntries, err := os.ReadDir(usersDir)
-			if err == nil {
-				for _, userEntry := range userEntries {
-					if !userEntry.IsDir() {
-						continue
-					}
-					userID := userEntry.Name()
-					userDir := filepath.Join(usersDir, userID)
-					filepath.Walk(userDir, func(path string, info os.FileInfo, err error) error {
-						if err == nil && !info.IsDir() {
-							mu.Lock()
-							stats.Private.UsedByUser[userID] += info.Size()
-							mu.Unlock()
-						}
-						return nil
-					})
-				}
-			}
+		if !appconfig.GlobalConfig.Storage.Private.Enabled || appconfig.GlobalConfig.Storage.Private.Path == "" {
+			return
 		}
+		usersDir := filepath.Join(appconfig.GlobalConfig.Storage.Private.Path, "users")
+		userEntries, err := os.ReadDir(usersDir)
+		if err != nil {
+			return
+		}
+		// 私有用户目录可能很多：限制并发 4 个并列 Walk，并整体绑定 30s 超时，
+		// 避免慢盘/网络盘把统计拖成分钟级长尾。
+		walkCtx, walkCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer walkCancel()
+		sem := make(chan struct{}, 4)
+		var userWg sync.WaitGroup
+	walkLoop:
+		for _, userEntry := range userEntries {
+			if !userEntry.IsDir() {
+				continue
+			}
+			userID := userEntry.Name()
+			userDir := filepath.Join(usersDir, userID)
+			select {
+			case sem <- struct{}{}:
+			case <-walkCtx.Done():
+				break walkLoop
+			}
+			userWg.Add(1)
+			go func(userID, userDir string) {
+				defer userWg.Done()
+				defer func() { <-sem }()
+				var used int64
+				_ = filepath.Walk(userDir, func(path string, info os.FileInfo, err error) error {
+					if walkCtx.Err() != nil {
+						return walkCtx.Err()
+					}
+					if err == nil && info != nil && !info.IsDir() {
+						used += info.Size()
+					}
+					return nil
+				})
+				if used > 0 {
+					mu.Lock()
+					stats.Private.UsedByUser[userID] += used
+					mu.Unlock()
+				}
+			}(userID, userDir)
+		}
+		userWg.Wait()
 	}()
 
 	wg.Wait()
@@ -412,13 +472,7 @@ func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
 
 	stats.FreeSpace = stats.TotalSpace - stats.UsedSpace
 
-	// 计算成功后再写缓存；失败不缓存，避免长时间返回陈旧统计。
-	s.storageMu.Lock()
-	s.storageCache = stats
-	s.storageAt = utils.Now()
-	s.storageMu.Unlock()
-
-	return stats, nil
+	return stats
 }
 
 // GetAccessStats 获取访问统计

@@ -655,8 +655,8 @@ AI 客户端可用「只读导出 → 局部统计 → 预览 → 执行」的�
 
 | Open API 路由 | 说明 | 关键约束 |
 |---|---|---|
-| `GET /api/v1/open/files/export` | 一次性返回目录下全部后代元数据（含备注、下载次数），不分页 | 默认 5000 条、最多 50000 条，超出置 `truncated=true` |
-| `GET /api/v1/open/files/stats` | 对象/文件/目录数量、总大小、扩展名分布、最大与最近文件 | 扩展名分布最多 200000 行扫描、前 50 项分组 |
+| `GET /api/v1/open/files/export` | 一次性返回目录下全部后代元数据（含备注、下载次数），不分页，逐条流式输出 | 默认 5000 条、最多 50000 条，超出置 `truncated=true` |
+| `GET /api/v1/open/files/stats` | 对象/文件/目录数量、总大小、扩展名分布、最大与最近文件 | 扩展名分布最多 20000 行扫描、前 50 项分组；结果进程内缓存 60s |
 | `POST /api/v1/open/files/batch/move` | 批量移动到同一目标目录（保持文件名） | 单批 ≤500，逐条独立成败；`dry_run` 默认 `true` |
 | `POST /api/v1/open/files/batch/delete` | 批量删除文件/目录（目录递归） | 单批 ≤500；`dry_run` 默认 `true`，目录额外返回 `child_count` |
 | `POST /api/v1/open/files/batch/notes` | 批量写备注（可用作分类标签） | 单批 ≤500；`mode=replace/append`，备注 ≤4096 字符 |

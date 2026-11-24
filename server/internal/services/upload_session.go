@@ -569,7 +569,16 @@ func (s *UploadSessionService) finalizeRemote(session *models.UploadSession, tar
 	}
 
 	chunkDir, _, _ := s.storage.ChunkObjectPaths(session, 0)
-	w, err := st.OpenWriter(ctx, targetPath)
+
+	// 优先使用流式写入（边合并边上传）：S3/OSS/WebDAV 均实现 storage.StreamWriter，
+	// 峰值内存从"整文件"降为常量；未实现该能力的后端回退到 OpenWriter 的缓冲写。
+	var w io.WriteCloser
+	var err error
+	if sw, ok := st.(storage.StreamWriter); ok {
+		w, err = sw.OpenStreamWriter(ctx, targetPath, session.FileSize)
+	} else {
+		w, err = st.OpenWriter(ctx, targetPath)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("打开远端目标对象失败: %w", err)
 	}

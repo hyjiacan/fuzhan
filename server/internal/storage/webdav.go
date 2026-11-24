@@ -114,6 +114,23 @@ func (w *webdavWriter) Close() error {
 	return w.s.client.WriteStream(w.key, w.buf, 0664)
 }
 
+// OpenStreamWriter 以流式方式写入文件（已知总大小），不缓冲整文件。
+// WriteStreamWithLength 会携带 Content-Length 直接 PUT，无需把流读入内存。
+func (s *WebDAVStorage) OpenStreamWriter(ctx context.Context, path string, size int64) (io.WriteCloser, error) {
+	pr, pw := io.Pipe()
+	errCh := make(chan error, 1)
+	go func() {
+		err := s.client.WriteStreamWithLength(s.resolve(path), pr, size, 0664)
+		if err != nil {
+			pr.CloseWithError(err)
+		} else {
+			pr.Close()
+		}
+		errCh <- err
+	}()
+	return newPipeWriteCloser(pw, size, errCh), nil
+}
+
 // ReadFile 读取整个文件内容。
 func (s *WebDAVStorage) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	rc, err := s.Open(ctx, path)
@@ -319,5 +336,6 @@ func contentRange(start, end, size int64) string {
 	return "bytes " + itoa(start) + "-" + itoa(end) + "/" + itoa(size)
 }
 
-// ensureWebDAVInterfaceCompile 编译期断言：WebDAVStorage 实现 Storage。
+// ensureWebDAVInterfaceCompile 编译期断言：WebDAVStorage 实现 Storage 与 StreamWriter。
 var _ Storage = (*WebDAVStorage)(nil)
+var _ StreamWriter = (*WebDAVStorage)(nil)

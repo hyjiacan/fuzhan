@@ -31,6 +31,23 @@ func TestBehaviorAnalytics_PublicOnlyAndSuccessSplit(t *testing.T) {
 			CreatedAt:  time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC),
 		}
 	}
+	// 为 Lifecycle 的 JOIN 准备权威索引记录（source_id=1，上传时间早于下载日）。
+	frp := &models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
+		FileName:  "f.pdf",
+		FilePath:  "/doc1.pdf",
+		RootName:  "root",
+		FullPath:  "/root/doc1.pdf",
+		FileSize:  100,
+		Status:    models.FileStatusActive,
+		CreatedAt: time.Date(2025, 12, 31, 8, 0, 0, 0, time.UTC),
+	}}
+	if err := db.Create(frp).Error; err != nil {
+		t.Fatalf("插入索引记录失败: %v", err)
+	}
+	if frp.ID != 1 {
+		t.Fatalf("测试基线要求首个索引记录 ID=1，实际 %d", frp.ID)
+	}
+
 	// 公共来源下载成功×2、失败×1，私有/临时/上传 各 1 条（应被排除）
 	records := []*models.OperationRecord{
 		mk("download", "public", "success", "/root/doc1.pdf", "1.1.1.1", "u1", 100),
@@ -90,9 +107,38 @@ func TestBehaviorAnalytics_PublicOnlyAndSuccessSplit(t *testing.T) {
 	if heatTotal != 2 {
 		t.Errorf("时段热度成功总和期望 2，实际 %d", heatTotal)
 	}
+
+	// Aggregate：SQL 侧按 full_path 收敛后再归类目录/扩展名。
+	dirs, err := svc.Aggregate(from, to, "dir", 10)
+	if err != nil {
+		t.Fatalf("Aggregate(dir) 失败: %v", err)
+	}
+	if len(dirs) != 1 || dirs[0].Key != "/root" || dirs[0].Count != 2 || dirs[0].Files != 2 {
+		t.Errorf("目录聚合期望 /root 计 2 且文件 2，实际 %+v", dirs)
+	}
+	types, err := svc.Aggregate(from, to, "type", 10)
+	if err != nil {
+		t.Fatalf("Aggregate(type) 失败: %v", err)
+	}
+	if len(types) != 1 || types[0].Key != "pdf" || types[0].Count != 2 || types[0].Files != 2 {
+		t.Errorf("扩展名聚合期望 pdf 计 2 且文件 2，实际 %+v", types)
+	}
+
+	// Lifecycle：下载集中在第 1 天（2026-01-01 相对上传日 2025-12-31）。
+	life, err := svc.Lifecycle(from, to, 30)
+	if err != nil {
+		t.Fatalf("Lifecycle 失败: %v", err)
+	}
+	if len(life) != 31 {
+		t.Errorf("生命周期点数期望 31，实际 %d", len(life))
+	}
+	if life[1].Downloads != 2 || life[1].Files != 1 {
+		t.Errorf("第 1 天期望 下载2/文件1，实际 下载%d/文件%d", life[1].Downloads, life[1].Files)
+	}
 }
 
-// TestBehaviorAnalytics_WatermarkCacheRefresh 验证水位缓存：新增公开下载事件会触发缓存失效并重算。
+// TestBehaviorAnalytics_WatermarkCacheRefresh 验证水位缓存：60s 窗口内即使有新增下载也复用缓存，
+// 显式 InvalidateCache（删除记录后由删除方调用）才立即强制重算。
 func TestBehaviorAnalytics_WatermarkCacheRefresh(t *testing.T) {
 	db := getTestDB(t)
 	svc := behavioranalytics.NewService(db)
@@ -124,7 +170,7 @@ func TestBehaviorAnalytics_WatermarkCacheRefresh(t *testing.T) {
 		t.Fatalf("首次 TotalDownloads 期望 1，实际 %d", sum1.TotalDownloads)
 	}
 
-	// 新增一条公开下载事件（新 id 位于水位之后），应触发缓存失效重算。
+	// 新增一条公开下载事件：60s 缓存窗口内仍复用旧结果，避免高频下载时反复全量重算。
 	extra := &models.OperationRecord{}
 	*extra = *base
 	extra.ID = 0
@@ -138,8 +184,18 @@ func TestBehaviorAnalytics_WatermarkCacheRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("二次 Summary 失败: %v", err)
 	}
-	if sum2.TotalDownloads != 2 {
-		t.Errorf("新增事件后 TotalDownloads 期望 2，实际 %d", sum2.TotalDownloads)
+	if sum2.TotalDownloads != 1 {
+		t.Errorf("缓存窗口内 TotalDownloads 期望仍为 1，实际 %d", sum2.TotalDownloads)
+	}
+
+	// 显式失效后才应看到新事件。
+	svc.InvalidateCache()
+	sum3, err := svc.Summary(from, to)
+	if err != nil {
+		t.Fatalf("三次 Summary 失败: %v", err)
+	}
+	if sum3.TotalDownloads != 2 {
+		t.Errorf("显式失效后 TotalDownloads 期望 2，实际 %d", sum3.TotalDownloads)
 	}
 }
 

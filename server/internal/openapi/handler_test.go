@@ -254,6 +254,100 @@ func TestGetFileInfoHidesOutOfScopeExistence(t *testing.T) {
 	}
 }
 
+// TestExportFilesStreamsValidJSON 验证 files/export 的逐条流式输出仍是完整合法的统一响应：
+// success/code/message/data 结构不变，files 为 JSON 数组，且 total/returned/truncated 语义正确。
+func TestExportFilesStreamsValidJSON(t *testing.T) {
+	db := setupOpenAPIHandlerDB(t)
+	h := NewHandler(db, nil, nil, map[string]string{"docs": ""}, nil, nil, nil, nil, 0)
+
+	records := []models.FileRecordPublic{
+		{FileRecordBase: models.FileRecordBase{FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 10, Status: models.FileStatusActive}},
+		{FileRecordBase: models.FileRecordBase{FileName: "b.txt", FilePath: "/b.txt", FullPath: "/docs/b.txt", RootName: "docs", FileSize: 20, Status: models.FileStatusActive}},
+	}
+	if err := db.Create(&records).Error; err != nil {
+		t.Fatalf("写入测试记录失败: %v", err)
+	}
+
+	c, w := newTestContext(http.MethodGet, "/api/v1/open/files/export?limit=1", nil)
+	h.ExportFiles(c)
+
+	var resp struct {
+		Success bool `json:"success"`
+		Code    int  `json:"code"`
+		Data    struct {
+			Path      string                   `json:"path"`
+			Files     []map[string]interface{} `json:"files"`
+			Total     int64                    `json:"total"`
+			Returned  int                      `json:"returned"`
+			Truncated bool                     `json:"truncated"`
+			Limit     int64                    `json:"limit"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("流式响应不是合法 JSON: %v, body=%s", err, w.Body.String())
+	}
+	if !resp.Success || resp.Code != 0 {
+		t.Errorf("期望 success=true/code=0，实际 %+v", resp)
+	}
+	if resp.Data.Total != 2 || resp.Data.Returned != 1 || !resp.Data.Truncated || resp.Data.Limit != 1 {
+		t.Errorf("流式导出统计不符合期望: %+v", resp.Data)
+	}
+	if len(resp.Data.Files) != 1 || resp.Data.Files[0]["name"] != "a.txt" {
+		t.Errorf("期望仅返回首条 a.txt，实际 %+v", resp.Data.Files)
+	}
+}
+
+// TestStatsFilesCachesResult 验证 files/stats 的 60s 进程内缓存：窗口内新增记录不会触发重算。
+func TestStatsFilesCachesResult(t *testing.T) {
+	db := setupOpenAPIHandlerDB(t)
+	h := NewHandler(db, nil, nil, map[string]string{"docs": ""}, nil, nil, nil, nil, 0)
+
+	first := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
+		FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs",
+		FileSize: 10, Status: models.FileStatusActive,
+	}}
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatalf("写入测试记录失败: %v", err)
+	}
+
+	c, w := newTestContext(http.MethodGet, "/api/v1/open/files/stats", nil)
+	h.StatsFiles(c)
+	var resp1 struct {
+		Data struct {
+			TotalCount int64 `json:"total_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("解析首次统计响应失败: %v", err)
+	}
+	if resp1.Data.TotalCount != 1 {
+		t.Fatalf("首次统计 total_count 期望 1，实际 %d", resp1.Data.TotalCount)
+	}
+
+	second := first
+	second.ID = 0
+	second.FileName = "b.txt"
+	second.FilePath = "/b.txt"
+	second.FullPath = "/docs/b.txt"
+	if err := db.Create(&second).Error; err != nil {
+		t.Fatalf("写入第二条记录失败: %v", err)
+	}
+
+	c, w = newTestContext(http.MethodGet, "/api/v1/open/files/stats", nil)
+	h.StatsFiles(c)
+	var resp2 struct {
+		Data struct {
+			TotalCount int64 `json:"total_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("解析二次统计响应失败: %v", err)
+	}
+	if resp2.Data.TotalCount != 1 {
+		t.Errorf("缓存窗口内 total_count 期望仍为 1，实际 %d", resp2.Data.TotalCount)
+	}
+}
+
 func TestDeleteFilePermissionSplit(t *testing.T) {
 	root := t.TempDir()
 	// FileService.resolvePath 依赖全局根目录映射，测试中临时注册并在结束后恢复。

@@ -135,11 +135,14 @@ func (s *Service) InvalidateCache() {
 	s.cache.clear()
 }
 
-// cached 以 key 读取/写入缓存：命中且水位内无新增公开下载事件则直接返回，否则执行 compute() 并缓存。
-// 写入时记录水位（当前最大公开下载事件 id），供后续命中判定。
+// cached 以 key 读取/写入缓存：命中且（距计算不足 maxCacheAge 或水位内无新增公开下载事件）则直接返回，
+// 否则执行 compute() 并缓存。写入时记录水位（当前最大公开下载事件 id），供后续命中判定。
+// 注意：有新增下载也至少保留一个 maxCacheAge 窗口，避免高频下载时图表每次打开都全量重算。
 func (s *Service) cached(key string, compute func() (interface{}, error)) (interface{}, error) {
-	if e, ok := s.cache.get(key); ok && !s.hasNewDl(e.wm) {
-		return e.data, nil
+	if e, ok := s.cache.get(key); ok {
+		if time.Since(e.at) < maxCacheAge || !s.hasNewDl(e.wm) {
+			return e.data, nil
+		}
 	}
 	v, err := compute()
 	if err != nil {
@@ -257,14 +260,8 @@ func (s *Service) Summary(from, to time.Time) (*SummaryResult, error) {
 	return v.(*SummaryResult), nil
 }
 
-// dailyRow 供 Go 侧日期聚合的原始行（SQL 仅取列，日期分组在 Go 内完成，避免数据库日期方言）
-type dailyRow struct {
-	CreatedAt time.Time
-	DlOk      int
-}
-
 // TrendPoints 创建时序点序列（按粒度聚合，成功与失败两条线）；sourceID>0 时限定某公共文件。
-// 日期分组在 Go 内完成：SQL 只负责按时间/来源过滤并取 created_at，兼容 SQLite/MySQL/PostgreSQL。
+// 日期分组在 SQL 侧按天完成（dateKeyExpr 适配各方言），周/月粒度再在 Go 内归并。
 func (s *Service) TrendPoints(from, to time.Time, granularity string, sourceID uint) ([]TrendPoint, error) {
 	from, to = normalizeRange(from, to)
 	if granularity != "month" && granularity != "week" {
@@ -273,29 +270,29 @@ func (s *Service) TrendPoints(from, to time.Time, granularity string, sourceID u
 
 	v, err := s.cached(cacheKey("trend", from, to, granularity, strconv.FormatUint(uint64(sourceID), 10)),
 		func() (interface{}, error) {
+			dayExpr := dateKeyExpr(s.db, "created_at")
+			type trendRow struct {
+				D      string
+				Count  int64
+				Failed int64
+			}
+			var rows []trendRow
 			db := s.db.Model(&models.OperationRecord{}).
-				Select("created_at, dl_ok").
+				Select(dayExpr+" AS d, "+
+					"SUM(CASE WHEN dl_ok = ? THEN 0 ELSE 1 END) AS count, "+
+					"SUM(CASE WHEN dl_ok = ? THEN 1 ELSE 0 END) AS failed", dlOkFailed, dlOkFailed).
 				Where(publicDownloadCond+" AND created_at >= ? AND created_at < ?", from, to)
 			if sourceID > 0 {
 				db = db.Where("source_id = ?", sourceID)
 			}
-
-			var rows []dailyRow
-			if err := db.Order("created_at ASC").Scan(&rows).Error; err != nil {
+			// 按天在 SQL 侧聚合：行数从"区间内全部下载次数"降为"区间天数"。
+			if err := db.Group(dayExpr).Order(dayExpr + " ASC").Scan(&rows).Error; err != nil {
 				return nil, err
 			}
 
-			dayMap := make(map[string]*TrendPoint)
+			dayMap := make(map[string]*TrendPoint, len(rows))
 			for _, r := range rows {
-				key := r.CreatedAt.Format("2006-01-02")
-				if _, ok := dayMap[key]; !ok {
-					dayMap[key] = &TrendPoint{Time: key}
-				}
-				if r.DlOk == dlOkFailed {
-					dayMap[key].Failed++
-				} else {
-					dayMap[key].Count++
-				}
+				dayMap[r.D] = &TrendPoint{Time: r.D, Count: r.Count, Failed: r.Failed}
 			}
 			// 占满区间内每一天
 			for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
@@ -540,26 +537,32 @@ func (s *Service) FailureReasons(from, to time.Time, limit int) ([]FailureStat, 
 }
 
 // Heatmap 获取时段热度分布（周几 × 24 小时，仅公共来源成功下载）。
-// 周几/小时在 Go 内计算（SQL 只取 created_at），避免 strftime 等日期方言函数。
+// 周几/小时在 SQL 侧按方言函数聚合（最多 168 行），避免把区间内全部下载记录读入内存。
 func (s *Service) Heatmap(from, to time.Time) ([]HeatCell, error) {
 	from, to = normalizeRange(from, to)
 	v, err := s.cached(cacheKey("heatmap", from, to), func() (interface{}, error) {
-		var rows []dailyRow
+		wdExpr, hourExpr := weekdayHourExpr(s.db, "created_at")
+		type heatRow struct {
+			Wd    int
+			H     int
+			Count int64
+		}
+		var rows []heatRow
 		err := s.db.Model(&models.OperationRecord{}).
-			Select("created_at, dl_ok").
+			Select(wdExpr+" AS wd, "+hourExpr+" AS h, COUNT(*) AS count").
 			Where(publicDownloadCond+" AND dl_ok = ? AND created_at >= ? AND created_at < ?",
 				dlOkSuccess, from, to).
+			Group(wdExpr + ", " + hourExpr).
 			Scan(&rows).Error
 		if err != nil {
 			return nil, err
 		}
 
-		// 键 = 周几(1..7) * 100 + 小时
-		counts := make(map[int]int64)
+		// 键 = 周几(1..7) * 100 + 小时；SQL 侧周几统一为 0=周日
+		counts := make(map[int]int64, len(rows))
 		for _, r := range rows {
-			wd := int(r.CreatedAt.Weekday()) // 0=周日 .. 6=周六
-			wd1 := (wd+6)%7 + 1              // 归一为周一=1 .. 周日=7
-			counts[wd1*100+r.CreatedAt.Hour()]++
+			wd1 := (r.Wd+6)%7 + 1 // 归一为周一=1 .. 周日=7
+			counts[wd1*100+r.H] += r.Count
 		}
 
 		// 返回完整的 7×24 格子，缺失计 0
@@ -595,37 +598,40 @@ func (s *Service) Aggregate(from, to time.Time, dimension string, limit int) ([]
 		type row struct {
 			FullPath string
 			FileName string
+			Count    int64
 		}
 		var rows []row
+		// 先在 SQL 侧按文件路径收敛（行数 = 区间内有下载的去重文件数），再在 Go 内按目录/扩展名归类。
 		err := s.db.Model(&models.OperationRecord{}).
-			Select("full_path, file_name").
+			Select("full_path, MAX(file_name) AS file_name, COUNT(*) AS count").
 			Where(publicDownloadCond+" AND dl_ok = ? AND created_at >= ? AND created_at < ?",
 				dlOkSuccess, from, to).
+			Group("full_path").
 			Scan(&rows).Error
 		if err != nil {
 			return nil, err
 		}
 
-		// key -> {count, files 去重集合}
+		// key -> {count, files 去重文件数}；同一 full_path 已由 GROUP BY 收敛为一行。
 		type acc struct {
 			count int64
-			files map[string]struct{}
+			files int64
 		}
 		grouped := make(map[string]*acc)
 		for _, r := range rows {
 			key := aggKey(r.FullPath, r.FileName, dimension)
 			a, ok := grouped[key]
 			if !ok {
-				a = &acc{files: make(map[string]struct{})}
+				a = &acc{}
 				grouped[key] = a
 			}
-			a.count++
-			a.files[r.FullPath] = struct{}{}
+			a.count += r.Count
+			a.files++
 		}
 
 		result := make([]AggItem, 0, len(grouped))
 		for key, a := range grouped {
-			result = append(result, AggItem{Key: key, Count: a.count, Files: int64(len(a.files))})
+			result = append(result, AggItem{Key: key, Count: a.count, Files: a.files})
 		}
 		sort.Slice(result, func(i, j int) bool {
 			if result[i].Count != result[j].Count {
@@ -673,19 +679,22 @@ func (s *Service) Lifecycle(from, to time.Time, capDays int) ([]LifecyclePoint, 
 	}
 
 	v, err := s.cached(cacheKey("lifecycle", from, to, strconv.Itoa(capDays)), func() (interface{}, error) {
+		opDayExpr := dateKeyExpr(s.db, "operation_records.created_at")
 		type row struct {
-			OpCreated  time.Time
+			Day        string
 			FileCreate time.Time
 			SourceID   uint
+			Count      int64
 		}
 		var rows []row
+		// 先按（文件, 下载日）在 SQL 侧收敛，行数从"下载次数"降为"文件×天"。
 		err := s.db.Model(&models.OperationRecord{}).
-			Select("operation_records.created_at AS op_created, frp.created_at AS file_create, operation_records.source_id").
+			Select(opDayExpr+" AS day, frp.created_at AS file_create, operation_records.source_id, COUNT(*) AS count").
 			Joins("JOIN "+models.FileRecordPublic{}.TableName()+" frp ON frp.id = operation_records.source_id AND frp.deleted_at IS NULL AND frp.status = ?", models.FileStatusActive).
 			Where("operation_records.dl_event = ? AND operation_records.dl_ok = ? AND operation_records.source_id > 0 AND operation_records.deleted_at IS NULL",
 				dlOkSuccess, dlOkSuccess).
 			Where("operation_records.created_at >= ? AND operation_records.created_at < ?", from, to).
-			Order("operation_records.created_at ASC").
+			Group(opDayExpr + ", frp.created_at, operation_records.source_id").
 			Scan(&rows).Error
 		if err != nil {
 			return nil, err
@@ -694,11 +703,14 @@ func (s *Service) Lifecycle(from, to time.Time, capDays int) ([]LifecyclePoint, 
 		dlBy := make(map[int]int64)
 		fileSet := make(map[int]map[uint]struct{})
 		for _, r := range rows {
-			opD := truncateDay(r.OpCreated)
 			fD := truncateDay(r.FileCreate)
+			opD, perr := time.Parse("2006-01-02", r.Day)
+			if perr != nil {
+				opD = time.Time{}
+			}
 			if opD.IsZero() || fD.IsZero() || !opD.After(fD) {
 				// 上传时间异常（如空/晚于下载）则按 0 天归入，避免丢失
-				dlBy[0]++
+				dlBy[0] += r.Count
 				if fileSet[0] == nil {
 					fileSet[0] = make(map[uint]struct{})
 				}
@@ -709,7 +721,7 @@ func (s *Service) Lifecycle(from, to time.Time, capDays int) ([]LifecyclePoint, 
 			if d < 0 {
 				d = 0
 			}
-			dlBy[d]++
+			dlBy[d] += r.Count
 			if fileSet[d] == nil {
 				fileSet[d] = make(map[uint]struct{})
 			}

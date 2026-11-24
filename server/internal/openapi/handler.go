@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/constants"
@@ -64,6 +65,9 @@ type Handler struct {
 	searchIdx *search.SearchIndex
 	// chunkSize 分片大小（字节），由配置 upload.chunk_size 决定
 	chunkSize int64
+	// statsMu / statsCache files/stats 聚合结果的进程内短时缓存（见 batch.go）。
+	statsMu    sync.Mutex
+	statsCache map[string]statsCacheEntry
 }
 
 // NewHandler 创建 Open API 处理器

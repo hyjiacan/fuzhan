@@ -12,9 +12,11 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -83,6 +85,58 @@ type Storage interface {
 	// ServeContent 流式输出文件内容到 http.ResponseWriter（支持 Range/206 断点续传）。
 	// 内部先 Stat 获取大小与修改时间，再 Open 流式写入。
 	ServeContent(ctx context.Context, w http.ResponseWriter, r *http.Request, name string, path string) error
+}
+
+// StreamWriter 可选能力：以"已知总大小"的流式方式写入对象。
+//
+// 实现该接口的后端不会把整对象缓冲在内存中，而是边写边上传；
+// 未实现时调用方应回退到 OpenWriter（对象存储会缓冲到 Close 再 Put）。
+// 主要用于分片上传收尾时合并大对象，把峰值内存从"整文件"降为常量。
+type StreamWriter interface {
+	OpenStreamWriter(ctx context.Context, path string, size int64) (io.WriteCloser, error)
+}
+
+// pipeWriteCloser 把 io.Pipe 写端包装为 WriteCloser：
+// 写入期间由后端 goroutine 从读端消费并上传；Close 会关闭写端并等待上传结果。
+// 声明大小与实际写入不一致时，按失败中止上传（避免产出被截断的对象）。
+type pipeWriteCloser struct {
+	pw      *io.PipeWriter
+	size    int64
+	written int64
+	errCh   <-chan error
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// newPipeWriteCloser 创建 pipeWriteCloser。
+func newPipeWriteCloser(pw *io.PipeWriter, size int64, errCh <-chan error) *pipeWriteCloser {
+	return &pipeWriteCloser{pw: pw, size: size, errCh: errCh}
+}
+
+func (w *pipeWriteCloser) Write(p []byte) (int, error) {
+	n, err := w.pw.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+func (w *pipeWriteCloser) Close() error {
+	w.closeOnce.Do(func() {
+		if w.written != w.size {
+			shortErr := fmt.Errorf("流式写入字节数不匹配: 实际 %d, 声明 %d", w.written, w.size)
+			w.pw.CloseWithError(shortErr)
+			// 优先返回后端真实错误（如网络中断），否则返回长度不匹配。
+			if err := <-w.errCh; err != nil {
+				w.closeErr = err
+			} else {
+				w.closeErr = shortErr
+			}
+			return
+		}
+		_ = w.pw.Close()
+		w.closeErr = <-w.errCh
+	})
+	return w.closeErr
 }
 
 // IsNotExist 判断错误是否为"不存在"语义。
