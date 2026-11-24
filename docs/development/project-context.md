@@ -98,6 +98,7 @@ lightshare/
 | storage-alert | `storageAlertService.Run` | 非 nil 才启动 |
 
 - 收到 SIGINT/SIGTERM：取消 worker → 等待（上限 30s，超时打印 goroutine 堆栈）→ 停 Watcher → 关检索索引 writer → 依次排空 `StopRecordWriter` / `StopDDoSDetector` / `StopWriter` / `StopDownloadCountRecorder` / `webhook.Stop()`。第二次信号直接 `os.Exit(1)`。
+- Webhook 端点 worker 不在 `WorkerManager` 中：`webhook.Init` + `Start` 后常驻，每个端点一个 goroutine + 有界队列（默认 256）；配置保存钩子调用 `webhook.Sync` 增删端点 worker。`webhook.Stop()` 停止接收新事件，等待各端点队列排空（上限 10s），超时把剩余事件落盘到 `work_dir/webhook/spill/<url 哈希>.jsonl` 后关闭文件；队列满时同样落盘，由该端点 worker 在空闲/启动时按顺序回灌（认领文件后再投递，避免重复）。
 - 收到配置变更：停全部 worker → `hotSwapDB()`（driver/DSN 变更才切换并 AutoMigrate 子集）→ `continue` 重建路由与 worker。
 
 ---

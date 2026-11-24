@@ -2,7 +2,6 @@ package webhook
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,38 +12,47 @@ import (
 )
 
 // Dispatcher 进程内 Webhook 事件派发器。
-// 采用「有界 channel + 单消费者 goroutine」轻量进程内消息队列：
-//   - Send 非阻塞投递，队列满载时丢弃并记录告警日志，绝不阻塞业务请求；
-//   - 消费者依次从队列取事件，发送前实时读取配置（支持热更新）；
-//   - 生命周期与进程绑定：bootstrap 启动阶段 Start，进程退出时 Stop 排空已排队事件。
-//     配置热重启不重建派发器，仅通过 Sync 同步启用开关。
+// 采用「每端点一个有界队列 + 独立 worker」的隔离模型：
+//   - Send 非阻塞投递到所有匹配端点；某端点队列满时把事件落盘（不丢弃、不阻塞业务请求）；
+//   - 每个端点独立 goroutine 消费，慢/不可达端点只影响自己的队列；
+//   - 端点配置实时读取（支持热更新），端点增删由 reconcile 创建/停止 worker；
+//   - 生命周期与进程绑定：bootstrap 启动阶段 Start，进程退出时 Stop 排空并落盘剩余事件。
 type Dispatcher struct {
-	ch      chan Event
-	done    chan struct{}
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	once    sync.Once
-	seq     atomic.Uint64
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup // 全部端点 worker（含已移除端点的收尾 goroutine）
+	once   sync.Once
+	seq    atomic.Uint64
 	enabled atomic.Bool
+
+	// queueSize 每个端点队列的容量（默认 defaultEndpointQueueSize，测试可注入）。
+	queueSize int
+	// configFn 读取最新配置的入口，便于测试注入；生产环境为 appconfig.GetWebhookConfig。
+	configFn func() appconfig.WebhookConfig
+
+	mu      sync.Mutex
+	workers map[string]*endpointWorker
+	stopped bool
 }
 
-// webhookDrainTimeout 进程退出时等待队列排空的最长时间，超时后取消在途请求。
-const webhookDrainTimeout = 5 * time.Second
+// webhookDrainTimeout 进程退出时等待各端点队列排空的最长时间；超时后取消在途请求，
+// worker 会把剩余事件落盘后退出。
+const webhookDrainTimeout = 10 * time.Second
 
 // NewDispatcher 创建派发器。
-// 队列容量取 max(config.QueueSize, 1)，同时记录是否启用，避免每次投递读配置加锁。
+// 端点队列容量默认 256；显式配置了更小的 webhook.queue_size 时以配置为准（避免放大积压）。
 func NewDispatcher(cfg appconfig.WebhookConfig) *Dispatcher {
-	queue := cfg.QueueSize
-	if queue <= 0 {
-		queue = 1024
+	queue := defaultEndpointQueueSize
+	if cfg.QueueSize > 0 && cfg.QueueSize < queue {
+		queue = cfg.QueueSize
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Dispatcher{
-		ch:     make(chan Event, queue),
-		done:   make(chan struct{}),
-		ctx:    ctx,
-		cancel: cancel,
+		ctx:       ctx,
+		cancel:    cancel,
+		queueSize: queue,
+		configFn:  appconfig.GetWebhookConfig,
+		workers:   make(map[string]*endpointWorker),
 	}
 	d.enabled.Store(cfg.Enabled)
 	// 事件权限为空表示不接收任何事件（默认拒绝）；启动时提示，避免端点静默失效
@@ -65,7 +73,7 @@ func (d *Dispatcher) Enabled() bool {
 
 // currentConfig 实时读取最新配置（支持配置热更新后立即生效）。
 func (d *Dispatcher) currentConfig() appconfig.WebhookConfig {
-	cfg := appconfig.GetWebhookConfig()
+	cfg := d.configFn()
 	if cfg.TimeoutSeconds <= 0 {
 		cfg.TimeoutSeconds = 10
 	}
@@ -75,12 +83,22 @@ func (d *Dispatcher) currentConfig() appconfig.WebhookConfig {
 	return cfg
 }
 
-// Send 将一条事件异步投入队列（非阻塞）。未启用/已停止/队列满载时返回 false。
+// Send 将一条事件异步投递给所有匹配的启用端点。未启用/已停止/无匹配端点时返回 false。
 // event 字段与时间戳由 Send 统一补全，调用方只需提供事件类型与负载。
+// 队列满的端点会把事件落盘，因此返回值只表示「至少有一个端点接收（含落盘）」。
 func (d *Dispatcher) Send(eventType, source string, payload interface{}) bool {
 	if !d.enabled.Load() {
 		return false
 	}
+	cfg := d.currentConfig()
+	if !cfg.Enabled {
+		return false
+	}
+	endpoints := cfg.EffectiveEndpoints()
+	if len(endpoints) == 0 {
+		return false
+	}
+
 	ev := Event{
 		ID:        d.seq.Add(1),
 		Event:     eventType,
@@ -88,126 +106,145 @@ func (d *Dispatcher) Send(eventType, source string, payload interface{}) bool {
 		Timestamp: time.Now(),
 		Payload:   payload,
 	}
-	select {
-	case d.ch <- ev:
-		return true
-	case <-d.done:
-		return false
-	default:
-		utils.Warn("Webhook 事件队列满载，丢弃事件以避免背压",
-			utils.String("event", eventType),
-			utils.Int64("id", int64(ev.ID)))
-		return false
-	}
-}
 
-// subscribe 从队列取一条事件；未停止但通道已关闭或 Stop 完成时返回 false。
-func (d *Dispatcher) subscribe(ev *Event) bool {
-	select {
-	case e, ok := <-d.ch:
-		if !ok {
-			return false
+	matched := make([]appconfig.WebhookEndpoint, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if !ep.IsEnabled() || strings.TrimSpace(ep.URL) == "" || !ep.MatchesEvent(eventType) {
+			continue
 		}
-		*ev = e
-		return true
-	case <-d.done:
+		matched = append(matched, ep)
+	}
+	if len(matched) == 0 {
 		return false
 	}
-}
 
-// Start 启动消费 goroutine（bootstrap 阶段调用一次；Stop 前常驻运行）。
-func (d *Dispatcher) Start() {
-	d.wg.Add(1)
-	go d.run()
-}
-
-// run 消费循环：从队列取事件逐条发送；Stop 关闭 done 后先排空剩余事件再退出。
-func (d *Dispatcher) run() {
-	defer d.wg.Done()
-	var ev Event
-	for d.subscribe(&ev) {
-		d.dispatch(ev)
-	}
-	// done 已关闭：排空已排队事件，尽量不丢事件
-	for {
-		select {
-		case e, ok := <-d.ch:
-			if !ok {
-				return
-			}
-			d.dispatch(e)
-		default:
-			return
+	// 一次加锁取齐（必要时创建）所有匹配端点的 worker，避免每个端点重复加锁
+	workers := d.workersFor(matched, defaultsFrom(cfg))
+	accepted := false
+	for _, w := range workers {
+		if w.enqueue(ev) {
+			accepted = true
 		}
 	}
+	return accepted
 }
 
-// dispatch 将单条事件发送到当前配置的全部启用端点。
-// 逐端点独立构造 sender 以应用端点级 secret/headers/query 与超时配置；空 URL、
-// 禁用或不匹配事件过滤规则的端点跳过。
-func (d *Dispatcher) dispatch(ev Event) {
-	cfg := d.currentConfig()
-	if !cfg.Enabled {
-		return // 派发期间被热更新关闭，直接丢弃本轮已取出的事件
+// workersFor 取回匹配端点的 worker，缺失的端点在此创建并启动。
+// 已存在 worker 的配置由 Sync/reconcile 刷新，投递路径只做查询以降低锁开销。
+func (d *Dispatcher) workersFor(endpoints []appconfig.WebhookEndpoint, defaults endpointDefaults) []*endpointWorker {
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return nil
 	}
-	ctx := d.ctx
-	timeout := cfg.TimeoutSeconds
-	maxRetries := cfg.MaxRetries
-	// 每次构造 client 以实时读取超时配置（代价可忽略）
+	workers := make([]*endpointWorker, 0, len(endpoints))
+	var created []*endpointWorker
+	for _, ep := range endpoints {
+		key := strings.TrimSpace(ep.URL)
+		if w := d.workers[key]; w != nil {
+			workers = append(workers, w)
+			continue
+		}
+		w := newEndpointWorker(d, key, ep, defaults, d.queueSize)
+		d.workers[key] = w
+		d.wg.Add(1)
+		workers = append(workers, w)
+		created = append(created, w)
+	}
+	d.mu.Unlock()
+
+	for _, w := range created {
+		go w.run()
+	}
+	return workers
+}
+
+// reconcile 按最新配置同步端点 worker：新增端点创建 worker，移除/禁用的端点停止 worker，
+// 已存在的端点刷新配置快照（secret/headers/超时/重试/事件权限热生效）。
+func (d *Dispatcher) reconcile(cfg appconfig.WebhookConfig) {
+	defaults := defaultsFrom(cfg)
+
+	desired := make(map[string]appconfig.WebhookEndpoint)
 	for _, ep := range cfg.EffectiveEndpoints() {
 		if !ep.IsEnabled() || strings.TrimSpace(ep.URL) == "" {
 			continue
 		}
-		if !ep.MatchesEvent(ev.Event) {
+		desired[strings.TrimSpace(ep.URL)] = ep
+	}
+
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return
+	}
+	for key, w := range d.workers {
+		ep, ok := desired[key]
+		if !ok {
+			delete(d.workers, key)
+			w.stop()
 			continue
 		}
-		epTimeout := ep.TimeoutSeconds
-		if epTimeout <= 0 {
-			epTimeout = timeout
+		w.update(ep, defaults)
+	}
+	var created []*endpointWorker
+	for key, ep := range desired {
+		if _, ok := d.workers[key]; ok {
+			continue
 		}
-		epRetries := ep.MaxRetries
-		if epRetries <= 0 {
-			epRetries = maxRetries
-		}
-		client := &http.Client{Timeout: time.Duration(epTimeout) * time.Second}
-		s := &sender{
-			client:     client,
-			secret:     cfg.Secret,
-			maxRetries: epRetries,
-			endpoint:   &ep,
-		}
-		if _, err := s.send(ctx, ep.URL, ev); err != nil {
-			utils.Error("Webhook 推送最终失败",
-				utils.String("url", redactURL(ep.URL)),
-				utils.String("event", ev.Event),
-				utils.Int64("id", int64(ev.ID)),
-				utils.Err(err))
-		}
+		w := newEndpointWorker(d, key, ep, defaults, d.queueSize)
+		d.workers[key] = w
+		d.wg.Add(1)
+		created = append(created, w)
+	}
+	d.mu.Unlock()
+
+	for _, w := range created {
+		go w.run()
 	}
 }
 
-// Sync 应用配置热更新：重读启用开关（由保存后的 AddOnSaveHook 触发）。
+// Start 按当前配置启动端点 worker（bootstrap 阶段调用一次；Stop 前常驻运行）。
+func (d *Dispatcher) Start() {
+	d.reconcile(d.currentConfig())
+}
+
+// Sync 应用配置热更新：同步启用开关并重建端点 worker 集合。
 func (d *Dispatcher) Sync(cfg appconfig.WebhookConfig) {
 	d.enabled.Store(cfg.Enabled)
+	d.reconcile(cfg)
 }
 
-// Stop 停止派发：关闭投递口并等待已排队事件排空后退出（幂等，进程退出时调用）。
-// 为避免关机被长时间阻塞（重试/超时叠加），排空最多等待 webhookDrainTimeout，
-// 超时后取消在途请求并等待消费协程退出。
+// Stop 停止派发：停止接收新事件并等待各端点队列排空后退出（幂等，进程退出时调用）。
+// 排空最多等待 webhookDrainTimeout；超时后取消在途请求，worker 把剩余事件落盘并关闭文件。
 func (d *Dispatcher) Stop() {
-	d.once.Do(func() { close(d.done) })
-	finished := make(chan struct{})
-	go func() {
-		d.wg.Wait()
-		close(finished)
-	}()
-	select {
-	case <-finished:
-	case <-time.After(webhookDrainTimeout):
-		utils.Warn("Webhook 派发器排空超时，取消在途发送",
-			utils.Duration("timeout", webhookDrainTimeout))
+	d.once.Do(func() {
+		d.mu.Lock()
+		d.stopped = true
+		workers := make([]*endpointWorker, 0, len(d.workers))
+		for _, w := range d.workers {
+			workers = append(workers, w)
+		}
+		d.workers = make(map[string]*endpointWorker)
+		d.mu.Unlock()
+
+		// 先停止接收：各 worker 收到 stop 信号后自行排空 / 落盘
+		for _, w := range workers {
+			w.stop()
+		}
+
+		finished := make(chan struct{})
+		go func() {
+			d.wg.Wait()
+			close(finished)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(webhookDrainTimeout):
+			utils.Warn("Webhook 派发器排空超时，取消在途发送并将剩余事件落盘",
+				utils.Duration("timeout", webhookDrainTimeout))
+			d.cancel()
+			<-finished
+		}
 		d.cancel()
-		<-finished
-	}
-	d.cancel()
+	})
 }

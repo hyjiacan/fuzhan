@@ -473,7 +473,7 @@ type WebhookConfig struct {
 	Secret         string            `yaml:"secret,omitempty"`          // 默认签名密钥，用于生成 X-Fuzhan-Signature 报头
 	TimeoutSeconds int               `yaml:"timeout_seconds,omitempty"` // 默认单次请求超时（秒），默认 10
 	MaxRetries     int               `yaml:"max_retries,omitempty"`     // 默认失败重试次数，默认 3（指数退避）
-	QueueSize      int               `yaml:"queue_size,omitempty"`      // 进程内事件队列容量，默认 1024，满载丢弃并告警
+	QueueSize      int               `yaml:"queue_size,omitempty"`      // 每个端点的事件队列容量（默认/上限 256，配置更小值时以配置为准）；满载落盘待重投
 }
 
 // EffectiveEndpoints 返回参与派发的端点列表：

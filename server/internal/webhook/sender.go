@@ -24,9 +24,11 @@ import (
 const SignatureHeader = "X-Fuzhan-Signature"
 
 // sender 负责向单个回调地址发送一次事件（含失败重试）。
+// 使用包级共享 http.Client 复用连接；timeout 为「每次尝试」的超时（不再用 Client.Timeout，
+// 否则整轮重试与退避会被算进同一个总超时）。
 type sender struct {
-	client *http.Client
-	secret string
+	timeout time.Duration
+	secret  string
 	// maxRetries 失败重试次数（不含首次发送）；0 表示不重试。
 	maxRetries int
 	// endpoint 端点级配置（headers/query/独立 secret），便于发送方身份与接收方鉴权。
@@ -163,6 +165,12 @@ func (s *sender) send(ctx context.Context, url string, ev Event) (int, error) {
 // sendOnce 执行一次 HTTP POST。2xx/3xx 视为成功并返回状态码；
 // 其余状态码按可重试错误处理（4xx 客户端错误除外，见下）。
 func (s *sender) sendOnce(ctx context.Context, rawURL string, body []byte, sig string) (int, error) {
+	// 每次尝试独立计时，保持原 http.Client{Timeout} 的语义
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	finalURL := rawURL
 	// 合并端点级 query 参数（仅追加 URL 中没有的键，保留 URL 自带参数）
 	if s.endpoint != nil && len(s.endpoint.Query) > 0 {
@@ -199,7 +207,7 @@ func (s *sender) sendOnce(ctx context.Context, rawURL string, body []byte, sig s
 	}
 
 	start := time.Now()
-	resp, err := s.client.Do(req)
+	resp, err := webhookHTTPClient.Do(req)
 	if err != nil {
 		return 0, err
 	}

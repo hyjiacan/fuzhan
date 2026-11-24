@@ -348,7 +348,7 @@ func validateConfig() {
 		GlobalConfig.Webhook.MaxRetries = 3
 	}
 	if GlobalConfig.Webhook.QueueSize <= 0 {
-		GlobalConfig.Webhook.QueueSize = 1024
+		GlobalConfig.Webhook.QueueSize = 256
 	}
 	if GlobalConfig.Webhook.Enabled && len(GlobalConfig.Webhook.EffectiveEndpoints()) == 0 {
 		utils.Warn("配置: webhook.enabled=true 但未配置 endpoints（或旧 urls）为空，Webhook 不会发送任何推送")

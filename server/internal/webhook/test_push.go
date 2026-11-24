@@ -2,7 +2,6 @@ package webhook
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"fuzhan/internal/appconfig"
@@ -55,7 +54,7 @@ func TestPush(cfg appconfig.WebhookConfig) []TestResult {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), (time.Duration(epTimeout)*time.Second)*(time.Duration(maxRetries+2)))
 		s := &sender{
-			client:     &http.Client{Timeout: time.Duration(epTimeout) * time.Second},
+			timeout:    time.Duration(epTimeout) * time.Second,
 			secret:     cfg.Secret,
 			maxRetries: maxRetries,
 			endpoint:   &ep,
