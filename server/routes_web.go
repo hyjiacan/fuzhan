@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"time"
 
 	"fuzhan/internal/access/webdav"
 	"fuzhan/internal/appconfig"
@@ -12,6 +13,17 @@ import (
 	"fuzhan/internal/utils"
 
 	"github.com/gin-gonic/gin"
+)
+
+// 按路由分级的请求超时（F-30）。仅挂在明确的普通/聚合/导出边界上，
+// 上传、下载、分片、finalize、预览、WebDAV、FTP、SSE 不挂。
+const (
+	// requestTimeoutNormal 普通 JSON API（列表/详情/统计/管理）的请求超时。
+	requestTimeoutNormal = 5 * time.Second
+	// requestTimeoutAggregate 聚合查询（monitor、stats、行为分析、资源历史）的请求超时。
+	requestTimeoutAggregate = 10 * time.Second
+	// requestTimeoutExport 全量元数据导出（openapi files/export）的请求超时。
+	requestTimeoutExport = 10 * time.Minute
 )
 
 // registerApiRoutes 注册 /api/v1 下的全部业务路由。
@@ -45,27 +57,28 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	// 就绪探针统一收敛到 LoginGate，强制登录开启后不再匿名可访问
 	web.GET("/ready", healthHandler.Ready)
 	// 监控指标路由（需要认证，防止信息泄露）
-	web.GET("/monitor/metrics", authMiddleware.AuthRequired(), middleware.PrometheusHandler())
+	web.GET("/monitor/metrics", authMiddleware.AuthRequired(), middleware.RequestTimeout(requestTimeoutAggregate), middleware.PrometheusHandler())
 
 	// 系统监测路由
 	// 存储与访问统计是重查询（整盘 Walk / operation_records 计数），仅管理面板使用，
 	// 加管理员认证避免未授权者反复触发磁盘 IO/全表统计（廉价 DoS）。
 	// keywords/recent/rankings/hot-downloads 被公开的 /hot、/recent 页使用，保持可匿名访问。
-	web.GET("/monitor/storage", authMiddleware.AuthRequired(), middleware.RequireAdmin(), monitorHandler.Storage)
-	web.GET("/monitor/access", authMiddleware.AuthRequired(), middleware.RequireAdmin(), monitorHandler.Access)
-	web.GET("/monitor/keywords", monitorHandler.Keywords)
-	web.GET("/monitor/recent", monitorHandler.RecentKeywords)
-	web.GET("/monitor/rankings", monitorHandler.Rankings)
-	web.GET("/monitor/hot-downloads", monitorHandler.HotDownloads)
+	// 监控类均为聚合查询，统一 10s 超时。
+	web.GET("/monitor/storage", authMiddleware.AuthRequired(), middleware.RequireAdmin(), middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.Storage)
+	web.GET("/monitor/access", authMiddleware.AuthRequired(), middleware.RequireAdmin(), middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.Access)
+	web.GET("/monitor/keywords", middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.Keywords)
+	web.GET("/monitor/recent", middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.RecentKeywords)
+	web.GET("/monitor/rankings", middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.Rankings)
+	web.GET("/monitor/hot-downloads", middleware.RequestTimeout(requestTimeoutAggregate), monitorHandler.HotDownloads)
 
 	// 系统选项路由（无需认证，供前端加载时使用）
-	web.GET("/options", configHandler.GetOptions)
+	web.GET("/options", middleware.RequestTimeout(requestTimeoutNormal), configHandler.GetOptions)
 
 	// 完整运行时配置（业务配置 + 共享目录列表）：面向 Web 界面所有访问者。
 	// 强制登录开启时，组级 LoginGate 已拦截匿名请求；未开启强制登录时匿名访客
 	// 同样需要共享目录列表与业务开关（上传目录选择、URL 上传、预览 MIME 表等），
 	// 因此不挂 AuthRequired，仅做可选认证。
-	web.GET("/runtime-config", authMiddleware.AuthOptional(), configHandler.GetRuntimeConfig)
+	web.GET("/runtime-config", authMiddleware.AuthOptional(), middleware.RequestTimeout(requestTimeoutNormal), configHandler.GetRuntimeConfig)
 
 	// 认证路由（无需认证）
 	auth := web.Group("/auth")
@@ -95,8 +108,8 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	private := web.Group("/private")
 	private.Use(authMiddleware.AuthRequired(), middleware.TokenRefreshMiddleware(rt.authService), middleware.ResponseWrapperMiddleware())
 	{
-		private.GET("/files/*path", privateStorageHandler.List)
-		private.GET("/quota", privateUploadHandler.QuotaHandler)
+		private.GET("/files/*path", middleware.RequestTimeout(requestTimeoutNormal), privateStorageHandler.List)
+		private.GET("/quota", middleware.RequestTimeout(requestTimeoutNormal), privateUploadHandler.QuotaHandler)
 		private.DELETE("/files/:code", privateStorageHandler.Delete)
 
 		// 私有存储分片上传路由
@@ -117,17 +130,17 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	web.POST("/download/ticket", middleware.TicketRateLimit(), downloadHandlers.IssueTicket)
 
 	// 管理页面搜索和下载（需管理员鉴权；下载返回文件流不套 ResponseWrapper）
-	web.GET("/admin/search/*query", authMiddleware.AuthRequired(), middleware.RequireAdmin(), searchHandlers.AdminSearchFiles)
+	web.GET("/admin/search/*query", authMiddleware.AuthRequired(), middleware.RequireAdmin(), middleware.RequestTimeout(requestTimeoutNormal), searchHandlers.AdminSearchFiles)
 	web.GET("/admin/download/*path", authMiddleware.AuthRequired(), middleware.RequireAdmin(), downloadHandlers.AdminDownloadFile)
 	web.HEAD("/admin/download/*path", authMiddleware.AuthRequired(), middleware.RequireAdmin(), downloadHandlers.AdminDownloadFile)
 
 	// 文件记录搜索（用于 autocomplete，无需 admin）
-	web.GET("/files/search-records", authMiddleware.AuthOptional(), middleware.ResponseWrapperMiddleware(), indexHandler.SearchFileRecords)
+	web.GET("/files/search-records", authMiddleware.AuthOptional(), middleware.ResponseWrapperMiddleware(), middleware.RequestTimeout(requestTimeoutNormal), indexHandler.SearchFileRecords)
 
 	// 扫描状态路由（可选认证：已登录用户看完整扫描信息；匿名访问经 handler 脱敏，
 	// 仅保留低敏字段。footer 匿名轮询走 /files/scan/status，不受此处影响）
 	scanRoutes := web.Group("/admin/index")
-	scanRoutes.Use(authMiddleware.AuthOptional())
+	scanRoutes.Use(authMiddleware.AuthOptional(), middleware.RequestTimeout(requestTimeoutNormal))
 	{
 		scanRoutes.GET("/scan/progress", indexHandler.GetScanProgress)
 		scanRoutes.GET("/scan/status", indexHandler.GetScanStatus)
@@ -157,7 +170,7 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 
 	// 通知路由（可选认证，同时支持已登录和匿名用户）
 	notifications := web.Group("/notifications")
-	notifications.Use(authMiddleware.AuthOptional())
+	notifications.Use(authMiddleware.AuthOptional(), middleware.RequestTimeout(requestTimeoutNormal))
 	{
 		notifications.GET("", notificationHandler.GetNotifications)
 		notifications.POST("/read", notificationHandler.MarkRead)
@@ -167,21 +180,22 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	// 系统配置路由（需要管理员认证）
 	configGroup := web.Group("/config")
 	configGroup.Use(authMiddleware.AuthRequired(), middleware.RequireAdmin(), middleware.TokenRefreshMiddleware(rt.authService), middleware.ResponseWrapperMiddleware())
-	configGroup.GET("", configHandler.GetConfig)
-	configGroup.POST("", configHandler.SaveConfig)
+	configGroup.GET("", middleware.RequestTimeout(requestTimeoutNormal), configHandler.GetConfig)
+	configGroup.POST("", middleware.RequestTimeout(requestTimeoutNormal), configHandler.SaveConfig)
+	// LDAP/OAuth2/Webhook 测试会发起外部网络请求，耗时不可控，不挂请求超时。
 	configGroup.POST("/ldap/test", configHandler.TestLDAPConfig)
 	configGroup.POST("/oauth2/test", configHandler.TestOAuth2Config)
 	configGroup.POST("/webhook/test", configHandler.TestWebhookConfig)
-	configGroup.GET("/webhook/events", configHandler.ListWebhookEvents)
-	configGroup.GET("/partitions", configHandler.ListPartitions)
+	configGroup.GET("/webhook/events", middleware.RequestTimeout(requestTimeoutNormal), configHandler.ListWebhookEvents)
+	configGroup.GET("/partitions", middleware.RequestTimeout(requestTimeoutNormal), configHandler.ListPartitions)
 
 	// 临时文件路由（基于IP，无需认证）
 	temp := web.Group("/temp")
 	{
-		temp.GET("/list/*path", tempHandler.ListHandler)
-		temp.GET("/quota", tempHandler.QuotaHandler)
-		temp.GET("/client-ip", tempHandler.ClientIPHandler)
-		temp.GET("/:code", tempHandler.InfoHandler)
+		temp.GET("/list/*path", middleware.RequestTimeout(requestTimeoutNormal), tempHandler.ListHandler)
+		temp.GET("/quota", middleware.RequestTimeout(requestTimeoutNormal), tempHandler.QuotaHandler)
+		temp.GET("/client-ip", middleware.RequestTimeout(requestTimeoutNormal), tempHandler.ClientIPHandler)
+		temp.GET("/:code", middleware.RequestTimeout(requestTimeoutNormal), tempHandler.InfoHandler)
 		temp.GET("/:code/download", tempHandler.DownloadHandler)
 		temp.HEAD("/:code/download", tempHandler.DownloadHandler)
 		temp.DELETE("/:code", tempHandler.DeleteHandler)
@@ -224,8 +238,8 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	}
 
 	// 无需认证的文件路由（GET 用 URL 路径段定位目录）
-	web.GET("/files/list/*path", fileHandlers.ListDirectories)
-	web.GET("/files/depends/:id", depHandler.GetDependencyTree)
+	web.GET("/files/list/*path", middleware.RequestTimeout(requestTimeoutNormal), fileHandlers.ListDirectories)
+	web.GET("/files/depends/:id", middleware.RequestTimeout(requestTimeoutNormal), depHandler.GetDependencyTree)
 
 	// 下载路由（无需认证；/download/*path 根级别名指向同一 handler）
 	// 匿名请求按 IP 限流（登录用户与票据身份放行，不限制）。
@@ -235,17 +249,17 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	// 最近上传路由（无需认证）
 	files := web.Group("/files")
 	{
-		files.GET("/recent", recentHandler.GetRecent)
-		files.GET("/recent/carousel", recentHandler.GetRecentCarousel)
+		files.GET("/recent", middleware.RequestTimeout(requestTimeoutNormal), recentHandler.GetRecent)
+		files.GET("/recent/carousel", middleware.RequestTimeout(requestTimeoutNormal), recentHandler.GetRecentCarousel)
 		files.GET("/preview/*path", previewHandler.PreviewFile)     // 文件预览
 		files.GET("/preview-chunk/*path", previewHandler.GetChunk)  // 读取文件分块
 		files.POST("/checksum", previewHandler.ComputeFileChecksum) // 计算已上传文件校验值（md5/sha1/sha256）
-		files.PUT("/records/:id/notes", indexHandler.PublicUpdateNotes)
-		files.GET("/records/:id/notes", indexHandler.PublicGetNotes)
-		files.POST("/dependencies", depHandler.CreateDependencyPublic)
-		files.DELETE("/dependencies/:id", depHandler.DeleteDependencyPublic)
-		files.GET("/record/*path", indexHandler.FindFileRecord)
-		files.GET("/scan/status", indexHandler.GetScanStatus) // Footer 扫描状态
+		files.PUT("/records/:id/notes", middleware.RequestTimeout(requestTimeoutNormal), indexHandler.PublicUpdateNotes)
+		files.GET("/records/:id/notes", middleware.RequestTimeout(requestTimeoutNormal), indexHandler.PublicGetNotes)
+		files.POST("/dependencies", middleware.RequestTimeout(requestTimeoutNormal), depHandler.CreateDependencyPublic)
+		files.DELETE("/dependencies/:id", middleware.RequestTimeout(requestTimeoutNormal), depHandler.DeleteDependencyPublic)
+		files.GET("/record/*path", middleware.RequestTimeout(requestTimeoutNormal), indexHandler.FindFileRecord)
+		files.GET("/scan/status", middleware.RequestTimeout(requestTimeoutNormal), indexHandler.GetScanStatus) // Footer 扫描状态
 
 		// 公开文件的自助管理：权限完全由 handler 内 canManagePublic 判定
 		// （管理员 / 上传者 IP 一致 / 该目录配置了对应操作的任意用户豁免）。
@@ -255,12 +269,12 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 		files.DELETE("", authMiddleware.AuthOptional(), fileHandlers.DeleteFileHandler)
 
 		// 搜索路由（无需认证）
-		web.GET("/search/*query", searchHandlers.SearchFiles)
+		web.GET("/search/*query", middleware.RequestTimeout(requestTimeoutNormal), searchHandlers.SearchFiles)
 
 		// 文件名检索：自动补全（搜索框实时联想）与拼写纠错
-		web.GET("/search-suggest", suggestHandler.Autocomplete)
-		web.GET("/search-spellcheck", suggestHandler.SpellCheck)
-		web.GET("/search-related", suggestHandler.Related) // 输入空格后的下一段相关词候选
+		web.GET("/search-suggest", middleware.RequestTimeout(requestTimeoutNormal), suggestHandler.Autocomplete)
+		web.GET("/search-spellcheck", middleware.RequestTimeout(requestTimeoutNormal), suggestHandler.SpellCheck)
+		web.GET("/search-related", middleware.RequestTimeout(requestTimeoutNormal), suggestHandler.Related) // 输入空格后的下一段相关词候选
 	}
 
 	// 需要认证的路由组
@@ -268,17 +282,17 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	protected.Use(authMiddleware.AuthRequired(), middleware.TokenRefreshMiddleware(rt.authService), middleware.ResponseWrapperMiddleware())
 	{
 		// 认证相关路由
-		protected.POST("/auth/refresh", authHandler.Refresh) // 仅刷新令牌，不校验密码与验证码
-		protected.GET("/auth/user", authHandler.GetCurrentUser)
-		protected.POST("/auth/identity-notice/ack", authHandler.AckIdentityNotice)
-		protected.PUT("/auth/password", authHandler.ChangePassword)
-		protected.PUT("/auth/profile", authHandler.UpdateProfile)
-		protected.DELETE("/auth/account", authHandler.DeleteAccount)
+		protected.POST("/auth/refresh", middleware.RequestTimeout(requestTimeoutNormal), authHandler.Refresh) // 仅刷新令牌，不校验密码与验证码
+		protected.GET("/auth/user", middleware.RequestTimeout(requestTimeoutNormal), authHandler.GetCurrentUser)
+		protected.POST("/auth/identity-notice/ack", middleware.RequestTimeout(requestTimeoutNormal), authHandler.AckIdentityNotice)
+		protected.PUT("/auth/password", middleware.RequestTimeout(requestTimeoutNormal), authHandler.ChangePassword)
+		protected.PUT("/auth/profile", middleware.RequestTimeout(requestTimeoutNormal), authHandler.UpdateProfile)
+		protected.DELETE("/auth/account", middleware.RequestTimeout(requestTimeoutNormal), authHandler.DeleteAccount)
 
 		// 个人中心路由（登录记录 / 操作记录 / 存储统计）
-		protected.GET("/user/login-logs", rt.userHandler.GetLoginLogs)
-		protected.GET("/user/records", rt.userHandler.GetRecords)
-		protected.GET("/user/stats", rt.userHandler.GetStats)
+		protected.GET("/user/login-logs", middleware.RequestTimeout(requestTimeoutNormal), rt.userHandler.GetLoginLogs)
+		protected.GET("/user/records", middleware.RequestTimeout(requestTimeoutNormal), rt.userHandler.GetRecords)
+		protected.GET("/user/stats", middleware.RequestTimeout(requestTimeoutNormal), rt.userHandler.GetStats)
 		// 个人设置自助绑定 LDAP 身份（仅本地普通账号）
 		protected.POST("/user/auth-bindings/ldap", authHandler.BindLDAPIdentity)
 

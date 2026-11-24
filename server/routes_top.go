@@ -136,16 +136,16 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	)
 	{
 		// FR-3.1: 文件列表 API（需认证；api_key 模式下需 open_api:reader，Web 会话 JWT 无该 scope 时 403）
-		openAPI.GET("/files/list/*path", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.ListFiles)
+		openAPI.GET("/files/list/*path", middleware.RequestTimeout(requestTimeoutNormal), openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.ListFiles)
 		// FR-3.2: 文件搜索 API（需认证；api_key 模式下需 open_api:reader，Web 会话 JWT 无该 scope 时 403）
-		openAPI.GET("/files/search", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.SearchFiles)
+		openAPI.GET("/files/search", middleware.RequestTimeout(requestTimeoutNormal), openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.SearchFiles)
 		// FR-3.3: 文件下载 API（需认证；api_key 模式下需 open_api:reader，Web 会话 JWT 无该 scope 时 403）
 		openAPI.GET("/files/download/*path", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.DownloadFile)
 		// 文件详情 API（需认证，需要文件详情查询权限；reader/writer 层级同样覆盖）
 		// 备注与依赖树已并入详情响应，不再提供独立接口
-		openAPI.GET("/files/info/*path", rt.rbacService.RequireScope(models.ScopeFilesInfo), rt.openAPIHandler.GetFileInfo)
+		openAPI.GET("/files/info/*path", middleware.RequestTimeout(requestTimeoutNormal), rt.rbacService.RequireScope(models.ScopeFilesInfo), rt.openAPIHandler.GetFileInfo)
 		// 文件存在性查询 API（需认证，需要文件存在性查询权限；reader/writer 层级同样覆盖）
-		openAPI.POST("/files/exists", rt.rbacService.RequireScope(models.ScopeFilesExists), rt.openAPIHandler.CheckFilesExist)
+		openAPI.POST("/files/exists", middleware.RequestTimeout(requestTimeoutNormal), rt.rbacService.RequireScope(models.ScopeFilesExists), rt.openAPIHandler.CheckFilesExist)
 		// 文件上传 API（需认证，需要文件上传权限；仅 writer/admin 层级覆盖）
 		openAPI.POST("/files/upload", rt.rbacService.RequireScope(models.ScopeFilesUpload), rt.openAPIHandler.UploadFile)
 		// 分片上传 API：创建会话 → 上传分片 → 完成合并（权限同上）
@@ -154,15 +154,16 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 		openAPI.POST("/files/upload/finalize", rt.rbacService.RequireScope(models.ScopeFilesUpload), rt.openAPIHandler.FinalizeChunkUpload)
 		openAPI.GET("/files/upload/:id", rt.rbacService.RequireScope(models.ScopeFilesUpload), rt.openAPIHandler.GetChunkUploadStatus)
 		// FR-3.5: 重复文件查询 API（需认证，需要重复文件查询权限）
-		openAPI.GET("/files/duplicates", rt.rbacService.RequireScope(models.ScopeFilesDuplicates), rt.openAPIHandler.ListDuplicates)
+		openAPI.GET("/files/duplicates", middleware.RequestTimeout(requestTimeoutNormal), rt.rbacService.RequireScope(models.ScopeFilesDuplicates), rt.openAPIHandler.ListDuplicates)
 		// 文件重命名/移动 API（需认证，需要文件重命名权限；仅 writer/admin 层级覆盖）
 		openAPI.POST("/files/rename", rt.rbacService.RequireScope(models.ScopeFilesRename), rt.openAPIHandler.RenameFile)
 		// 文件删除 API（需认证）：删除文件需 open_api:files:delete，删除目录需 open_api:files:delete_dir；
 		// 路由层只做「二者具备其一」的粗粒度拦截，具体类型由 handler stat 目标后精确校验。
 		openAPI.DELETE("/files", openapi.RequireAnyScope(rt.rbacService, models.ScopeFilesDelete, models.ScopeFilesDeleteDir), rt.openAPIHandler.DeleteFile)
 		// 批量只读：全量元数据导出与目录统计（读取类权限；路径范围受 API Key allowed_paths 约束）
-		openAPI.GET("/files/export", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.ExportFiles)
-		openAPI.GET("/files/stats", openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.StatsFiles)
+		// 导出逐条流式输出，允许 10min；统计是聚合查询，允许 10s。
+		openAPI.GET("/files/export", middleware.RequestTimeout(requestTimeoutExport), openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.ExportFiles)
+		openAPI.GET("/files/stats", middleware.RequestTimeout(requestTimeoutAggregate), openapi.RequireReaderScope(rt.rbacService), rt.openAPIHandler.StatsFiles)
 		// 批量写：移动 / 删除 / 备注，均支持 dry_run 预览；单批最多 500 条，逐条独立成败。
 		openAPI.POST("/files/batch/move", rt.rbacService.RequireScope(models.ScopeFilesRename), rt.openAPIHandler.BatchMove)
 		openAPI.POST("/files/batch/delete", openapi.RequireAnyScope(rt.rbacService, models.ScopeFilesDelete, models.ScopeFilesDeleteDir), rt.openAPIHandler.BatchDelete)
@@ -180,8 +181,8 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 		openapi.CallStatMiddleware(rt.openAPICallStat),
 		middleware.ResponseWrapperMiddleware(),
 	)
-	openapiDoc.GET("/docs", rt.openAPIHandler.GetDocsPage)
-	openapiDoc.GET("/openapi.json", rt.openAPIHandler.GetOpenAPISpec)
+	openapiDoc.GET("/docs", middleware.RequestTimeout(requestTimeoutNormal), rt.openAPIHandler.GetDocsPage)
+	openapiDoc.GET("/openapi.json", middleware.RequestTimeout(requestTimeoutNormal), rt.openAPIHandler.GetOpenAPISpec)
 
 	// MCP 服务（基于 Open API 的 streamable-HTTP 端点）
 	// 功能开关独立（mcp.enabled），身份与授权复用 Open API：IP 白名单 / 频率限制 / auth_mode / scope；

@@ -135,17 +135,19 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// 绑定请求上下文：由路由层的 RequestTimeout 提供 deadline，客户端断开时也能及时取消。
+	ctx := c.Request.Context()
 
 	// total 用于告知调用方是否被 limit 截断，必须保留；Count 只读索引，内存恒定。
 	var total int64
-	if err := query().Count(&total).Error; err != nil {
+	if err := query().WithContext(ctx).Count(&total).Error; err != nil {
 		response.HandleInternalServerError(c, "查询文件总数失败: "+err.Error())
 		return
 	}
 
 	// 逐行读取并以 JSON 流写出：避免把最多 50000 条记录一次性 Find 进内存、
 	// 再拼 []gin.H 整体序列化（峰值内存与导出条数解耦）。
-	rows, err := query().
+	rows, err := query().WithContext(ctx).
 		Select("id, file_name, full_path, root_name, file_path, file_size, is_dir, mod_time, xxh3_hash, notes, download_count").
 		Order("root_name ASC, file_path ASC").Limit(int(limit)).Rows()
 	if err != nil {
@@ -166,7 +168,7 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 	returned := 0
 	for rows.Next() {
 		var r models.FileRecordPublic
-		if err := h.db.ScanRows(rows, &r); err != nil {
+		if err := h.db.WithContext(ctx).ScanRows(rows, &r); err != nil {
 			utils.Warn("导出文件元数据时读取行失败", utils.Err(err))
 			break
 		}
@@ -229,6 +231,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		response.HandleSuccess(c, http.StatusOK, "", data)
 		return
 	}
+	ctx := c.Request.Context()
 
 	var agg struct {
 		Total     int64
@@ -236,7 +239,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		DirCount  int64
 		TotalSize int64
 	}
-	if err := query().Select(
+	if err := query().WithContext(ctx).Select(
 		"COUNT(*) AS total, " +
 			"SUM(CASE WHEN is_dir THEN 0 ELSE 1 END) AS file_count, " +
 			"SUM(CASE WHEN is_dir THEN 1 ELSE 0 END) AS dir_count, " +
@@ -251,7 +254,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		FileSize int64
 	}
 	var rows []nameSize
-	if err := query().Where("is_dir = ?", false).
+	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Select("file_name, file_size").Order("id ASC").
 		Limit(maxStatsScanLimit + 1).Find(&rows).Error; err != nil {
 		response.HandleInternalServerError(c, "统计扩展名分布失败: "+err.Error())
@@ -293,13 +296,13 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 	}
 
 	var largest []models.FileRecordPublic
-	if err := query().Where("is_dir = ?", false).
+	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Order("file_size DESC").Limit(int(top)).Find(&largest).Error; err != nil {
 		response.HandleInternalServerError(c, "统计大文件失败: "+err.Error())
 		return
 	}
 	var recent []models.FileRecordPublic
-	if err := query().Where("is_dir = ?", false).
+	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Order("mod_time DESC").Limit(int(top)).Find(&recent).Error; err != nil {
 		response.HandleInternalServerError(c, "统计最近修改文件失败: "+err.Error())
 		return
@@ -588,7 +591,7 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 			// 目录额外给出索引中的子项数量，供 dry_run 评估影响面。
 			var children int64
 			prefix := strings.TrimPrefix(relPath, "/") + "/"
-			if err := h.db.Model(&models.FileRecordPublic{}).
+			if err := h.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
 				Where("root_name = ? AND file_path LIKE ? ESCAPE '\\' AND status = ?",
 					rootName, escapeLike(prefix)+"%", models.FileStatusActive).
 				Count(&children).Error; err == nil {
@@ -670,6 +673,7 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 		return
 	}
 	allowed := allowedPathEntries(c)
+	ctx := c.Request.Context()
 
 	items := make([]gin.H, 0, len(paths))
 	succeeded, failed := 0, 0
@@ -697,7 +701,7 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 		}
 
 		var record models.FileRecordPublic
-		if err := h.db.Where("root_name = ? AND file_path = ? AND status = ?",
+		if err := h.db.WithContext(ctx).Where("root_name = ? AND file_path = ? AND status = ?",
 			rootName, relPath, models.FileStatusActive).First(&record).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				item["error"] = "文件记录不存在"

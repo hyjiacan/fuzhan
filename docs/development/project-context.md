@@ -262,6 +262,8 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 **LoginGate 白名单**（仅强制登录开启时生效）：`/api/v1/web/auth/`、`/api/v1/web/setup/`、`/api/v1/web/health`、`/api/v1/web/options`；`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名。
 
+**分级请求超时（F-30）**：`middleware.RequestTimeout` 按路由挂载，不做全局 Use——普通 JSON API（列表/详情/管理、搜索、个人中心、admin 查询类）5s；聚合查询（`monitor/*`、`files/stats`、index/open-api/security stats、行为分析、资源历史）10s；`openapi /files/export` 10min；上传、下载、分片、finalize、预览、SSE、WebDAV/FTP、MCP 及外部网络探测类不挂。挂载位置：`routes_web.go`、`routes_admin.go`、`routes_top.go`（超时常量定义在 `routes_web.go`）。超时且响应未写出时返回 504（`{"success":false,"code":5001,"message":"请求超时"}`），已写出则保留原状态码仅记 warn 日志。
+
 ### 7.2 `/api/v1/web`（`routes_web.go`）
 
 基础与监控
