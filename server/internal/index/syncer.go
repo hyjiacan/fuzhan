@@ -125,9 +125,8 @@ func (s *Syncer) syncFileOnce(rootName, filePath string) error {
 	var fileID int64
 
 	// 串行化"查-建"：与扫描/哈希/一致性共用同一把后台写锁，避免同一路径
-	// 被并发写入方各插一条（锁只包住写库，不包住上面的 stat）
+	// 被并发写入方各插一条（锁只包住写库，不包住上面的 stat 和下面的检索索引）
 	release := lockWrite()
-	defer release()
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// === 写入 file_records_public ===
@@ -181,6 +180,7 @@ func (s *Syncer) syncFileOnce(rootName, filePath string) error {
 		return nil
 	})
 	if err != nil {
+		release()
 		return err
 	}
 
@@ -202,6 +202,8 @@ func (s *Syncer) syncFileOnce(rootName, filePath string) error {
 			fileID = int64(keeperID)
 		}
 	}
+	// 必须在此释放：IndexFile 内部会同步落盘（含 fsync），不能占着全局写锁
+	release()
 
 	// 索引同步（幂等，按 fileID 覆盖）；未注入 notifier 时无副作用
 	if s.notifier != nil && fileID > 0 {
@@ -239,6 +241,8 @@ func (s *Syncer) removeFileOnce(rootName, filePath string) error {
 	// 收集被软删除记录的 ID，事务提交后同步删除检索索引条目
 	var affectedIDs []int64
 
+	// 与扫描/哈希/增量同步共用后台写锁，避免并发写库触发 database is locked
+	release := lockWrite()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// 如果是目录, 递归软删除其下所有文件
 		isDir, err := s.isDirectory(rootName, dbPath)
@@ -295,8 +299,10 @@ func (s *Syncer) removeFileOnce(rootName, filePath string) error {
 		return nil
 	})
 	if err != nil {
+		release()
 		return err
 	}
+	release()
 
 	if s.notifier != nil {
 		for _, id := range affectedIDs {
@@ -344,6 +350,8 @@ func (s *Syncer) moveFileOnce(rootName, oldPath, newPath string) error {
 
 	var topID int64
 
+	// 与扫描/哈希/增量同步共用后台写锁，避免并发写库触发 database is locked
+	release := lockWrite()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// 查找旧记录（优先 active）
 		var record models.FileRecordPublic
@@ -399,8 +407,10 @@ func (s *Syncer) moveFileOnce(rootName, oldPath, newPath string) error {
 		return tx.Model(&record).Updates(moveUpdates).Error
 	})
 	if err != nil {
+		release()
 		return err
 	}
+	release()
 
 	// 移动/重命名后，按最新记录状态重入检索索引（以覆盖旧文件名为准）
 	if s.notifier != nil && topID > 0 {
@@ -459,7 +469,8 @@ func (s *Syncer) MarkHashPending(rootName, filePath string) {
 	}
 }
 
-// createRecordAtPath 在目标路径新建一条 active 索引记录（moveFileOnce 的无旧记录兜底分支）
+// createRecordAtPath 在目标路径新建一条 active 索引记录（moveFileOnce 的无旧记录兜底分支）。
+// 仅在"完全无旧记录"的罕见分支执行一次 stat。
 func (s *Syncer) createRecordAtPath(tx *gorm.DB, rootName, dbPath string, now time.Time, topID *int64) error {
 	info, err := s.statEntry(rootName, dbPath)
 	if err != nil {

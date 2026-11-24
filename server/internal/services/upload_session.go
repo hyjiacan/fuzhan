@@ -95,8 +95,8 @@ type UploadSessionService struct {
 	// Finalize 按序合并。本地后端不注入（各 root 回退为 os 文件语义）。
 	storages map[string]storage.Storage
 	// sessionLocks 分片条纹锁：同一会话的分片/收尾/取消需互斥，不同会话并行。
-	// 用固定 64 条条纹按 uploadId 取模，内存有界、无需清理，个别条纹碰撞仅轻微串行。
-	sessionLocks [64]sync.Mutex
+	// 用固定 512 条条纹按 uploadId 取模，内存有界、无需清理，个别条纹碰撞仅轻微串行。
+	sessionLocks [512]sync.Mutex
 }
 
 // lockSession 获取指定会话的条纹锁，返回释放函数。

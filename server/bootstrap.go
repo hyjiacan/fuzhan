@@ -174,11 +174,18 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	authService := serviceDeps.AuthService
 
 	// 初始化全局有界操作记录器（固定 worker + 有界缓冲），
-	// 让下载/搜索/FTP 等记录点都走有界异步，避免每次操作起新协程造成瞬态尖峰
-	services.InitRecordWriter(recordRepo, services.RecordWriterWorkers, services.RecordWriterBuffer)
+	// 让下载/搜索/FTP 等记录点都走有界异步，避免每次操作起新协程造成瞬态尖峰。
+	// SQLite 是单写者（WAL 多读单写），多 worker 只会争抢同一把写锁，故退化为 1 个。
+	recordWorkers := services.RecordWriterWorkers
+	eventWorkers := security.WriterWorkers
+	if db.Dialector.Name() == "sqlite" {
+		recordWorkers = 1
+		eventWorkers = 1
+	}
+	services.InitRecordWriter(recordRepo, recordWorkers, services.RecordWriterBuffer)
 	// 初始化全局有界安全事件写入器（攻击场景事件可能成片爆发，走有界异步不阻塞被拒响应）
 	secRepo := repositories.NewSecurityEventRepository(db)
-	security.InitWriter(secRepo, security.WriterWorkers, security.WriterBuffer)
+	security.InitWriter(secRepo, eventWorkers, security.WriterBuffer)
 	// 注入共享/临时码/口令暴破锁定回调：命中的防护锁定写入安全事件（高危）
 	accessguard.SetFailHook(func(scope, ip string) {
 		// WebDAV 锁定源于 Basic Auth 失败，操作归一为 auth.login；其余 scope 为下载类

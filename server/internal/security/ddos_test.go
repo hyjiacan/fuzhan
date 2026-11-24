@@ -1,6 +1,7 @@
 package security
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -129,15 +130,12 @@ func TestDDoS_WindowReset_CanAlertAgain(t *testing.T) {
 		DDoSObserve("10.0.0.3")
 	}
 	// 人工回拨窗口起点与冷却时间，模拟「窗口已重置、冷却已过」
-	ddosMu.Lock()
-	e := ddosEntries["10.0.0.3"]
-	if e == nil {
-		ddosMu.Unlock()
+	if !mutateDDoSEntry("10.0.0.3", func(e *ddosEntry) {
+		e.windowStart = utils.Now().Add(-2 * time.Second)
+		e.lastAlert = utils.Now().Add(-11 * time.Minute)
+	}) {
 		t.Fatal("观测后应存在该 IP 的计数条目")
 	}
-	e.windowStart = utils.Now().Add(-2 * time.Second)
-	e.lastAlert = utils.Now().Add(-11 * time.Minute)
-	ddosMu.Unlock()
 
 	for i := 0; i < 4; i++ {
 		DDoSObserve("10.0.0.3")
@@ -153,4 +151,65 @@ func TestDDoS_EmptyIP_NoPanic(t *testing.T) {
 	restore := setDDoSConfig(true, 60, 3, 10)
 	defer restore()
 	DDoSObserve("")
+}
+
+// mutateDDoSEntry 在对应分片锁内修改指定 IP 的计数条目（测试用），条目不存在时返回 false
+func mutateDDoSEntry(ip string, fn func(*ddosEntry)) bool {
+	tbl := ddosTablePtr.Load()
+	if tbl == nil {
+		return false
+	}
+	sh := &tbl.shards[ddosShardIndex(ip)]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	e := sh.entries[ip]
+	if e == nil {
+		return false
+	}
+	fn(e)
+	return true
+}
+
+// TestDDoS_ConcurrentObserve_DifferentIPs 多 goroutine 对不同 IP 并发观测：
+// 不应 panic，且每个 IP 的计数与全表条目数准确。
+func TestDDoS_ConcurrentObserve_DifferentIPs(t *testing.T) {
+	restore := setDDoSConfig(true, 3600, 1000, 10)
+	defer restore()
+	_, stop := newTestWriter()
+	defer stop()
+
+	const workers = 64
+	const perWorker = 10
+	ipOf := func(w int) string { return fmt.Sprintf("10.1.%d.%d", w/256, w%256) }
+
+	before := ddosEntryTotal.Load()
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			ip := ipOf(w)
+			for i := 0; i < perWorker; i++ {
+				if DDoSObserve(ip) {
+					t.Errorf("%s 请求 %d 次未超阈值，不应被拦截", ip, i+1)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	for w := 0; w < workers; w++ {
+		ip := ipOf(w)
+		var count int
+		if !mutateDDoSEntry(ip, func(e *ddosEntry) { count = e.count }) {
+			t.Fatalf("%s 应存在计数条目", ip)
+		}
+		if count != perWorker {
+			t.Fatalf("%s 计数应为 %d，实际 %d", ip, perWorker, count)
+		}
+	}
+	if delta := ddosEntryTotal.Load() - before; delta != workers {
+		t.Fatalf("新增条目数应为 %d，实际 %d", workers, delta)
+	}
 }

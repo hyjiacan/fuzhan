@@ -1,9 +1,12 @@
 package security
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/webhook"
@@ -12,8 +15,9 @@ import (
 const (
 	// WriterWorkers 全局有界安全事件写入器的固定 worker 数
 	WriterWorkers = 2
-	// WriterBuffer 全局有界安全事件写入器的排队缓冲上限（条）
-	WriterBuffer = 1024
+	// WriterBuffer 全局有界安全事件写入器的排队缓冲上限（条）。
+	// 按 456B/条估算，16384 条约 7.5MB，用于吸收攻击爆发时的短时尖峰。
+	WriterBuffer = 16384
 	// writerBatchSize 单个 worker 攒批批量提交的条数，降低逐条 insert 的写放大
 	writerBatchSize = 100
 	// writerFlushInterval 单个 worker 攒批落库的时间兜底：即使不满 writerBatchSize 也按该间隔刷库，
@@ -24,7 +28,7 @@ const (
 // SecurityEventWriter 有界异步安全事件写入器。
 // 攻击场景下事件可能成片爆发（暴破/扫描），用固定数量 worker 消费有界缓冲，
 // 把协程数量与排队内存限制在固定上界内，同时避免每次拒绝请求同步写库拖慢响应。
-// 缓冲写满时 Submit 阻塞（背压）；Stop 后 Submit 返回 false，不丢失已排队记录。
+// 缓冲写满时不再阻塞请求线程，而是追加到应急 JSONL 文件，由下次启动回灌，做到不丢事件。
 type SecurityEventWriter struct {
 	repo      SecurityEventStore
 	ch        chan *models.SecurityEvent
@@ -32,6 +36,7 @@ type SecurityEventWriter struct {
 	wg        sync.WaitGroup
 	once      sync.Once
 	batchSize int
+	spill     *utils.SpillWriter
 }
 
 // NewSecurityEventWriter 创建有界安全事件写入器
@@ -47,6 +52,7 @@ func NewSecurityEventWriter(repo SecurityEventStore, workers, buffer int) *Secur
 		ch:        make(chan *models.SecurityEvent, buffer),
 		done:      make(chan struct{}),
 		batchSize: writerBatchSize,
+		spill:     utils.NewSpillWriter(filepath.Join(appconfig.WorkDir, "logs", "security-spilled.jsonl")),
 	}
 	for i := 0; i < workers; i++ {
 		w.wg.Add(1)
@@ -59,7 +65,7 @@ func (w *SecurityEventWriter) worker() {
 	defer w.wg.Done()
 	batch := make([]*models.SecurityEvent, 0, w.batchSize)
 	flush := func() {
-		w.writeBatch(batch)
+		_ = w.writeBatch(batch)
 		batch = batch[:0]
 	}
 	// 时间兜底：低流量下不足一批时也能及时落库，避免事件滞留内存直到退出
@@ -91,7 +97,7 @@ func (w *SecurityEventWriter) worker() {
 	}
 }
 
-func (w *SecurityEventWriter) writeBatch(events []*models.SecurityEvent) {
+func (w *SecurityEventWriter) writeBatch(events []*models.SecurityEvent) error {
 	n := 0
 	for _, ev := range events {
 		if ev != nil {
@@ -100,30 +106,49 @@ func (w *SecurityEventWriter) writeBatch(events []*models.SecurityEvent) {
 		}
 	}
 	if n == 0 {
-		return
+		return nil
 	}
 	if err := w.repo.CreateBatch(events[:n]); err != nil {
 		utils.Error("安全事件批量写入失败",
 			utils.Int("count", n),
 			utils.String("eventType", events[0].EventType),
 			utils.Err(err))
+		return err
 	}
+	return nil
 }
 
-// Submit 提交一条安全事件。缓冲满时阻塞提供背压；Stop 后被安全丢弃并返回 false。
+// Submit 提交一条安全事件。
+// 返回 true 表示已接管（进队列或已追加到应急文件），返回 false 表示写入器不可用且落盘失败。
+// 队列满时不再阻塞请求线程，而是降级到应急文件，保证安全事件零丢失。
 func (w *SecurityEventWriter) Submit(ev *models.SecurityEvent) bool {
+	if ev == nil {
+		return true
+	}
 	select {
 	case w.ch <- ev:
 		return true
+	default:
+	}
+	select {
 	case <-w.done:
 		return false
+	default:
 	}
+	if err := w.spill.Append(ev); err != nil {
+		utils.Warn("安全事件应急落盘失败",
+			utils.String("eventType", ev.EventType),
+			utils.Err(err))
+		return false
+	}
+	return true
 }
 
 // Stop 停止写入器，等待所有 worker 处理完已排队记录后返回
 func (w *SecurityEventWriter) Stop() {
 	w.once.Do(func() { close(w.done) })
 	w.wg.Wait()
+	_ = w.spill.Close()
 }
 
 var (
@@ -133,10 +158,54 @@ var (
 
 // InitWriter 初始化全局有界安全事件写入器，在启动阶段调用一次
 func InitWriter(repo SecurityEventStore, workers, buffer int) *SecurityEventWriter {
+	w := NewSecurityEventWriter(repo, workers, buffer)
 	defaultWriterMu.Lock()
-	defer defaultWriterMu.Unlock()
-	defaultWriter = NewSecurityEventWriter(repo, workers, buffer)
-	return defaultWriter
+	defaultWriter = w
+	defaultWriterMu.Unlock()
+	w.replaySpill()
+	return w
+}
+
+// replaySpill 回灌上次进程遗留的应急安全事件；失败保留文件，下次启动重试。
+func (w *SecurityEventWriter) replaySpill() {
+	if w == nil || w.spill == nil {
+		return
+	}
+	var (
+		batch   []*models.SecurityEvent
+		replays int64
+	)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := w.writeBatch(batch)
+		batch = batch[:0]
+		return err
+	}
+	err := w.spill.Drain(func(line []byte) error {
+		var ev models.SecurityEvent
+		if uerr := json.Unmarshal(line, &ev); uerr != nil {
+			utils.Warn("跳过无法解析的应急安全事件", utils.Err(uerr))
+			return nil
+		}
+		replays++
+		batch = append(batch, &ev)
+		if len(batch) >= writerBatchSize {
+			return flush()
+		}
+		return nil
+	})
+	if ferr := flush(); ferr != nil && err == nil {
+		err = ferr
+	}
+	if err != nil {
+		utils.Warn("回灌应急安全事件失败，文件保留待下次重试", utils.Err(err))
+		return
+	}
+	if replays > 0 {
+		utils.Info("已回灌应急安全事件", utils.Int64("count", replays))
+	}
 }
 
 // Record 向全局写入器提交一条安全事件。

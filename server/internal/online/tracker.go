@@ -8,7 +8,10 @@ package online
 import (
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"fuzhan/internal/utils"
 )
 
 // IdleTimeout 判断一个 IP 是否"在线"的空闲超时。
@@ -18,6 +21,13 @@ const IdleTimeout = 3 * time.Minute
 // PruneAfter 内部清理阈值：距上次请求超过该时长即从记录中移除，
 // 防止长期不活动的 IP 无限占用内存。
 const PruneAfter = 24 * time.Hour
+
+// shardCount 分片数量，取 2 的幂，便于用位与代替取模。
+const shardCount = 64
+
+// MaxEntries 跟踪的 IP 条目上限。达到上限后新 IP 不再记录，
+// 避免异常流量下条目无界增长；已在跟踪中的 IP 不受影响。
+const MaxEntries = 20000
 
 // Entry 单个客户端 IP 的在线记录。
 type Entry struct {
@@ -38,15 +48,48 @@ type Snapshot struct {
 	UserAgent     string `json:"user_agent"`
 }
 
-// Tracker 记录各客户端 IP 的访问情况。
-type Tracker struct {
+// shard 一个分片的记录表。各分片独立加锁，请求之间不再全局串行。
+type shard struct {
 	mu      sync.RWMutex
 	entries map[string]*Entry
 }
 
+// Tracker 记录各客户端 IP 的访问情况。
+//
+// 内部按 IP 哈希拆成 shardCount 个分片：Record 只锁对应分片，
+// Snapshot 逐分片只读拷贝，释放锁后再格式化与排序，避免阻塞全站请求。
+type Tracker struct {
+	shards [shardCount]shard
+	// total 当前条目总数，仅用于容量上限判断。
+	total atomic.Int64
+	// dropped 因超出容量上限而丢弃的新 IP 次数。
+	dropped atomic.Int64
+	// warnedDropped 上次告警时的 dropped 值，避免重复刷日志。
+	warnedDropped atomic.Int64
+}
+
 // NewTracker 创建在线跟踪器。
 func NewTracker() *Tracker {
-	return &Tracker{entries: make(map[string]*Entry)}
+	t := &Tracker{}
+	for i := range t.shards {
+		t.shards[i].entries = make(map[string]*Entry)
+	}
+	return t
+}
+
+// shardIndex 用 FNV-1a 32 位哈希把 IP 映射到分片。
+// 手写内联哈希，避免每次请求构造 hash.Hash32 带来的分配。
+func shardIndex(ip string) int {
+	const (
+		offset32 = 2166136261
+		prime32  = 16777619
+	)
+	h := uint32(offset32)
+	for i := 0; i < len(ip); i++ {
+		h ^= uint32(ip[i])
+		h *= prime32
+	}
+	return int(h & (shardCount - 1))
 }
 
 // Record 记录一次来自该 IP 的请求。now 由调用方传入以保证一致。
@@ -54,48 +97,147 @@ func (t *Tracker) Record(ip, userAgent string, now time.Time) {
 	if ip == "" {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	e, ok := t.entries[ip]
+	s := &t.shards[shardIndex(ip)]
+	s.mu.Lock()
+	e, ok := s.entries[ip]
 	if !ok {
+		// 新 IP 需先原子占位，超出容量上限则直接丢弃，不阻塞请求。
+		if !t.reserveSlot() {
+			s.mu.Unlock()
+			t.onDropped()
+			return
+		}
 		e = &Entry{IP: ip, FirstSeen: now}
-		t.entries[ip] = e
+		s.entries[ip] = e
 	}
 	e.LastSeen = now
 	e.RequestCount++
 	if userAgent != "" {
 		e.UserAgent = userAgent
 	}
+	s.mu.Unlock()
+}
+
+// reserveSlot 以原子方式为新条目占位；已达上限时返回 false。
+func (t *Tracker) reserveSlot() bool {
+	for {
+		cur := t.total.Load()
+		if cur >= MaxEntries {
+			return false
+		}
+		if t.total.CompareAndSwap(cur, cur+1) {
+			return true
+		}
+	}
+}
+
+// onDropped 记录一次丢弃；首次超限时打一条警告，避免每条请求刷日志。
+func (t *Tracker) onDropped() {
+	if n := t.dropped.Add(1); n == 1 {
+		utils.Warn("在线 IP 跟踪条目已达上限，新 IP 将被丢弃",
+			utils.Int64("limit", MaxEntries),
+			utils.Int64("dropped", n),
+		)
+	}
+}
+
+// copiedEntry 从分片拷贝出的条目值，用于锁外格式化与排序。
+type copiedEntry struct {
+	ip    string
+	entry Entry
 }
 
 // Snapshot 返回当前在线（距上次请求未超过 IdleTimeout）的 IP 列表，
-// 顺带清理久未活动的条目。按最近活动时间倒序排列。
+// 顺带清理超过 PruneAfter 的久未活动条目。按最近活动时间倒序排列。
+//
+// 先逐分片 RLock 拷贝条目值，全部释放锁后再格式化与排序；
+// 过期清理在拷贝完成后按分片重新加写锁批量删除，绝不在 RLock 内写 map。
 func (t *Tracker) Snapshot(now time.Time) []Snapshot {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	capacity := t.total.Load()
+	if capacity < 0 {
+		capacity = 0
+	}
+	entries := make([]copiedEntry, 0, int(capacity))
 
-	out := make([]Snapshot, 0, len(t.entries))
-	for ip, e := range t.entries {
-		idle := now.Sub(e.LastSeen)
-		switch {
-		case idle <= IdleTimeout:
-			out = append(out, Snapshot{
-				IP:            ip,
-				FirstSeen:     e.FirstSeen.Format(time.RFC3339),
-				LastSeen:      e.LastSeen.Format(time.RFC3339),
-				OnlineSeconds: int64(now.Sub(e.FirstSeen).Seconds()),
-				RequestCount:  e.RequestCount,
-				UserAgent:     e.UserAgent,
-			})
-		case idle > PruneAfter:
-			delete(t.entries, ip)
+	// 第一遍：只读拷贝，不在持锁期间做任何写操作。
+	var expired map[int][]string
+	for i := range t.shards {
+		s := &t.shards[i]
+		s.mu.RLock()
+		for ip, e := range s.entries {
+			entries = append(entries, copiedEntry{ip: ip, entry: *e})
+			if now.Sub(e.LastSeen) > PruneAfter {
+				if expired == nil {
+					expired = make(map[int][]string)
+				}
+				expired[i] = append(expired[i], ip)
+			}
 		}
+		s.mu.RUnlock()
+	}
+
+	// 第二遍：释放读锁后，按分片加写锁批量删除过期条目。
+	if expired != nil {
+		t.prune(now, expired)
+	}
+
+	out := make([]Snapshot, 0, len(entries))
+	for _, ce := range entries {
+		e := &ce.entry
+		if now.Sub(e.LastSeen) > IdleTimeout {
+			continue
+		}
+		out = append(out, Snapshot{
+			IP:            ce.ip,
+			FirstSeen:     e.FirstSeen.Format(time.RFC3339),
+			LastSeen:      e.LastSeen.Format(time.RFC3339),
+			OnlineSeconds: int64(now.Sub(e.FirstSeen).Seconds()),
+			RequestCount:  e.RequestCount,
+			UserAgent:     e.UserAgent,
+		})
 	}
 
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].LastSeen > out[j].LastSeen
 	})
+
+	t.warnIfDropped()
 	return out
+}
+
+// prune 删除拷贝阶段收集到的过期条目。
+// 删除前在分片写锁内再次校验，避免误删拷贝期间已被 Record 重新激活的条目。
+func (t *Tracker) prune(now time.Time, expired map[int][]string) {
+	for idx, ips := range expired {
+		s := &t.shards[idx]
+		s.mu.Lock()
+		for _, ip := range ips {
+			e, ok := s.entries[ip]
+			if !ok {
+				continue
+			}
+			if now.Sub(e.LastSeen) > PruneAfter {
+				delete(s.entries, ip)
+				t.total.Add(-1)
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// warnIfDropped 当丢弃计数较上次告警增长时补一条警告（随快照刷新节流）。
+func (t *Tracker) warnIfDropped() {
+	d := t.dropped.Load()
+	if d == 0 {
+		return
+	}
+	if prev := t.warnedDropped.Swap(d); d > prev {
+		utils.Warn("在线 IP 跟踪持续丢弃新 IP",
+			utils.Int64("limit", MaxEntries),
+			utils.Int64("dropped", d),
+			utils.Int64("new_dropped", d-prev),
+		)
+	}
 }
 
 // Default 全局在线跟踪器，由监控中间件记录、管理端查询。
