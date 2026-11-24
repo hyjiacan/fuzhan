@@ -1,11 +1,12 @@
 package models
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"fuzhan/internal/appmeta"
 )
@@ -19,7 +20,8 @@ const (
 	indexMetaKeyOperationRecords = "indexes.operation_records"
 	indexMetaKeyOperationCleanup = "indexes.operation_records.cleanup"
 	indexMetaKeySecurityEvents   = "indexes.security_events"
-	indexMetaTokenIndexesV1      = "v1"
+	// v2：MySQL 下超长字符串列改用前缀索引（见 createIndexIfMissing），需对存量库重新执行一次
+	indexMetaTokenIndexesV2 = "v2"
 )
 
 // FileStatus 文件状态
@@ -93,8 +95,14 @@ func (FileRecordPrivate) TableName() string {
 // createIndexIfMissing 幂等创建索引，兼容 SQLite / MySQL / PostgreSQL。
 //
 // 幂等判定交给 GORM Migrator.HasIndex（各驱动按自身方言实现，天然跨库）；
-// 索引名/表名/列名以 clause.Column / clause.Table 交给方言引用，既避免反引号在
+// 索引名/表名/列名以 Dialector.QuoteTo 交给方言引用，既避免反引号在
 // PostgreSQL 报错，也避免 read 等保留字在 MySQL 未加引号报错。
+//
+// MySQL 长列前缀索引：InnoDB 单键上限 3072 字节（utf8mb4 每字符 4 字节），
+// file_path / full_path 这类 varchar(1024) 直接建索引会以 1071 失败，
+// 而本函数只记录警告，索引会静默缺失。故 MySQL 下索引总字节超限时，
+// 对超过 191 字符的字符串列使用 191 字符前缀（764 字节）；前缀索引仍可用于
+// 等值/范围查找，只是回表后再比较完整值。
 //
 // 不使用 Migrator.CreateIndex：索引名按表动态生成（三张索引表共用 FileRecordBase，
 // 无法用结构体 tag 表达），而 CreateIndex 要求索引已在模型 schema 中声明。
@@ -103,29 +111,81 @@ func createIndexIfMissing(db *gorm.DB, model interface{}, name string, unique bo
 		return
 	}
 
-	stmt := &gorm.Statement{DB: db}
-	if err := stmt.Parse(model); err != nil || stmt.Table == "" {
-		db.Logger.Warn(nil, "创建索引失败: 无法解析模型表名, index: %s, err: %v", name, err)
+	sql, err := buildCreateIndexSQL(db, model, name, unique, columns...)
+	if err != nil {
+		db.Logger.Warn(nil, "创建索引失败: %v, index: %s", err, name)
 		return
 	}
-
-	placeholders := make([]string, len(columns))
-	args := make([]interface{}, 0, len(columns)+2)
-	args = append(args, clause.Column{Name: name}, clause.Table{Name: stmt.Table})
-	for i, col := range columns {
-		placeholders[i] = "?"
-		args = append(args, clause.Column{Name: col})
-	}
-
-	prefix := "CREATE INDEX "
-	if unique {
-		prefix = "CREATE UNIQUE INDEX "
-	}
-	sql := prefix + "? ON ? (" + strings.Join(placeholders, ", ") + ")"
-	if err := db.Exec(sql, args...).Error; err != nil {
+	if err := db.Exec(sql).Error; err != nil {
 		// 索引创建失败不阻断启动（仅提示）
 		db.Logger.Warn(nil, "创建索引失败: %v, SQL: %s", err, sql)
 	}
+}
+
+// buildCreateIndexSQL 生成跨库 CREATE INDEX 语句。
+// 标识符经 Dialector.QuoteTo 按方言引用；MySQL 下按 3072 字节键长上限
+// 对超长字符串列追加 191 字符前缀，避免 CREATE INDEX 报 1071。
+func buildCreateIndexSQL(db *gorm.DB, model interface{}, name string, unique bool, columns ...string) (string, error) {
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(model); err != nil || stmt.Table == "" {
+		return "", fmt.Errorf("无法解析模型表名: %w", err)
+	}
+
+	// MySQL/InnoDB 单键最大 3072 字节；超过则对超长字符串列加前缀长度
+	const mysqlMaxIndexKeyBytes = 3072
+	prefixes := make([]int, len(columns))
+	if db.Dialector.Name() == "mysql" {
+		total := 0
+		for _, col := range columns {
+			total += indexColumnKeyBytes(stmt, col)
+		}
+		if total > mysqlMaxIndexKeyBytes {
+			for i, col := range columns {
+				if f := stmt.Schema.LookUpField(col); f != nil && f.DataType == "string" && f.Size > 191 {
+					prefixes[i] = 191
+				}
+			}
+		}
+	}
+
+	var sb strings.Builder
+	if unique {
+		sb.WriteString("CREATE UNIQUE INDEX ")
+	} else {
+		sb.WriteString("CREATE INDEX ")
+	}
+	db.Dialector.QuoteTo(&sb, name)
+	sb.WriteString(" ON ")
+	db.Dialector.QuoteTo(&sb, stmt.Table)
+	sb.WriteString(" (")
+	for i, col := range columns {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		db.Dialector.QuoteTo(&sb, col)
+		if prefixes[i] > 0 {
+			sb.WriteString("(" + strconv.Itoa(prefixes[i]) + ")")
+		}
+	}
+	sb.WriteString(")")
+	return sb.String(), nil
+}
+
+// indexColumnKeyBytes 估算某列在 MySQL 索引中占用的字节数。
+// 字符串列按 utf8mb4（每字符 4 字节）与声明长度计算；其它类型按 8 字节估算。
+func indexColumnKeyBytes(stmt *gorm.Statement, col string) int {
+	if stmt.Schema == nil {
+		return 8
+	}
+	f := stmt.Schema.LookUpField(col)
+	if f == nil || f.DataType != "string" {
+		return 8
+	}
+	size := f.Size
+	if size <= 0 {
+		size = 255
+	}
+	return size * 4
 }
 
 // fileRecordIndexTables 三张索引表（模型 + 表名）。
@@ -143,9 +203,9 @@ var fileRecordIndexTables = []struct {
 // 索引命名格式：idx__{table}__{col1}_{col2}_...
 // 在 AutoMigrate 后调用，与 GORM 的自动索引创建解耦，避免 SQLite 索引名冲突。
 // 通过 appmeta 版本门控：索引定义未变化（token 一致）时整体跳过；
-// 修改索引定义时必须递增 indexMetaTokenIndexesV1 对应的版本号。
+// 修改索引定义时必须递增 indexMetaTokenIndexesV2 对应的版本号。
 func EnsureFileRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV1, func() error {
+	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV2, func() error {
 		// 单列索引
 		singleColIndexes := []string{
 			"full_path",
@@ -212,7 +272,7 @@ func EnsureFileRecordIndexes(db *gorm.DB) {
 // 最近/热门列表与统计都按 action + created_at 过滤排序，组合索引优于单列索引。
 // 通过 appmeta 版本门控：索引定义未变化时整体跳过；修改索引定义时必须递增版本号。
 func EnsureOperationRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyOperationRecords, indexMetaTokenIndexesV1, func() error {
+	appmeta.RunOnce(db, indexMetaKeyOperationRecords, indexMetaTokenIndexesV2, func() error {
 		compositeIndexes := []struct {
 			name    string
 			columns []string
@@ -242,7 +302,7 @@ func EnsureOperationRecordIndexes(db *gorm.DB) {
 // 跨库幂等；必须先于本函数调用 EnsureOperationRecordIndexes（确保保留索引已建好）。
 // 通过 appmeta 版本门控：清理完成后不再重复探测；修改清理目标时必须递增版本号。
 func CleanupOperationRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyOperationCleanup, indexMetaTokenIndexesV1, func() error {
+	appmeta.RunOnce(db, indexMetaKeyOperationCleanup, indexMetaTokenIndexesV2, func() error {
 		if db == nil {
 			return nil
 		}

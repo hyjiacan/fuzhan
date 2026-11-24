@@ -34,7 +34,8 @@ func Get(db *gorm.DB, key string) string {
 		return ""
 	}
 	var m AppMeta
-	if err := db.Where("key = ?", key).Take(&m).Error; err != nil {
+	// key 是 MySQL 保留字，裸写 "key = ?" 会触发语法错误；列名交给 ORM 加引号
+	if err := db.Where(map[string]interface{}{"key": key}).Take(&m).Error; err != nil {
 		return ""
 	}
 	return m.Value

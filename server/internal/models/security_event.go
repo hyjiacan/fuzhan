@@ -69,7 +69,7 @@ func (SecurityEvent) TableName() string {
 // 幂等：仅在索引缺失时创建，交由 GORM Migrator 判定并跨库引用标识符。
 // 通过 appmeta 版本门控：索引定义未变化时整体跳过；修改索引定义时必须递增版本号。
 func EnsureSecurityEventIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeySecurityEvents, indexMetaTokenIndexesV1, func() error {
+	appmeta.RunOnce(db, indexMetaKeySecurityEvents, indexMetaTokenIndexesV2, func() error {
 		// 未读高危事件查询：WHERE read=false AND severity=... ORDER BY created_at DESC
 		createIndexIfMissing(db, &SecurityEvent{}, "idx__security_events__read_severity_created", false, "read", "severity", "created_at")
 		return nil

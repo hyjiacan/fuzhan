@@ -529,6 +529,9 @@ POST /uploads/url-tasks (创建下载任务)
    - 两参数 `TRIM(str, chars)`（MySQL 不支持）；
    - `CAST(x AS TEXT)`（MySQL 需用 `CHAR`）；
    - `CREATE INDEX IF NOT EXISTS`（MySQL 不支持，须改用 Migrator）；
+   - 窗口函数（`ROW_NUMBER() OVER (...)` 等，MySQL 5.7 不支持，改用 `GROUP BY` + `MAX(id)`）；
+   - 保留字列名的裸引用（如 `read = ?`、`key = ?`，MySQL 语法错误；须交由 ORM 加引号）；
+   - 超过索引键长上限的长字符串列直接建索引（MySQL/InnoDB 单键 3072 字节，`varchar(1024)` 需前缀索引，参考 `models.buildCreateIndexSQL`）；
    - 反引号标识符 `` `col` ``（PostgreSQL 不支持）；
    - 其它引擎专有函数（`IFNULL` / `strftime` / `ON CONFLICT` 等）。
 2. **参数化绑定**：值一律使用占位符，禁止拼接用户输入。

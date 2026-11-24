@@ -17,10 +17,10 @@ func TestListRecentAllPaginated_Dedup(t *testing.T) {
 	uploadTime := time.Now().Add(-time.Minute)
 	now := time.Now()
 	records := []models.OperationRecord{
-		// 同一文件 b/报告.pdf 上传了 3 次，应只保留最新一条（createdAt=now 那条）
-		{Action: "upload", RootName: "rootA", FilePath: "b/报告.pdf", FileName: "报告.pdf", UploadTime: uploadTime, CreatedAt: now},
-		{Action: "upload", RootName: "rootA", FilePath: "b/报告.pdf", FileName: "报告.pdf", UploadTime: uploadTime, CreatedAt: now.Add(-2 * time.Hour)},
+		// 同一文件 b/报告.pdf 上传了 3 次，应只保留最后一次写入（created_at=now 那条）
 		{Action: "upload", RootName: "rootA", FilePath: "b/报告.pdf", FileName: "报告.pdf", UploadTime: uploadTime, CreatedAt: now.Add(-3 * time.Hour)},
+		{Action: "upload", RootName: "rootA", FilePath: "b/报告.pdf", FileName: "报告.pdf", UploadTime: uploadTime, CreatedAt: now.Add(-2 * time.Hour)},
+		{Action: "upload", RootName: "rootA", FilePath: "b/报告.pdf", FileName: "报告.pdf", UploadTime: uploadTime, CreatedAt: now},
 		// 不同文件正常返回
 		{Action: "upload", RootName: "rootA", FilePath: "c/data.csv", FileName: "data.csv", CreatedAt: now.Add(-1 * time.Hour)},
 		{Action: "upload", RootName: "rootB", FilePath: "plan.txt", FileName: "plan.txt", CreatedAt: now.Add(-2 * time.Hour)},

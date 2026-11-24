@@ -198,8 +198,11 @@ func (s *TaskService) dispatchTaskEvent(eventType string, id uint, extraMsg stri
 
 // CleanOldRecords 清理旧任务记录（保留最近N条）
 func (s *TaskService) CleanOldRecords(keep int) error {
-	subQuery := s.db.Model(&models.TaskRecord{}).Select("id").Order("created_at DESC").Limit(keep)
-	return s.db.Where("id NOT IN (?)", subQuery).Delete(&models.TaskRecord{}).Error
+	// MySQL 5.7 不支持 IN 子查询里的 LIMIT，也不允许 DELETE 的子查询直接引用目标表；
+	// 用派生表包裹后三库通用（派生表中的 LIMIT 是允许的）。
+	latest := s.db.Model(&models.TaskRecord{}).Select("id").Order("created_at DESC").Limit(keep)
+	keepIDs := s.db.Table("(?) AS keep_ids", latest).Select("id")
+	return s.db.Where("id NOT IN (?)", keepIDs).Delete(&models.TaskRecord{}).Error
 }
 
 // ReconcileInterruptedTasks 启动对账：把进程重启前遗留的 pending/running 任务标记为中断。

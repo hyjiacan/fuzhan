@@ -61,7 +61,8 @@ func (s *securityEventScope) applyFilter(q *gorm.DB, f SecurityEventFilter) *gor
 		q = q.Where("guard = ?", f.Guard)
 	}
 	if f.UnreadOnly {
-		q = q.Where("read = ?", false)
+		// read 是 MySQL 保留字，必须交由 ORM 加引号，不能手写 "read = ?"
+		q = q.Where(map[string]interface{}{"read": false})
 	}
 	if !f.From.IsZero() {
 		q = q.Where("created_at >= ?", f.From)
@@ -138,7 +139,7 @@ func (r *SecurityEventRepository) UnreadSummary(limit int) (total, high int64, r
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	base := r.db.Model(&models.SecurityEvent{}).Where("read = ?", false)
+	base := r.db.Model(&models.SecurityEvent{}).Where(map[string]interface{}{"read": false})
 	if err = base.Count(&total).Error; err != nil {
 		return
 	}
@@ -146,7 +147,7 @@ func (r *SecurityEventRepository) UnreadSummary(limit int) (total, high int64, r
 		return
 	}
 	err = r.db.Model(&models.SecurityEvent{}).
-		Where("read = ?", false).
+		Where(map[string]interface{}{"read": false}).
 		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Find(&recent).Error
@@ -158,13 +159,17 @@ func (r *SecurityEventRepository) MarkRead(ids []uint) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	res := r.db.Model(&models.SecurityEvent{}).Where("id IN ?", ids).Update("read", true)
+	// read 是 MySQL 保留字，列名交给 ORM 加引号
+	res := r.db.Model(&models.SecurityEvent{}).Where("id IN ?", ids).
+		Updates(map[string]interface{}{"read": true})
 	return res.RowsAffected, res.Error
 }
 
 // MarkAllRead 清空未读标记
 func (r *SecurityEventRepository) MarkAllRead() (int64, error) {
-	res := r.db.Model(&models.SecurityEvent{}).Where("read = ?", false).Update("read", true)
+	res := r.db.Model(&models.SecurityEvent{}).
+		Where(map[string]interface{}{"read": false}).
+		Updates(map[string]interface{}{"read": true})
 	return res.RowsAffected, res.Error
 }
 

@@ -27,7 +27,7 @@
 |------|------|------|
 | Go | 1.26.0+ | 后端语言 |
 | SQLite | - | 开发环境数据库 (内置) |
-| MySQL | 8.0+ | 生产环境 (可选) |
+| MySQL | 5.7+ | 生产环境 (可选；5.7 已验证，推荐 8.0+) |
 | PostgreSQL | 14+ | 生产环境 (可选) |
 
 ### 前端 (Vue)
@@ -495,6 +495,9 @@ yarn test
   - 两参数 `TRIM(str, chars)`（MySQL 不支持）→ 改用 `TRIM(BOTH chars FROM str)` 或 ORM 表达式；
   - `CAST(x AS TEXT)`（MySQL 应使用 `CHAR`）；
   - `CREATE INDEX IF NOT EXISTS`（MySQL 不支持）→ 改用 Migrator；
+  - 窗口函数（`ROW_NUMBER() OVER (...)` 等，MySQL 5.7 不支持）→ 改用 `GROUP BY` + `MAX(id)` 等子查询；
+  - 保留字列名（如 `read`、`key`、`trigger`）的裸引用（`read = ?`，MySQL 语法错误）→ 交给 ORM 加引号（`Where(map[string]interface{}{...})` / `clause.Column`）；
+  - 索引键长：MySQL/InnoDB 单键上限 3072 字节（utf8mb4 每字符 4 字节），`varchar(1024)` 直接建索引会报 1071 → 需用前缀索引（如 `full_path(191)`，参考 `models.buildCreateIndexSQL`）；
   - 反引号标识符 `` `col` ``（PostgreSQL 不支持）→ 直接写列名或交由 ORM 处理；
   - 其它引擎专有函数（如 `IFNULL` / `strftime` / `ON CONFLICT` 等）。
 - **参数化绑定**：值一律使用 `?` 占位符，禁止拼接用户输入；标识符（表名/列名/排序字段）只能来自白名单，禁止拼接外部输入。

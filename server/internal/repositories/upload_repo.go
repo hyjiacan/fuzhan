@@ -8,6 +8,7 @@ import (
 
 	"fuzhan/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // sqlTrimSlashes 生成"去除首尾斜杠"的跨库 SQL 表达式（SQLite / MySQL / PostgreSQL 通用）。
@@ -394,7 +395,7 @@ func (r *RecordRepository) ListRecentAll(limit int, action string) ([]models.Ope
 
 // ListRecentAllPaginated 获取最近的记录（分页版，不限IP）
 // 返回记录列表和总记录数
-// 去重维度：已建立身份关联的记录（file_record_id > 0）按 file_id 分组，仅保留最新一条，
+// 去重维度：已建立身份关联的记录（file_record_id > 0）按 file_id 分组，仅保留最后一次写入的记录，
 // 即使移动/重命名后历史快照路径不同也不会重复；未关联的记录（历史数据/临时等）回退到
 // 根目录+路径+文件名分组；search 记录按关键词分组。去重在 SQL 层完成，避免分页重复。
 func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action string) ([]models.OperationRecord, int64, error) {
@@ -412,38 +413,40 @@ func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action str
 		dedupGroupKey = `COALESCE(search_query, '')`
 	}
 
+	// 查询条件（列表与计数共用）：使用 Model 以自动带上 deleted_at IS NULL，
+	// 避免被软删除的记录既计入总数又取不到整行。
+	applyFilters := func(q *gorm.DB) *gorm.DB {
+		if action != "" {
+			q = q.Where("action IN ?", ExpandRecordActions(action))
+		}
+		if action == "delete" {
+			// 管理端「最近删除」仅展示公共来源，私有/临时删除记录归个人操作记录页
+			q = q.Where("(source_type = ? OR source_type = '')", models.SourceTypePublic)
+		}
+		return ApplyExistingFileFilter(q)
+	}
+
 	// 总数为去重后的不同文件数（GORM 的 Distinct().Count() 会被降级为 COUNT(*)，
 	// 因此用子查询统计 DISTINCT 行数）
-	distinctSub := r.db.Table(models.OperationRecord{}.TableName()).Select(dedupGroupKey)
-	if action != "" {
-		distinctSub = distinctSub.Where("action IN ?", ExpandRecordActions(action))
-	}
-	if action == "delete" {
-		// 管理端「最近删除」仅展示公共来源，私有/临时删除记录归个人操作记录页
-		distinctSub = distinctSub.Where("(source_type = ? OR source_type = '')", models.SourceTypePublic)
-	}
-	distinctSub = ApplyExistingFileFilter(distinctSub)
+	distinctSub := applyFilters(r.db.Model(&models.OperationRecord{}).Select(dedupGroupKey))
 	var total int64
 	if err := r.db.Table("(?) AS d", distinctSub.Distinct()).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 利用窗口函数在每个文件分组内取最新一条记录
-	rowsQuery := r.db.Model(&models.OperationRecord{}).Select(
-		"*, ROW_NUMBER() OVER (PARTITION BY " + dedupGroupKey + " ORDER BY created_at DESC, id DESC) AS __rn",
-	)
-	if action != "" {
-		rowsQuery = rowsQuery.Where("action IN ?", ExpandRecordActions(action))
-	}
-	if action == "delete" {
-		rowsQuery = rowsQuery.Where("(source_type = ? OR source_type = '')", models.SourceTypePublic)
-	}
-	rowsQuery = ApplyExistingFileFilter(rowsQuery)
+	// 每组取一条记录：按分组键 GROUP BY 求每组最大 id，再回连主表取整行，
+	// 不使用窗口函数（MySQL 5.7 不支持 ROW_NUMBER）。id 随写入递增，等价于保留最后一次写入。
+	// 分组键是 CASE 表达式，GORM 的 Group() 会给标识符加引号，故用 Raw 列直接写入表达式。
+	latestSub := applyFilters(r.db.Model(&models.OperationRecord{})).
+		Select("MAX(id) AS __latest_id").
+		Clauses(clause.GroupBy{Columns: []clause.Column{{Name: dedupGroupKey, Raw: true}}})
 
+	opTable := models.OperationRecord{}.TableName()
 	var records []models.OperationRecord
-	err := r.db.Table("(?) AS t", rowsQuery).
-		Where("__rn = 1").
-		Order("created_at DESC, id DESC").
+	err := r.db.Model(&models.OperationRecord{}).
+		Select(opTable+".*").
+		Joins("JOIN (?) AS latest ON latest.__latest_id = "+opTable+".id", latestSub).
+		Order(opTable + ".created_at DESC, " + opTable + ".id DESC").
 		Offset(offset).Limit(pageSize).
 		Find(&records).Error
 	records = r.AttachCurrentPaths(records)

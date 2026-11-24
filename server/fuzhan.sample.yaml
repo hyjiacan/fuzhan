@@ -94,6 +94,9 @@ database:
 #
 # 注意事项:
 #   - 需要 MySQL 5.7+ 版本
+#   - dsn 必须包含 parseTime=True&loc=Local&charset=utf8mb4：
+#     parseTime=True 让驱动把 DATETIME 解析为 time.Time（缺失会导致时间字段读取失败），
+#     loc=Local 保证时间按本地时区解析，charset=utf8mb4 保证中文与 emoji 正常存储
 #   - 首次使用需要手动创建数据库: CREATE DATABASE fuzhan CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 #   - 确保用户有 DDL 权限，程序会自动创建表结构
 
