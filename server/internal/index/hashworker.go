@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
 	"fuzhan/internal/storage"
 	"fuzhan/internal/utils"
@@ -347,9 +347,17 @@ func (w *HashWorker) processHashBatch(ctx context.Context, tableName string, rec
 		skipped     bool // 文件在计算期间仍在被写入，本轮跳过（保留 pending，不落库）
 	}
 
-	workerCount := runtime.GOMAXPROCS(0)
-	if workerCount < 2 {
-		workerCount = 2
+	// 每批重新读取配置，热保存后下一批任务自动生效。
+	workerCount := appconfig.GetConfig().Index.HashWorkers
+	const (
+		defaultHashWorkers = 4
+		maxHashWorkers     = 64
+	)
+	if workerCount <= 0 {
+		workerCount = defaultHashWorkers
+	}
+	if workerCount > maxHashWorkers {
+		workerCount = maxHashWorkers
 	}
 	if workerCount > len(records) {
 		workerCount = len(records)

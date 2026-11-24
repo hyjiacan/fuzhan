@@ -1,8 +1,6 @@
 // Package xxh3 提供 xxh3 64位哈希计算
 //
-// 使用策略:
-//   - 小文件 (≤64MB): 一次性读取内存计算
-//   - 大文件 (>64MB): 64KB 分块流式计算, 内存占用 ≤1MB
+// 统一使用 64KB 分块流式计算, 内存占用 ≤ 约 128KB（bufio 缓冲 + 1 块）。
 package xxh3
 
 import (
@@ -15,17 +13,12 @@ import (
 )
 
 const (
-	// SmallFileThreshold 小文件阈值, ≤此值一次性读取
-	SmallFileThreshold = 64 * 1024 * 1024 // 64MB
-
 	// ReadChunkSize 流式读取分块大小
 	ReadChunkSize = 64 * 1024 // 64KB
 )
 
 // ComputeFileHash 计算文件的 xxh3 64位哈希值
-// 根据文件大小自动选择策略:
-//   - ≤64MB: 一次性读取全量内存计算
-//   - >64MB: 分块流式计算
+// 统一分块流式读取, 不区分文件大小
 //
 // 返回 16 进制小写字符串 (如 "a1b2c3d4e5f6g7h8")
 func ComputeFileHash(path string) (string, error) {
@@ -35,21 +28,6 @@ func ComputeFileHash(path string) (string, error) {
 	}
 	defer f.Close()
 
-	fi, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("获取文件信息失败: %w", err)
-	}
-
-	// 小文件: 一次性读取
-	if fi.Size() <= SmallFileThreshold {
-		data, err := io.ReadAll(f)
-		if err != nil {
-			return "", fmt.Errorf("读取文件失败: %w", err)
-		}
-		return HashBytes(data), nil
-	}
-
-	// 大文件: 流式计算
 	return HashReader(f)
 }
 

@@ -140,14 +140,13 @@ func TestComputeFileHash_EmptyFile(t *testing.T) {
 	}
 }
 
-// TestComputeFileHash_LargeFile 验证大文件（超过 SmallFileThreshold）的流式哈希
+// TestComputeFileHash_LargeFile 验证多分块文件（1MiB，跨 64KB 块边界）的流式哈希
 func TestComputeFileHash_LargeFile(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "large.bin")
 
-	// 构造略小于 64KB 的文件（触发流式路径的边界）
-	// 使用 SmallFileThreshold+1 确保走流式路径
-	size := SmallFileThreshold + 1
+	// 1MiB 文件，共跨越 16 个 64KB 分块
+	size := ReadChunkSize * 16
 	data := make([]byte, size)
 	for i := range data {
 		data[i] = byte(i % 251)
@@ -164,7 +163,7 @@ func TestComputeFileHash_LargeFile(t *testing.T) {
 
 	expected := HashBytes(data)
 	if h != expected {
-		t.Errorf("ComputeFileHash(大文件) 结果不一致")
+		t.Errorf("ComputeFileHash(大文件) 结果不一致: 期望 %s, 实际 %s", expected, h)
 	}
 }
 
@@ -186,12 +185,12 @@ func TestComputeFileHash_Directory(t *testing.T) {
 	}
 }
 
-// TestComputeFileHash_SmallVsLarge 验证小文件和大文件路径结果一致
-func TestComputeFileHash_SmallVsLarge(t *testing.T) {
+// TestComputeFileHash_ChunkBoundary 验证非分块对齐文件（跨越 64KB 块边界）的哈希正确性
+func TestComputeFileHash_ChunkBoundary(t *testing.T) {
 	dir := t.TempDir()
 
-	// 创建略大于 SmallFileThreshold 的文件
-	size := SmallFileThreshold + 100
+	// 略大于一个分块，第二个分块不满，验证跨块拼接正确
+	size := ReadChunkSize + 100
 	data := make([]byte, size)
 	for i := range data {
 		data[i] = byte(i % 256)
@@ -209,15 +208,12 @@ func TestComputeFileHash_SmallVsLarge(t *testing.T) {
 
 	expected := HashBytes(data)
 	if h != expected {
-		t.Errorf("流式路径与全量路径结果不一致")
+		t.Errorf("流式哈希与 HashBytes 结果不一致: 期望 %s, 实际 %s", expected, h)
 	}
 }
 
 // TestConstants 验证关键常量
 func TestConstants(t *testing.T) {
-	if SmallFileThreshold != 64*1024*1024 {
-		t.Errorf("SmallFileThreshold 应为 64MB，实际 %d", SmallFileThreshold)
-	}
 	if ReadChunkSize != 64*1024 {
 		t.Errorf("ReadChunkSize 应为 64KB，实际 %d", ReadChunkSize)
 	}

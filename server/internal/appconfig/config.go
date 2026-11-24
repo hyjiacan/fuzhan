@@ -557,6 +557,9 @@ type IndexConfig struct {
 	//   zh_s（默认）仅简体，zh 简体+繁体，off 关闭检索索引（不加载词典、不打开索引）。
 	// 需重启生效（启动时会全量重建索引）。
 	Segmenter string `yaml:"segmenter,omitempty"`
+	// HashWorkers 哈希 worker 并发数，默认 4；≤0 时按默认 4，上限 64。
+	// 每批任务开始时重新读取，配置热保存后下一批任务生效。
+	HashWorkers int `yaml:"hash_workers"`
 }
 
 // 检索分词方式（index.segmenter）取值
