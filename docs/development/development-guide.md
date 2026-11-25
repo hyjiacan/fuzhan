@@ -28,6 +28,7 @@
 | Go | 1.26.0+ | 后端语言 |
 | SQLite | - | 开发环境数据库 (内置) |
 | MySQL | 5.7+ | 生产环境 (可选；5.7 已验证，推荐 8.0+) |
+| MariaDB | 10.2+ | MySQL 分支，配置时驱动值填 `mysql`（10.5 已验证） |
 | PostgreSQL | 14+ | 生产环境 (可选) |
 
 ### 前端 (Vue)
@@ -480,6 +481,8 @@ yarn test
 ### 数据库交互规范
 
 项目支持 **SQLite / MySQL / PostgreSQL** 三种数据库，数据库代码必须同时兼容三者。
+
+> **MariaDB**：本项目的 `mysql` 驱动同时用于 MariaDB（10.2+）。GORM 的 `Dialector.Name()` 对 MariaDB 同样返回 `mysql`，因此所有方言分支无需区分；MariaDB 也不支持部分索引（与 MySQL 一致，走应用层串行化）。需注意 MariaDB 默认 `sql_mode` **不含** `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松——**在 MariaDB 上测试通过不代表 MySQL 严格模式也通过**，涉及 `GROUP BY` 的改动应在会话级加上 `ONLY_FULL_GROUP_BY` 再验证。
 
 **1. 一律通过 ORM（GORM）完成**
 

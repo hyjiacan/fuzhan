@@ -111,6 +111,8 @@ lightshare/
 - 查找顺序：启动目录 → 二进制所在目录（缺失时自动生成默认配置并内嵌 `fuzhan.sample.yaml` 模板）。
 - `work_dir`：留空 = 配置文件所在目录；支持相对/绝对路径；其它路径字段可用 `${work_dir}` 占位符（`ExpandWorkDirPath`）。
 - SQLite 默认：`<work_dir>/data/fuzhan.db`；`GetDataDir()` = `filepath.Join(WorkDir, "data")`；日志目录 `<work_dir>/logs`。
+- `database.driver`：空/`sqlite`、`mysql`、`postgres`。**MariaDB 也填 `mysql`**（10.2+，10.5 已验证）——GORM 的 `Dialector.Name()` 对 MariaDB 返回 `mysql`，方言分支无需区分；MariaDB 同样不支持部分索引。注意 MariaDB 默认 `sql_mode` 不含 `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松。
+- 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
 - 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。
 - 配置保存后执行 `RunOnSaveHooks`（热生效）；`AddOnSaveHook` 在 `server.go` 与 `runScanTimerWorker` 中注册。
 - **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
@@ -446,7 +448,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 ### 9.2 索引与检索
 
 - 双写：SQL 索引表（`file_records_*`）+ Bluge 全文检索索引。
-- 增量同步：`SyncFile` 持有 `lockWrite` 串行化“查-建”，写库后调用 `collapsePublicRecordDuplicates` 收敛同路径重复行；SQLite/PostgreSQL 另建部分唯一索引 `idx__file_records_public__active_path`（`WHERE status='active'`）兜底，MySQL 依赖应用层锁。
+- 增量同步：`SyncFile` 持有 `lockWrite` 串行化“查-建”，写库后调用 `collapsePublicRecordDuplicates` 收敛同路径重复行；SQLite/PostgreSQL 另建部分唯一索引 `idx__file_records_public__active_path`（`WHERE status='active'`）兜底，MySQL 与 MariaDB 依赖应用层锁（MariaDB 同样不支持部分索引，`Dialector.Name()` 返回 `mysql` 故走同一分支）。
 - watcher 投递：文件监听的写完/删除/脏标记**不再按事件各起 goroutine**，统一投递到有界队列（4096）由**单 worker 串行消费**，队列满时向回调施加背压；`Stop` 后不再投递，watcher 未启动时保持同步执行。刻意不做多 worker 提速——`SyncFile` 最终抢同一把 `lockWrite`，并发无收益且会打乱同路径 `MarkHashPending` / `SyncFile` 的先后。重命名配对判定为一次 `WHERE root_name = ? AND file_path IN (?)`。
 - 检索索引重建（`Reindex`）：先在影子目录建好新索引，`rwMu` 写锁内**只做换盘**（`oldWriter.Close()` → 旧目录改名为 `.old.<nano>` → 影子目录改名到正名 → 重开 writer），`RemoveAll` 移到锁外执行，失败时回退影子目录。`Close` 必须先于 `Rename`（Windows 下目录含打开句柄无法改名）。重建写入按每 1000 条 `writer.Batch` 提交；`AllFileIDs` 用 `TopNSearch(10000)` + `SetFrom` 分页枚举（v0.2.2 无 `WithStart` / `commit`）。
 - 哈希：xxh3 哈希 worker 在“文件落盘稳定”后计算，通过 `FileSettledGate` / `WriteGate` / `FileGate` 串行化写入与哈希，避免读到未完成文件。

@@ -360,6 +360,7 @@
 |--------|------|------|
 | SQLite | `github.com/glebarez/sqlite` | 默认，开发和小规模部署 |
 | MySQL | `gorm.io/driver/mysql` | 生产环境推荐 |
+| MariaDB | `gorm.io/driver/mysql` | MySQL 分支，复用同一驱动（`Dialector.Name()` 返回 `mysql`） |
 | PostgreSQL | `gorm.io/driver/postgres` | 生产环境可选 |
 
 GORM 自动处理数据库适配，所有模型定义兼容以上三种数据库。
