@@ -1,6 +1,7 @@
 package file
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func TestLoadDependencyCounts(t *testing.T) {
 	}
 
 	fh := &FileHandlers{DB: db}
-	counts, err := fh.loadDependencyCounts("docs", "")
+	counts, err := fh.loadDependencyCounts(context.Background(), "docs", "")
 	if err != nil {
 		t.Fatalf("统计失败: %v", err)
 	}
@@ -74,7 +75,7 @@ func TestLoadDependencyCounts(t *testing.T) {
 	}
 
 	// 列表返回结构必须带上依赖计数，且为 0 时也要有字段
-	items, err := fh.listDirectChildren("docs", "", "", true)
+	items, err := fh.listDirectChildren(context.Background(), "docs", "", "", true)
 	if err != nil {
 		t.Fatalf("列出目录失败: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestLoadDependencyCounts(t *testing.T) {
 		t.Fatalf("响应 JSON 缺少 dependency_count 字段: %s", raw)
 	}
 
-	sub, err := fh.loadDependencyCounts("docs", "sub")
+	sub, err := fh.loadDependencyCounts(context.Background(), "docs", "sub")
 	if err != nil {
 		t.Fatalf("子目录统计失败: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestLoadDependencyCounts(t *testing.T) {
 	if err := db.Delete(&models.FileRecordPublic{}, c).Error; err != nil {
 		t.Fatalf("删除记录失败: %v", err)
 	}
-	counts, err = fh.loadDependencyCounts("docs", "")
+	counts, err = fh.loadDependencyCounts(context.Background(), "docs", "")
 	if err != nil {
 		t.Fatalf("统计失败: %v", err)
 	}

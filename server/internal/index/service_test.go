@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -188,7 +189,7 @@ func TestSearchFileRecords_ExcludesDeleted(t *testing.T) {
 	db.Create(&delRec)
 
 	// 已删除的文件不应出现在依赖选择的候选中
-	records, err := svc.SearchFileRecords("cherry", 20)
+	records, err := svc.SearchFileRecords(context.Background(), "cherry", 20)
 	if err != nil {
 		t.Fatalf("搜索失败: %v", err)
 	}

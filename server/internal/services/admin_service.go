@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -106,11 +107,11 @@ func NewAdminService(db *gorm.DB) *AdminService {
 }
 
 // ListUsers 获取用户列表
-func (s *AdminService) ListUsers(page, pageSize int, filter UserListFilter) (*UserListResult, error) {
+func (s *AdminService) ListUsers(ctx context.Context, page, pageSize int, filter UserListFilter) (*UserListResult, error) {
 	var users []models.User
 	var total int64
 
-	dbQuery := s.db.Model(&models.User{}).Where("role != ?", "admin")
+	dbQuery := s.db.WithContext(ctx).Model(&models.User{}).Where("role != ?", "admin")
 	if filter.Query != "" {
 		likeQuery := "%" + filter.Query + "%"
 		dbQuery = dbQuery.Where("username LIKE ? OR uuid LIKE ? OR display_name LIKE ? OR nickname LIKE ?", likeQuery, likeQuery, likeQuery, likeQuery)
@@ -162,7 +163,7 @@ func (s *AdminService) ListUsers(page, pageSize int, filter UserListFilter) (*Us
 			OwnerID string
 			Sum     int64
 		}
-		if err := s.db.Model(&models.FileRecordPrivate{}).
+		if err := s.db.WithContext(ctx).Model(&models.FileRecordPrivate{}).
 			Select("owner_id, COALESCE(SUM(file_size), 0) AS sum").
 			Where("owner_id IN ? AND status = ? AND is_dir = ?", uuids, models.FileStatusActive, false).
 			Group("owner_id").
@@ -174,7 +175,7 @@ func (s *AdminService) ListUsers(page, pageSize int, filter UserListFilter) (*Us
 		}
 
 		var records []models.AuthRecord
-		if err := s.db.Where("user_id IN ?", userIDs).Order("id ASC").Find(&records).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("user_id IN ?", userIDs).Order("id ASC").Find(&records).Error; err != nil {
 			utils.Warn("查询用户认证绑定失败", utils.Err(err))
 		} else {
 			for _, r := range records {

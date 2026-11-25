@@ -33,7 +33,7 @@ func (h *Handler) HotDownloads(c *gin.Context) {
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
-	result, err := h.monitorService.GetHotDownloads(page, pageSize)
+	result, err := h.monitorService.GetHotDownloads(c.Request.Context(), page, pageSize)
 	if err != nil {
 		utils.Warn("获取热门下载统计失败", utils.Err(err))
 		response.HandleSuccess(c, http.StatusOK, "", gin.H{
@@ -49,7 +49,7 @@ func (h *Handler) HotDownloads(c *gin.Context) {
 
 // Storage 获取存储统计
 func (h *Handler) Storage(c *gin.Context) {
-	stats, err := h.monitorService.GetStorageStats()
+	stats, err := h.monitorService.GetStorageStats(c.Request.Context())
 	if err != nil {
 		response.HandleInternalServerError(c, "获取存储统计失败")
 		return
@@ -59,7 +59,7 @@ func (h *Handler) Storage(c *gin.Context) {
 
 // Access 获取访问统计
 func (h *Handler) Access(c *gin.Context) {
-	stats, err := h.monitorService.GetAccessStats()
+	stats, err := h.monitorService.GetAccessStats(c.Request.Context())
 	if err != nil {
 		response.HandleInternalServerError(c, "获取访问统计失败")
 		return
@@ -75,7 +75,7 @@ func (h *Handler) Keywords(c *gin.Context) {
 			limit = n
 		}
 	}
-	result, err := h.monitorService.GetKeywords(limit)
+	result, err := h.monitorService.GetKeywords(c.Request.Context(), limit)
 	if err != nil {
 		response.HandleInternalServerError(c, "获取关键词统计失败")
 		return
@@ -85,7 +85,7 @@ func (h *Handler) Keywords(c *gin.Context) {
 
 // RecentKeywords 获取最近关键词
 func (h *Handler) RecentKeywords(c *gin.Context) {
-	result, err := h.monitorService.GetRecentKeywords()
+	result, err := h.monitorService.GetRecentKeywords(c.Request.Context())
 	if err != nil {
 		response.HandleInternalServerError(c, "获取最近关键词失败")
 		return
@@ -101,7 +101,7 @@ func (h *Handler) Rankings(c *gin.Context) {
 			limit = n
 		}
 	}
-	result, err := h.monitorService.GetRankings(limit)
+	result, err := h.monitorService.GetRankings(c.Request.Context(), limit)
 	if err != nil {
 		response.HandleInternalServerError(c, "获取排行榜失败")
 		return

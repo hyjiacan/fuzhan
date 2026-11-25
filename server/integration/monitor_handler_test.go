@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -462,7 +463,7 @@ func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
 	services.BackfillFileRecordIDs(db)
 
 	svc := services.NewMonitorService(repositories.NewRecordRepository(db), db)
-	res, err := svc.GetHotDownloads(1, 20)
+	res, err := svc.GetHotDownloads(context.Background(), 1, 20)
 	if err != nil {
 		t.Fatalf("获取热门下载失败: %v", err)
 	}
@@ -502,7 +503,7 @@ func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
 	// 分页按 count 降序稳定推进：不重复、不漏项
 	seen := make(map[string]bool)
 	for page := 1; page <= 4; page++ {
-		pr, err := svc.GetHotDownloads(page, 1)
+		pr, err := svc.GetHotDownloads(context.Background(), page, 1)
 		if err != nil {
 			t.Fatalf("分页查询失败: %v", err)
 		}
@@ -551,7 +552,7 @@ func TestHotDownloads_EqualCountStableOrder(t *testing.T) {
 	svc := services.NewMonitorService(repositories.NewRecordRepository(db), db)
 	seen := make(map[string]bool)
 	for page := 1; page <= 2; page++ {
-		res, err := svc.GetHotDownloads(page, 1)
+		res, err := svc.GetHotDownloads(context.Background(), page, 1)
 		if err != nil {
 			t.Fatalf("分页查询失败: %v", err)
 		}
@@ -594,7 +595,7 @@ func TestKeywords_WindowOrderingAndLimit(t *testing.T) {
 	}
 
 	svc := services.NewMonitorService(repositories.NewRecordRepository(db), db)
-	got, err := svc.GetKeywords(20)
+	got, err := svc.GetKeywords(context.Background(), 20)
 	if err != nil {
 		t.Fatalf("获取关键词统计失败: %v", err)
 	}
@@ -614,7 +615,7 @@ func TestKeywords_WindowOrderingAndLimit(t *testing.T) {
 	}
 
 	// limit 正常生效
-	limited, err := svc.GetKeywords(1)
+	limited, err := svc.GetKeywords(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("获取关键词统计失败: %v", err)
 	}
@@ -624,7 +625,7 @@ func TestKeywords_WindowOrderingAndLimit(t *testing.T) {
 
 	// limit 超出上限/非法值时收敛到合法范围（不返回空）
 	for _, l := range []int{0, -1, 10000} {
-		res, err := svc.GetKeywords(l)
+		res, err := svc.GetKeywords(context.Background(), l)
 		if err != nil {
 			t.Fatalf("limit=%d 获取关键词统计失败: %v", l, err)
 		}
@@ -647,7 +648,7 @@ func TestKeywords_CaseInsensitiveMerge(t *testing.T) {
 	}
 
 	svc := services.NewMonitorService(repositories.NewRecordRepository(db), db)
-	got, err := svc.GetKeywords(10)
+	got, err := svc.GetKeywords(context.Background(), 10)
 	if err != nil {
 		t.Fatalf("获取关键词统计失败: %v", err)
 	}

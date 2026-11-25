@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 )
 
 // ListRecords 分页查询文件记录
-func (s *Service) ListRecords(query ListRecordsQuery) ([]models.FileRecordPublic, int64, error) {
+func (s *Service) ListRecords(ctx context.Context, query ListRecordsQuery) ([]models.FileRecordPublic, int64, error) {
 	query.Normalize()
 
 	// 根据 table 参数选择查询的表（表名一律取自模型 TableName()，白名单外回退公共表）
@@ -23,7 +24,7 @@ func (s *Service) ListRecords(query ListRecordsQuery) ([]models.FileRecordPublic
 	case models.FileRecordPrivate{}.TableName():
 		tableName = models.FileRecordPrivate{}.TableName()
 	}
-	dbQuery := s.db.Table(tableName)
+	dbQuery := s.db.WithContext(ctx).Table(tableName)
 
 	// 根目录过滤
 	if query.RootName != "" {
@@ -88,7 +89,7 @@ func (s *Service) ListRecords(query ListRecordsQuery) ([]models.FileRecordPublic
 }
 
 // GetStats 获取文件统计
-func (s *Service) GetStats() (*RecordStatsResponse, error) {
+func (s *Service) GetStats(ctx context.Context) (*RecordStatsResponse, error) {
 	// 一次分组查询同时统计总数、目录数、文件大小总和，避免多次全表扫描
 	type statRow struct {
 		IsDir bool
@@ -96,7 +97,7 @@ func (s *Service) GetStats() (*RecordStatsResponse, error) {
 		Size  int64
 	}
 	var rows []statRow
-	if err := s.db.Model(&models.FileRecordPublic{}).
+	if err := s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
 		Select("is_dir, COUNT(*) AS cnt, COALESCE(SUM(file_size), 0) AS size").
 		Where("status = ?", models.FileStatusActive).
 		Group("is_dir").
@@ -115,7 +116,7 @@ func (s *Service) GetStats() (*RecordStatsResponse, error) {
 	}
 
 	var deletedCount int64
-	if err := s.db.Model(&models.FileRecordPublic{}).
+	if err := s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
 		Where("status = ?", models.FileStatusDeleted).
 		Count(&deletedCount).Error; err != nil {
 		return nil, err
@@ -124,11 +125,11 @@ func (s *Service) GetStats() (*RecordStatsResponse, error) {
 	// 重复文件组数（有重复哈希值的组）：用 GORM 子查询而非原生 SQL，表名取自模型。
 	// 沿用 Table() 而非 Model()，以保持与原原生查询一致（不额外附加软删除过滤）。
 	var dupGroups int64
-	dupSub := s.db.Table(models.FileRecordPublic{}.TableName()).
+	dupSub := s.db.WithContext(ctx).Table(models.FileRecordPublic{}.TableName()).
 		Select("xxh3_hash").
 		Where("status = ? AND xxh3_hash != '' AND file_size > 0", string(models.FileStatusActive)).
 		Group("xxh3_hash").Having("COUNT(*) > 1")
-	if err := s.db.Table("(?) AS dups", dupSub).Count(&dupGroups).Error; err != nil {
+	if err := s.db.WithContext(ctx).Table("(?) AS dups", dupSub).Count(&dupGroups).Error; err != nil {
 		return nil, err
 	}
 
@@ -321,9 +322,9 @@ func (s *Service) GetRecord(id uint) (*models.FileRecordPublic, error) {
 }
 
 // FindRecordByPath 根据文件名和路径查找文件记录
-func (s *Service) FindRecordByPath(fileName, rootName, filePath string) (*models.FileRecordPublic, error) {
+func (s *Service) FindRecordByPath(ctx context.Context, fileName, rootName, filePath string) (*models.FileRecordPublic, error) {
 	var record models.FileRecordPublic
-	if err := s.db.Where("file_name = ? AND root_name = ? AND file_path = ? AND status = 'active'",
+	if err := s.db.WithContext(ctx).Where("file_name = ? AND root_name = ? AND file_path = ? AND status = 'active'",
 		fileName, rootName, filePath).
 		First(&record).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -336,12 +337,12 @@ func (s *Service) FindRecordByPath(fileName, rootName, filePath string) (*models
 
 // SearchFileRecords 搜索文件记录（用于 autocomplete）
 // 仅返回 active 记录：该接口供"添加上游依赖"选择目标文件，已删除的文件不应再作为可选项。
-func (s *Service) SearchFileRecords(query string, limit int) ([]models.FileRecordPublic, error) {
+func (s *Service) SearchFileRecords(ctx context.Context, query string, limit int) ([]models.FileRecordPublic, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	var records []models.FileRecordPublic
-	if err := s.db.Where("file_name LIKE ?", "%"+query+"%").
+	if err := s.db.WithContext(ctx).Where("file_name LIKE ?", "%"+query+"%").
 		Where("status = ?", models.FileStatusActive).
 		Order("file_size DESC").
 		Limit(limit).

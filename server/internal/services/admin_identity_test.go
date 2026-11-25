@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -114,7 +115,7 @@ func seedIdentityUsers(t *testing.T, db *gorm.DB) map[string]identityFixture {
 
 func listUsersByState(t *testing.T, svc *AdminService, filter UserListFilter) map[string]UserItem {
 	t.Helper()
-	result, err := svc.ListUsers(1, 100, filter)
+	result, err := svc.ListUsers(context.Background(), 1, 100, filter)
 	if err != nil {
 		t.Fatalf("获取用户列表失败: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestAdminService_ListUsers_Pagination(t *testing.T) {
 	svc := NewAdminService(db)
 	setUserListTestConfig(t, false, false)
 
-	result, err := svc.ListUsers(2, 2, UserListFilter{})
+	result, err := svc.ListUsers(context.Background(), 2, 2, UserListFilter{})
 	if err != nil {
 		t.Fatalf("获取用户列表失败: %v", err)
 	}

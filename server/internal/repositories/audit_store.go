@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"time"
 
 	"fuzhan/internal/models"
@@ -40,13 +41,13 @@ type AuditStore interface {
 	// UpdateFileRecordID 更新操作记录关联的文件索引记录 ID
 	UpdateFileRecordID(recordID, fileRecordID uint) error
 	// AttachCurrentPaths 将操作记录路径替换为对应文件的当前路径（跟随移动/重命名）
-	AttachCurrentPaths(records []models.OperationRecord) []models.OperationRecord
+	AttachCurrentPaths(ctx context.Context, records []models.OperationRecord) []models.OperationRecord
 	Delete(id uint) error
 	DeleteByIDAndAction(id uint, action string) (int64, error)
 	DeleteByFile(rootName, relPath string, isDir bool, recordIDs []uint) (int64, error)
 	GetAll() ([]models.OperationRecord, error)
-	GetRecent(limit int) ([]models.OperationRecord, error)
-	GetRecentSearches(limit int) ([]models.OperationRecord, error)
+	GetRecent(ctx context.Context, limit int) ([]models.OperationRecord, error)
+	GetRecentSearches(ctx context.Context, limit int) ([]models.OperationRecord, error)
 	DeleteByAction(action string) (int64, error)
 }
 

@@ -1,6 +1,7 @@
 package file
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -174,7 +175,7 @@ func (h *UploadSessionHandler) CreateSession(c *gin.Context) {
 				if cleanDir != "" {
 					indexFilePath = "/" + cleanDir + "/" + req.Filename
 				}
-				record, lookupErr := h.indexSvc.FindRecordByPath(req.Filename, rootName, indexFilePath)
+				record, lookupErr := h.indexSvc.FindRecordByPath(context.Background(), req.Filename, rootName, indexFilePath)
 				if lookupErr == nil && record != nil {
 					targetExists = true
 				}
@@ -196,7 +197,7 @@ func (h *UploadSessionHandler) CreateSession(c *gin.Context) {
 				utils.HandleErrorCompat(c, http.StatusConflict, "目标文件已存在", nil)
 				return
 			}
-			rec, lookupErr := h.indexSvc.FindRecordByPath(req.Filename, rootName, indexFilePath)
+			rec, lookupErr := h.indexSvc.FindRecordByPath(context.Background(), req.Filename, rootName, indexFilePath)
 			if lookupErr != nil || rec == nil || rec.UploaderIP == "" || rec.UploaderIP != clientIP {
 				utils.HandleErrorCompat(c, http.StatusConflict, "目标文件已存在", nil)
 				return

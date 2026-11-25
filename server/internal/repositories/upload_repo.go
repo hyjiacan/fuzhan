@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"strings"
 
 	"fuzhan/internal/utils"
@@ -277,7 +278,7 @@ func (r *RecordRepository) UpdateFileRecordID(recordID, fileRecordID uint) error
 
 // AttachCurrentPaths 将操作记录中的路径替换为对应文件索引记录的当前路径。
 // 文件移动/重命名后 file_record_id 不变，据此可取得最新位置。
-func (r *RecordRepository) AttachCurrentPaths(records []models.OperationRecord) []models.OperationRecord {
+func (r *RecordRepository) AttachCurrentPaths(ctx context.Context, records []models.OperationRecord) []models.OperationRecord {
 	if len(records) == 0 {
 		return records
 	}
@@ -291,7 +292,7 @@ func (r *RecordRepository) AttachCurrentPaths(records []models.OperationRecord) 
 		return records
 	}
 	var fres []models.FileRecordPublic
-	if err := r.db.Where("id IN ? AND status = ? AND deleted_at IS NULL", ids, models.FileStatusActive).
+	if err := r.db.WithContext(ctx).Where("id IN ? AND status = ? AND deleted_at IS NULL", ids, models.FileStatusActive).
 		Find(&fres).Error; err != nil {
 		return records
 	}
@@ -399,7 +400,7 @@ func (r *RecordRepository) ListRecent(clientIP string, limit int) ([]models.Oper
 	query := r.db.Where("client_ip = ?", clientIP)
 	query = ApplyExistingFileFilter(query)
 	err := query.Order("created_at DESC").Limit(limit).Find(&records).Error
-	records = r.AttachCurrentPaths(records)
+	records = r.AttachCurrentPaths(context.Background(), records)
 	return records, err
 }
 
@@ -413,7 +414,7 @@ func (r *RecordRepository) ListRecentAll(limit int, action string) ([]models.Ope
 	}
 	query = ApplyExistingFileFilter(query)
 	err := query.Order("created_at DESC").Limit(limit).Find(&records).Error
-	records = r.AttachCurrentPaths(records)
+	records = r.AttachCurrentPaths(context.Background(), records)
 	return records, err
 }
 
@@ -473,7 +474,7 @@ func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action str
 		Order(opTable + ".created_at DESC, " + opTable + ".id DESC").
 		Offset(offset).Limit(pageSize).
 		Find(&records).Error
-	records = r.AttachCurrentPaths(records)
+	records = r.AttachCurrentPaths(context.Background(), records)
 	return records, total, err
 }
 
@@ -490,19 +491,19 @@ func (r *RecordRepository) GetAll() ([]models.OperationRecord, error) {
 }
 
 // GetRecent 获取最近的记录（不限IP）
-func (r *RecordRepository) GetRecent(limit int) ([]models.OperationRecord, error) {
+func (r *RecordRepository) GetRecent(ctx context.Context, limit int) ([]models.OperationRecord, error) {
 	var records []models.OperationRecord
-	query := r.db.Where("action IN ?", []string{"upload", "download"})
+	query := r.db.WithContext(ctx).Where("action IN ?", []string{"upload", "download"})
 	query = ApplyExistingFileFilter(query)
 	err := query.Order("created_at DESC").Limit(limit).Find(&records).Error
-	records = r.AttachCurrentPaths(records)
+	records = r.AttachCurrentPaths(ctx, records)
 	return records, err
 }
 
 // GetRecentSearches 获取最近的搜索记录
-func (r *RecordRepository) GetRecentSearches(limit int) ([]models.OperationRecord, error) {
+func (r *RecordRepository) GetRecentSearches(ctx context.Context, limit int) ([]models.OperationRecord, error) {
 	var records []models.OperationRecord
-	err := r.db.Where("action = ? AND search_query IS NOT NULL AND search_query != ''", "search").Order("created_at DESC").Limit(limit).Find(&records).Error
+	err := r.db.WithContext(ctx).Where("action = ? AND search_query IS NOT NULL AND search_query != ''", "search").Order("created_at DESC").Limit(limit).Find(&records).Error
 	return records, err
 }
 

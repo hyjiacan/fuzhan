@@ -141,7 +141,7 @@ func (h *Handler) UsersHandler(c *gin.Context) {
 		return
 	}
 
-	result, err := h.adminService.ListUsers(page, pageSize, filter)
+	result, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, filter)
 	if err != nil {
 		utils.Error("获取用户列表失败", utils.String("query", filter.Query), utils.Err(err))
 		response.HandleInternalServerError(c, "获取用户列表失败")

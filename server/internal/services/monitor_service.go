@@ -135,7 +135,7 @@ func NewMonitorService(recordRepo repositories.AuditStore, db *gorm.DB) *Monitor
 // 分组按文件身份（已关联的用 file_record_id，历史无关联记录回退完整路径），
 // 避免覆盖上传导致同一文件按大小拆成多行；展示信息（名称/路径/备注/上传时间）
 // 以索引表为权威来源按身份回填，保证移动/重命名后仍指向当前路径。
-func (s *MonitorService) GetHotDownloads(page, pageSize int) (*HotDownloadResult, error) {
+func (s *MonitorService) GetHotDownloads(ctx context.Context, page, pageSize int) (*HotDownloadResult, error) {
 	type hotRow struct {
 		// 聚合列 MAX() 在 MySQL/PostgreSQL 下返回 int64，统一用 int64 接收，
 		// 避免各驱动把无符号列扫进 uint 时的差异。
@@ -158,13 +158,13 @@ func (s *MonitorService) GetHotDownloads(page, pageSize int) (*HotDownloadResult
 
 	base := func() *gorm.DB {
 		return repositories.ApplyExistingFileFilter(
-			s.db.Model(&models.OperationRecord{}).Where(hotCond),
+			s.db.WithContext(ctx).Model(&models.OperationRecord{}).Where(hotCond),
 		)
 	}
 
 	// 统计总分组数
 	var total int64
-	if err := s.db.Table("(?) AS grouped", base().Select("1").Group(groupKey)).Count(&total).Error; err != nil {
+	if err := s.db.WithContext(ctx).Table("(?) AS grouped", base().Select("1").Group(groupKey)).Count(&total).Error; err != nil {
 		return nil, err
 	}
 
@@ -214,7 +214,7 @@ func (s *MonitorService) GetHotDownloads(page, pageSize int) (*HotDownloadResult
 			ids = append(ids, id)
 		}
 		var fres []models.FileRecordPublic
-		if err := s.db.Where("id IN ?", ids).Find(&fres).Error; err == nil {
+		if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&fres).Error; err == nil {
 			for i := range fres {
 				if idx, ok := byID[fres[i].ID]; ok {
 					result[idx] = hotStatFromRecord(fres[i], result[idx].Count)
@@ -230,7 +230,7 @@ func (s *MonitorService) GetHotDownloads(page, pageSize int) (*HotDownloadResult
 			paths = append(paths, p)
 		}
 		var fres []models.FileRecordPublic
-		if err := s.db.Where("full_path IN ? AND status = ?", paths, models.FileStatusActive).Find(&fres).Error; err == nil {
+		if err := s.db.WithContext(ctx).Where("full_path IN ? AND status = ?", paths, models.FileStatusActive).Find(&fres).Error; err == nil {
 			for i := range fres {
 				if idx, ok := byPath[fres[i].FullPath]; ok {
 					result[idx] = hotStatFromRecord(fres[i], result[idx].Count)
@@ -259,7 +259,7 @@ func hotStatFromRecord(rec models.FileRecordPublic, count int) HotDownloadStat {
 // GetStorageStats 获取存储统计。
 // 缓存命中直接返回；缓存过期时先返回旧值（stale=true）并触发一次后台刷新，
 // 请求路径不再同步等待整盘 Walk；仅冷启动（无任何缓存）时才同步计算一次。
-func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
+func (s *MonitorService) GetStorageStats(ctx context.Context) (*StorageStats, error) {
 	s.storageMu.Lock()
 	if s.storageCache != nil && time.Since(s.storageAt) < s.storageTTL {
 		stats := s.storageCache
@@ -272,7 +272,8 @@ func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
 		if !s.storageRefreshing {
 			s.storageRefreshing = true
 			go func() {
-				fresh := s.computeStorageStats()
+				// 后台刷新不复用请求 ctx：请求返回后 ctx 会被取消，统计需要独立完成
+				fresh := s.computeStorageStats(context.Background())
 				s.storageMu.Lock()
 				s.storageRefreshing = false
 				s.storageCache = fresh
@@ -285,7 +286,7 @@ func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
 	}
 	s.storageMu.Unlock()
 
-	fresh := s.computeStorageStats()
+	fresh := s.computeStorageStats(ctx)
 	s.storageMu.Lock()
 	s.storageCache = fresh
 	s.storageAt = utils.Now()
@@ -295,7 +296,7 @@ func (s *MonitorService) GetStorageStats() (*StorageStats, error) {
 
 // computeStorageStats 执行一次完整存储统计（磁盘 Walk + 临时/私有用量）。
 // 每次都构造全新的 map/slice，调用方可安全返回旧缓存值而不受刷新影响。
-func (s *MonitorService) computeStorageStats() *StorageStats {
+func (s *MonitorService) computeStorageStats(ctx context.Context) *StorageStats {
 	stats := &StorageStats{
 		Roots:   []RootStorage{},
 		Temp:    TempUsage{UsedByIP: make(map[string]int64)},
@@ -372,7 +373,7 @@ func (s *MonitorService) computeStorageStats() *StorageStats {
 				Total    int64
 			}
 			var results []usageByIP
-			s.db.Model(&models.TempFile{}).
+			s.db.WithContext(ctx).Model(&models.TempFile{}).
 				Select("client_ip, COALESCE(SUM(file_size), 0) AS total").
 				Group("client_ip").
 				Scan(&results)
@@ -476,10 +477,10 @@ func (s *MonitorService) computeStorageStats() *StorageStats {
 }
 
 // GetAccessStats 获取访问统计
-func (s *MonitorService) GetAccessStats() (*AccessStats, error) {
+func (s *MonitorService) GetAccessStats(ctx context.Context) (*AccessStats, error) {
 	// 总请求数
 	var uploadCount int64
-	s.db.Model(&models.OperationRecord{}).Count(&uploadCount)
+	s.db.WithContext(ctx).Model(&models.OperationRecord{}).Count(&uploadCount)
 
 	sevenDaysAgo := utils.Now().AddDate(0, 0, -7)
 	fiveMinutesAgo := utils.Now().Add(-5 * time.Minute)
@@ -487,15 +488,15 @@ func (s *MonitorService) GetAccessStats() (*AccessStats, error) {
 	// 活跃用户数（过去7天有操作的非管理员用户）
 	// 管理员子查询用 GORM 构造（表名取自模型），不硬编码表名。
 	var activeUsers int64
-	adminIDs := s.db.Model(&models.User{}).Select("uuid").Where("role = ?", "admin")
-	s.db.Model(&models.OperationRecord{}).
+	adminIDs := s.db.WithContext(ctx).Model(&models.User{}).Select("uuid").Where("role = ?", "admin")
+	s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Where("created_at > ? AND user_id != ''", sevenDaysAgo).
 		Where("user_id NOT IN (?)", adminIDs).
 		Distinct("user_id").Count(&activeUsers)
 
 	// 在线 IP 数（过去5分钟有操作的）
 	var onlineIPs int64
-	s.db.Model(&models.OperationRecord{}).
+	s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Where("created_at > ? AND client_ip != ''", fiveMinutesAgo).
 		Distinct("client_ip").Count(&onlineIPs)
 
@@ -516,7 +517,7 @@ const (
 
 // GetKeywords 获取热门搜索关键词（近 keywordWindowDays 天，按出现次数降序）
 // 计数相同的词按关键词升序排列，保证结果稳定。
-func (s *MonitorService) GetKeywords(limit int) ([]KeywordStat, error) {
+func (s *MonitorService) GetKeywords(ctx context.Context, limit int) ([]KeywordStat, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -531,7 +532,7 @@ func (s *MonitorService) GetKeywords(limit int) ([]KeywordStat, error) {
 	var rows []keywordRow
 	// 按小写分组：MySQL 默认排序规则大小写不敏感，而 SQLite/PostgreSQL 敏感，
 	// 直接 GROUP BY search_query 会让三库的分组结果不一致。展示词取 MIN 保证确定性。
-	err := s.db.Model(&models.OperationRecord{}).
+	err := s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Select("MIN(LOWER(search_query)) AS word, COUNT(*) AS count").
 		Where("action = ? AND search_query IS NOT NULL AND search_query <> ''", "search").
 		Where("created_at >= ?", utils.Now().AddDate(0, 0, -keywordWindowDays)).
@@ -552,8 +553,8 @@ func (s *MonitorService) GetKeywords(limit int) ([]KeywordStat, error) {
 }
 
 // GetRecentKeywords 获取最近关键词
-func (s *MonitorService) GetRecentKeywords() ([]RecentKeyword, error) {
-	recent, err := s.recordRepo.GetRecentSearches(20)
+func (s *MonitorService) GetRecentKeywords(ctx context.Context) ([]RecentKeyword, error) {
+	recent, err := s.recordRepo.GetRecentSearches(ctx, 20)
 	if err != nil {
 		recent = []models.OperationRecord{}
 	}
@@ -574,8 +575,8 @@ func (s *MonitorService) GetRecentKeywords() ([]RecentKeyword, error) {
 }
 
 // GetRankings 获取排行榜
-func (s *MonitorService) GetRankings(limit int) (*Rankings, error) {
-	records, err := s.recordRepo.GetRecent(limit * 5)
+func (s *MonitorService) GetRankings(ctx context.Context, limit int) (*Rankings, error) {
+	records, err := s.recordRepo.GetRecent(ctx, limit*5)
 	if err != nil {
 		records = []models.OperationRecord{}
 	}

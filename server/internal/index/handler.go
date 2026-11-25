@@ -46,7 +46,7 @@ func (h *Handler) ListRecords(c *gin.Context) {
 		return
 	}
 
-	records, total, err := h.svc.ListRecords(query)
+	records, total, err := h.svc.ListRecords(c.Request.Context(), query)
 	if err != nil {
 		response.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
@@ -63,7 +63,7 @@ func (h *Handler) ListRecords(c *gin.Context) {
 // GetStats 获取文件统计
 // GET /api/v1/web/admin/index/stats
 func (h *Handler) GetStats(c *gin.Context) {
-	stats, err := h.svc.GetStats()
+	stats, err := h.svc.GetStats(c.Request.Context())
 	if err != nil {
 		response.HandleInternalServerError(c, "获取统计失败: "+err.Error())
 		return
@@ -250,7 +250,7 @@ func (h *Handler) FindFileRecord(c *gin.Context) {
 	fileName := parts[len(parts)-1]
 	filePath := "/" + strings.Join(parts[1:], "/")
 
-	record, err := h.svc.FindRecordByPath(fileName, rootName, filePath)
+	record, err := h.svc.FindRecordByPath(c.Request.Context(), fileName, rootName, filePath)
 	if err != nil {
 		response.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
@@ -278,7 +278,7 @@ func (h *Handler) SearchFileRecords(c *gin.Context) {
 		return
 	}
 
-	records, err := h.svc.SearchFileRecords(query, 20)
+	records, err := h.svc.SearchFileRecords(c.Request.Context(), query, 20)
 	if err != nil {
 		response.HandleInternalServerError(c, "搜索失败: "+err.Error())
 		return

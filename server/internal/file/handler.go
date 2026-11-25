@@ -90,6 +90,7 @@ type FileRecordInfo struct {
 func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 	path := strings.ReplaceAll(c.Param("path"), "\\", "/")
 	path = strings.Trim(path, "/")
+	ctx := c.Request.Context()
 
 	// 根目录：返回所有激活的根目录列表
 	if path == "" {
@@ -127,7 +128,7 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 
 	if len(parts) == 1 {
 		// 列出根目录下的直接子项
-		files, err := fh.listDirectChildren(rootName, "", utils.GetClientIP(c), fh.requesterIsAdmin(c))
+		files, err := fh.listDirectChildren(ctx, rootName, "", utils.GetClientIP(c), fh.requesterIsAdmin(c))
 		if err != nil {
 			utils.HandleError(c, http.StatusInternalServerError, 500, "数据库查询失败", err.Error())
 			return
@@ -138,7 +139,7 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 
 	// 列出子目录下的直接子项
 	prefix := parts[1]
-	files, err := fh.listDirectChildren(rootName, prefix, utils.GetClientIP(c), fh.requesterIsAdmin(c))
+	files, err := fh.listDirectChildren(ctx, rootName, prefix, utils.GetClientIP(c), fh.requesterIsAdmin(c))
 	if err != nil {
 		utils.HandleError(c, http.StatusInternalServerError, 500, "数据库查询失败", err.Error())
 		return
@@ -151,7 +152,7 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 		}
 		// 文件系统不存在时，回退检查索引记录（可能是尚未扫描到的目录）
 		var count int64
-		fh.DB.Model(&models.FileRecordPublic{}).
+		fh.DB.WithContext(ctx).Model(&models.FileRecordPublic{}).
 			Where("root_name = ? AND file_path = ? AND status = ?",
 				rootName, prefix, models.FileStatusActive).
 			Count(&count)
@@ -189,15 +190,15 @@ func (fh *FileHandlers) getRootNameList() []string {
 
 // listDirectChildren 列出指定目录下的直接子项（文件和子目录）
 // prefix 为空时列出根级直接子项；isAdmin 为 true 时所有条目均可管理
-func (fh *FileHandlers) listDirectChildren(rootName, prefix, requesterIP string, isAdmin bool) ([]FileRecordInfo, error) {
+func (fh *FileHandlers) listDirectChildren(ctx context.Context, rootName, prefix, requesterIP string, isAdmin bool) ([]FileRecordInfo, error) {
 	var records []models.FileRecordPublic
-	if err := fh.directChildrenQuery(rootName, prefix).
+	if err := fh.directChildrenQuery(ctx, rootName, prefix).
 		Order("is_dir DESC, file_name ASC").Find(&records).Error; err != nil {
 		return nil, err
 	}
 
 	// 依赖条数：单次聚合统计本目录所有文件，失败不影响列表返回
-	depCounts, err := fh.loadDependencyCounts(rootName, prefix)
+	depCounts, err := fh.loadDependencyCounts(ctx, rootName, prefix)
 	if err != nil {
 		utils.Warn("统计文件依赖数量失败",
 			utils.String("root", rootName), utils.String("path", prefix), utils.Err(err))
@@ -318,8 +319,8 @@ func (fh *FileHandlers) ListDownloadRecords(c *gin.Context) {
 
 // directChildrenQuery 构造"某目录直接子项"的基础查询。
 // 列表查询与依赖计数子查询共用同一筛选口径，避免两处条件漂移导致计数与列表不一致。
-func (fh *FileHandlers) directChildrenQuery(rootName, prefix string) *gorm.DB {
-	query := fh.DB.Model(&models.FileRecordPublic{}).
+func (fh *FileHandlers) directChildrenQuery(ctx context.Context, rootName, prefix string) *gorm.DB {
+	query := fh.DB.WithContext(ctx).Model(&models.FileRecordPublic{}).
 		Where("root_name = ? AND status = ?", rootName, models.FileStatusActive)
 
 	if prefix == "" {
@@ -342,7 +343,7 @@ func (fh *FileHandlers) directChildrenQuery(rootName, prefix string) *gorm.DB {
 // 计数口径与依赖树（buildUpstreamTree/buildDownstream）一致：只要对端记录存在且
 // 未被软删除就计入，不看 status——依赖树仅判断 TargetFile/SourceFile 是否为 nil，
 // 索引里 status=deleted 但记录仍在的文件照样会展示。
-func (fh *FileHandlers) loadDependencyCounts(rootName, prefix string) (map[uint]int64, error) {
+func (fh *FileHandlers) loadDependencyCounts(ctx context.Context, rootName, prefix string) (map[uint]int64, error) {
 	if fh.DB == nil {
 		return nil, nil
 	}
@@ -354,7 +355,7 @@ func (fh *FileHandlers) loadDependencyCounts(rootName, prefix string) (map[uint]
 
 	// 目录内直接子项的记录 ID，条件与列表查询完全一致
 	dirIDs := func() *gorm.DB {
-		return fh.directChildrenQuery(rootName, prefix).Select("id")
+		return fh.directChildrenQuery(ctx, rootName, prefix).Select("id")
 	}
 
 	counts := make(map[uint]int64)
@@ -366,10 +367,10 @@ func (fh *FileHandlers) loadDependencyCounts(rootName, prefix string) (map[uint]
 
 	// 上游：该文件依赖了谁
 	var upstream []countRow
-	if err := fh.DB.Model(&models.FileDependency{}).
+	if err := fh.DB.WithContext(ctx).Model(&models.FileDependency{}).
 		Select("file_record_id AS id, COUNT(*) AS cnt").
 		Where("file_record_id IN (?)", dirIDs()).
-		Where("EXISTS (?)", fh.DB.Model(&models.FileRecordPublic{}).
+		Where("EXISTS (?)", fh.DB.WithContext(ctx).Model(&models.FileRecordPublic{}).
 			Select("1").
 			Where("file_records_public.id = file_dependencies.depends_on_id")).
 		Group("file_record_id").
@@ -380,10 +381,10 @@ func (fh *FileHandlers) loadDependencyCounts(rootName, prefix string) (map[uint]
 
 	// 下游：谁依赖了该文件
 	var downstream []countRow
-	if err := fh.DB.Model(&models.FileDependency{}).
+	if err := fh.DB.WithContext(ctx).Model(&models.FileDependency{}).
 		Select("depends_on_id AS id, COUNT(*) AS cnt").
 		Where("depends_on_id IN (?)", dirIDs()).
-		Where("EXISTS (?)", fh.DB.Model(&models.FileRecordPublic{}).
+		Where("EXISTS (?)", fh.DB.WithContext(ctx).Model(&models.FileRecordPublic{}).
 			Select("1").
 			Where("file_records_public.id = file_dependencies.file_record_id")).
 		Group("depends_on_id").
