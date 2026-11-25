@@ -220,7 +220,7 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 | `ShareCode`(64) | 私密分享码 |
 | `LastSyncedAt` / `CreatedAt` / `UpdatedAt` / `DeletedAt(gorm.DeletedAt)` | 时间与软删除 |
 
-索引命名约定：`idx__{table}__{col1}_{col2}_...`（由 `EnsureFileRecordIndexes` 等统一创建）。
+索引命名约定：`idx__{table}__{col1}_{col2}_...`（由 `EnsureFileRecordIndexes` 等统一创建）。`file_records_*` 的索引由 `EnsureFileRecordIndexes` 按门控 token 增量补齐，当前 token 为 `v6`：`v5` 新增热门下载索引 `idx__file_records_public__status_is_dir_download_count`，`v6` 新增哈希映射水位索引 `idx__file_records_public__root_name_status_last_synced_at`（CLI `LoadHashMap` 取 `MAX(last_synced_at)` 判断是否重载）。
 
 ### 6.2 用户身份与外部绑定（`user.go` / `api_key.go`）
 
@@ -447,10 +447,13 @@ API Key / 索引记录 / Open API / 日志 / 资源
 
 - 双写：SQL 索引表（`file_records_*`）+ Bluge 全文检索索引。
 - 增量同步：`SyncFile` 持有 `lockWrite` 串行化“查-建”，写库后调用 `collapsePublicRecordDuplicates` 收敛同路径重复行；SQLite/PostgreSQL 另建部分唯一索引 `idx__file_records_public__active_path`（`WHERE status='active'`）兜底，MySQL 依赖应用层锁。
+- watcher 投递：文件监听的写完/删除/脏标记**不再按事件各起 goroutine**，统一投递到有界队列（4096）由**单 worker 串行消费**，队列满时向回调施加背压；`Stop` 后不再投递，watcher 未启动时保持同步执行。刻意不做多 worker 提速——`SyncFile` 最终抢同一把 `lockWrite`，并发无收益且会打乱同路径 `MarkHashPending` / `SyncFile` 的先后。重命名配对判定为一次 `WHERE root_name = ? AND file_path IN (?)`。
+- 检索索引重建（`Reindex`）：先在影子目录建好新索引，`rwMu` 写锁内**只做换盘**（`oldWriter.Close()` → 旧目录改名为 `.old.<nano>` → 影子目录改名到正名 → 重开 writer），`RemoveAll` 移到锁外执行，失败时回退影子目录。`Close` 必须先于 `Rename`（Windows 下目录含打开句柄无法改名）。重建写入按每 1000 条 `writer.Batch` 提交；`AllFileIDs` 用 `TopNSearch(10000)` + `SetFrom` 分页枚举（v0.2.2 无 `WithStart` / `commit`）。
 - 哈希：xxh3 哈希 worker 在“文件落盘稳定”后计算，通过 `FileSettledGate` / `WriteGate` / `FileGate` 串行化写入与哈希，避免读到未完成文件。
 - 一致性：`consistency.go` 周期比对文件系统与索引表，结束后调用 `DedupePublicFileRecords` 兜底收敛同一路径重复记录（保留最早行、合并 uploader_ip/哈希/备注/下载次数、重定向 operation_records/file_dependencies 引用后软删）；`snapshot`/`duplicates`/`dependencies` 供后台页面使用。
 - 检索对齐：`ReconcileIndex` 输出 `IndexedTotal` / `MissingIndexed` / `OrphansRemoved`。
 - 搜索接口：全文（`/search/*query`，最多 1000 条）、联想（`search-suggest`）、纠错（`search-spellcheck`）、相关词（`search-related`）。
+- 词项读取：联想按前缀上界、纠错按首字节上界划定 `DictionaryIterator` 区间，只扫候选词项，**不再缓存整张词表**（原先的 `termCache` 与 500ms 写后节流已移除）。不使用 `PrefixQuery`/`FuzzyQuery`——它们返回文档命中而非词项，会让联想/纠错返回文件而不是词。
 
 ### 9.3 下载
 
