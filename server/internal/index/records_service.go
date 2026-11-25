@@ -309,6 +309,31 @@ func (s *Service) UpdateNotes(id uint, notes string) error {
 	return nil
 }
 
+// BatchUpdateNotes 在单条 UPDATE 内批量更新备注。
+// 用 CASE WHEN 把 N 条更新合并成一次往返，避免逐条 autocommit 在高频写场景下放大往返与写锁抖动。
+func (s *Service) BatchUpdateNotes(updates map[uint]string) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	ids := make([]uint, 0, len(updates))
+	var caseSQL strings.Builder
+	caseSQL.WriteString("CASE id")
+	args := make([]interface{}, 0, len(updates)*2)
+	for id, notes := range updates {
+		ids = append(ids, id)
+		caseSQL.WriteString(" WHEN ? THEN ?")
+		args = append(args, id, notes)
+	}
+	caseSQL.WriteString(" END")
+
+	if err := s.db.Model(&models.FileRecordPublic{}).
+		Where("id IN ?", ids).
+		Update("notes", gorm.Expr(caseSQL.String(), args...)).Error; err != nil {
+		return fmt.Errorf("批量更新备注失败: %w", err)
+	}
+	return nil
+}
+
 // GetRecord 获取单个文件记录
 func (s *Service) GetRecord(id uint) (*models.FileRecordPublic, error) {
 	var record models.FileRecordPublic
@@ -363,6 +388,18 @@ func (s *Service) DeleteRecord(id uint) error {
 	}
 	if result.RowsAffected == 0 {
 		return fmt.Errorf("索引记录不存在: %d", id)
+	}
+	return nil
+}
+
+// DeleteRecords 批量硬删除索引记录（删除文件/目录后清理用）。
+// 合并为单条 DELETE，避免逐条 autocommit 放大写往返。
+func (s *Service) DeleteRecords(ids []uint) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := s.db.Where("id IN ?", ids).Delete(&models.FileRecordPublic{}).Error; err != nil {
+		return fmt.Errorf("批量删除索引记录失败: %w", err)
 	}
 	return nil
 }

@@ -2,13 +2,13 @@ package openapi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,13 +25,14 @@ import (
 
 // 批量能力的内置上限：避免单次请求触发过多存储写操作或返回超大响应。
 const (
-	defaultExportLimit  = 5000   // files/export 缺省导出条数
-	maxExportLimit      = 50000  // files/export 单次最大导出条数
-	maxBatchItems       = 500    // 批量写接口单次最大条目数
-	maxBatchNotesRunes  = 4096   // 备注最大字符数（与 Web 端一致）
-	maxStatsScanLimit   = 20000  // files/stats 扩展名分布的最大扫描行数
-	maxStatsExtBuckets  = 50     // files/stats 扩展名分布的返回条目上限
-	maxStatsTopFilesNum = 100    // files/stats 大文件/最近文件的最大条数
+	defaultExportLimit  = 5000  // files/export 缺省导出条数
+	maxExportLimit      = 50000 // files/export 单次最大导出条数
+	maxBatchItems       = 500   // 批量写接口单次最大条目数
+	maxBatchConcurrency = 20    // 批量文件中单个请求的最大并发度（存储 I/O 并行，DB 写仍串行）
+	maxBatchNotesRunes  = 4096  // 备注最大字符数（与 Web 端一致）
+	maxStatsScanLimit   = 20000 // files/stats 扩展名分布的最大扫描行数
+	maxStatsExtBuckets  = 50    // files/stats 扩展名分布的返回条目上限
+	maxStatsTopFilesNum = 100   // files/stats 大文件/最近文件的最大条数
 
 	statsCacheTTL        = 60 * time.Second // files/stats 结果缓存时长
 	statsCacheMaxEntries = 128              // 缓存条目上限，超出后整体清空
@@ -391,106 +392,135 @@ func (h *Handler) BatchMove(c *gin.Context) {
 	allowed := allowedPathEntries(c)
 	ctx := c.Request.Context()
 
-	items := make([]gin.H, 0, len(paths))
-	succeeded, failed := 0, 0
-	for _, raw := range paths {
-		item := gin.H{"from": raw, "ok": false}
+	type moveItem struct {
+		from            string
+		src, dst        string
+		srcRoot, srcRel string
+		dstRoot, dstRel string
+		isDir           bool
+		size            int64
+		conflict        bool
+		hasTo           bool
+		hasStat         bool
+		ok              bool
+		errMsg          string
+	}
+	items := make([]moveItem, len(paths))
+	prepared := make([]int, 0, len(paths))
+	// 第一遍：纯本地校验（路径规范化、可见范围、目标冲突预判），不触碰存储与数据库。
+	for i, raw := range paths {
+		items[i].from = raw
 		src, err := normalizeOpenAPIPath(raw)
 		if err != nil {
-			item["error"] = "路径非法: " + err.Error()
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "路径非法: " + err.Error()
 			continue
 		}
 		if len(splitPath(src)) < 2 {
-			item["error"] = "路径格式错误: 需要 /rootName/path/to/file"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "路径格式错误: 需要 /rootName/path/to/file"
 			continue
 		}
 		if !pathWithinAllowed(allowed, src) {
-			item["error"] = "API Key 无权操作该路径"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "API Key 无权操作该路径"
 			continue
 		}
 		dst := strings.TrimSuffix(targetDir, "/") + "/" + filepath.Base(src)
-		item["to"] = dst
+		items[i].src = src
+		items[i].dst = dst
+		items[i].hasTo = true
 		if dst == src {
-			item["error"] = "源路径与目标路径相同"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "源路径与目标路径相同"
 			continue
 		}
 		if !pathWithinAllowed(allowed, dst) {
-			item["error"] = "API Key 无权写入目标路径"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "API Key 无权写入目标路径"
 			continue
 		}
+		items[i].srcRoot, items[i].srcRel = splitRootPath(src)
+		items[i].dstRoot, items[i].dstRel = splitRootPath(dst)
+		prepared = append(prepared, i)
+	}
 
-		// 只读探测：确认源类型与目标是否已被占用（dry_run 同样需要，便于预判冲突）。
-		srcRoot, srcRel := splitRootPath(src)
-		srcSt, ok := h.storageFor(srcRoot)
+	// 第二遍（只读，有界并发）：探测源类型与目标占用。
+	// Stat 是跨网络往返，串行探测是批量接口的主要耗时来源；每项只写自己的 items 下标，无共享写。
+	runBatchConcurrently(len(prepared), func(k int) {
+		it := &items[prepared[k]]
+		srcSt, ok := h.storageFor(it.srcRoot)
 		if !ok {
-			item["error"] = "根目录不存在: " + srcRoot
-			failed++
-			items = append(items, item)
-			continue
+			it.errMsg = "根目录不存在: " + it.srcRoot
+			return
 		}
-		info, err := srcSt.Stat(ctx, strings.TrimPrefix(srcRel, "/"))
+		info, err := srcSt.Stat(ctx, strings.TrimPrefix(it.srcRel, "/"))
 		if err != nil {
 			if storage.IsNotExist(err) {
-				item["error"] = "文件不存在"
+				it.errMsg = "文件不存在"
 			} else {
-				item["error"] = "无法访问源文件"
+				it.errMsg = "无法访问源文件"
 			}
-			failed++
-			items = append(items, item)
-			continue
+			return
 		}
-		item["is_dir"] = info.IsDir
-		item["size"] = info.Size
+		it.hasStat = true
+		it.isDir = info.IsDir
+		it.size = info.Size
 		if info.IsDir {
-			item["error"] = "不支持移动目录"
-			failed++
-			items = append(items, item)
-			continue
+			it.errMsg = "不支持移动目录"
+			return
 		}
-		if dstRoot, dstRel := splitRootPath(dst); dstRoot != "" {
-			if dstSt, ok := h.storageFor(dstRoot); ok {
-				if _, err := dstSt.Stat(ctx, strings.TrimPrefix(dstRel, "/")); err == nil {
-					item["conflict"] = true
-					if req.DryRun {
-						item["error"] = "目标文件已存在"
-						failed++
-						items = append(items, item)
-						continue
-					}
+		if it.dstRoot != "" {
+			if dstSt, ok := h.storageFor(it.dstRoot); ok {
+				if _, err := dstSt.Stat(ctx, strings.TrimPrefix(it.dstRel, "/")); err == nil {
+					it.conflict = true
 				}
 			}
 		}
+	})
 
+	// 第三遍（写，保持原顺序串行）：同一批次可能存在相同的目标路径（不同源目录下的同名文件），
+	// 并发 rename 会都判定「目标不存在」而相互覆盖，必须串行以维持「后者因目标已存在而失败」的既有语义。
+	succeeded, failed := 0, 0
+	for _, idx := range prepared {
+		it := &items[idx]
+		if it.errMsg != "" {
+			continue
+		}
+		if it.conflict && req.DryRun {
+			it.errMsg = "目标文件已存在"
+			continue
+		}
 		if req.DryRun {
-			item["ok"] = true
+			it.ok = true
+			continue
+		}
+		if err := h.fileSvc.MoveFile(it.src, it.dst); err != nil {
+			it.errMsg = err.Error()
+			continue
+		}
+		h.syncIndexMove(it.srcRoot, it.srcRel, it.dstRoot, it.dstRel)
+		it.ok = true
+	}
+
+	out := make([]gin.H, 0, len(items))
+	for i := range items {
+		it := &items[i]
+		item := gin.H{"from": it.from, "ok": it.ok}
+		if it.hasTo {
+			item["to"] = it.dst
+		}
+		if it.hasStat {
+			item["is_dir"] = it.isDir
+			item["size"] = it.size
+		}
+		if it.conflict {
+			item["conflict"] = true
+		}
+		if it.ok {
 			succeeded++
-			items = append(items, item)
-			continue
-		}
-		if err := h.fileSvc.MoveFile(src, dst); err != nil {
-			item["error"] = err.Error()
+		} else {
 			failed++
-			items = append(items, item)
-			continue
-		}
-		if srcRoot, srcRel := splitRootPath(src); srcRoot != "" {
-			if dstRoot, dstRel := splitRootPath(dst); dstRoot != "" {
-				h.syncIndexMove(srcRoot, srcRel, dstRoot, dstRel)
+			if it.errMsg != "" {
+				item["error"] = it.errMsg
 			}
 		}
-		item["ok"] = true
-		succeeded++
-		items = append(items, item)
+		out = append(out, item)
 	}
 
 	if !req.DryRun && succeeded > 0 {
@@ -502,7 +532,7 @@ func (h *Handler) BatchMove(c *gin.Context) {
 		"total":      len(paths),
 		"succeeded":  succeeded,
 		"failed":     failed,
-		"items":      items,
+		"items":      out,
 	})
 }
 
@@ -534,92 +564,134 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 	allowed := allowedPathEntries(c)
 	ctx := c.Request.Context()
 
-	items := make([]gin.H, 0, len(paths))
-	succeeded, failed := 0, 0
-	for _, raw := range paths {
-		item := gin.H{"path": raw, "ok": false}
+	type delItem struct {
+		raw, target  string
+		root, rel    string
+		isDir        bool
+		size         int64
+		childCount   int64
+		childCounted bool
+		hasStat      bool
+		scopeErr     string
+		ok           bool
+		errMsg       string
+	}
+	items := make([]delItem, len(paths))
+	prepared := make([]int, 0, len(paths))
+	// 第一遍：纯本地校验。
+	for i, raw := range paths {
+		items[i].raw = raw
 		target, err := normalizeOpenAPIPath(raw)
 		if err != nil {
-			item["error"] = "路径非法: " + err.Error()
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "路径非法: " + err.Error()
 			continue
 		}
 		rootName, relPath := splitRootPath(target)
 		if rootName == "" || relPath == "" {
-			item["error"] = "路径格式错误: 需要 /rootName/path/to/file"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "路径格式错误: 需要 /rootName/path/to/file"
 			continue
 		}
 		if !pathWithinAllowed(allowed, target) {
-			item["error"] = "API Key 无权操作该路径"
-			failed++
-			items = append(items, item)
+			items[i].errMsg = "API Key 无权操作该路径"
 			continue
 		}
+		items[i].target = target
+		items[i].root = rootName
+		items[i].rel = relPath
+		prepared = append(prepared, i)
+	}
 
-		st, ok := h.storageFor(rootName)
+	// 文件与目录删除权限分开：与单条删除接口保持一致。scope 与具体条目无关，先算一次。
+	canDeleteDir := hasContextScope(c, models.ScopeFilesDeleteDir)
+	canDeleteFile := hasContextScope(c, models.ScopeFilesDelete)
+
+	// 第二遍（只读，有界并发）：探测存在性与类型。
+	runBatchConcurrently(len(prepared), func(k int) {
+		it := &items[prepared[k]]
+		st, ok := h.storageFor(it.root)
 		if !ok {
-			item["error"] = "根目录不存在: " + rootName
-			failed++
-			items = append(items, item)
-			continue
+			it.errMsg = "根目录不存在: " + it.root
+			return
 		}
-		info, err := st.Stat(ctx, strings.TrimPrefix(relPath, "/"))
+		info, err := st.Stat(ctx, strings.TrimPrefix(it.rel, "/"))
 		if err != nil {
 			if storage.IsNotExist(err) {
-				item["error"] = "文件或目录不存在"
+				it.errMsg = "文件或目录不存在"
 			} else {
-				item["error"] = "检查目标失败"
+				it.errMsg = "检查目标失败"
 			}
-			failed++
-			items = append(items, item)
-			continue
+			return
 		}
-		item["is_dir"] = info.IsDir
-		item["size"] = info.Size
-
-		// 文件与目录删除权限分开：与单条删除接口保持一致。
+		it.hasStat = true
+		it.isDir = info.IsDir
+		it.size = info.Size
 		if info.IsDir {
-			if !hasContextScope(c, models.ScopeFilesDeleteDir) {
-				item["error"] = "权限不足：删除目录需要 scope: " + models.ScopeFilesDeleteDir
-				failed++
-				items = append(items, item)
-				continue
+			if !canDeleteDir {
+				it.scopeErr = "权限不足：删除目录需要 scope: " + models.ScopeFilesDeleteDir
 			}
-			// 目录额外给出索引中的子项数量，供 dry_run 评估影响面。
-			var children int64
-			prefix := strings.TrimPrefix(relPath, "/") + "/"
-			if err := h.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
-				Where("root_name = ? AND file_path LIKE ? ESCAPE '\\' AND status = ?",
-					rootName, escapeLike(prefix)+"%", models.FileStatusActive).
-				Count(&children).Error; err == nil {
-				item["child_count"] = children
-			}
-		} else if !hasContextScope(c, models.ScopeFilesDelete) {
-			item["error"] = "权限不足：删除文件需要 scope: " + models.ScopeFilesDelete
-			failed++
-			items = append(items, item)
-			continue
+		} else if !canDeleteFile {
+			it.scopeErr = "权限不足：删除文件需要 scope: " + models.ScopeFilesDelete
 		}
+	})
 
+	// 目录的子项数量逐条统计（仅移除 dry_run 门控，保持响应结构不变；通常批量删除中目录占比很小）。
+	for _, idx := range prepared {
+		it := &items[idx]
+		if !it.hasStat || !it.isDir || it.scopeErr != "" {
+			continue
+		}
+		var children int64
+		prefix := strings.TrimPrefix(it.rel, "/") + "/"
+		if err := h.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
+			Where("root_name = ? AND file_path LIKE ? ESCAPE '\\' AND status = ?",
+				it.root, escapeLike(prefix)+"%", models.FileStatusActive).
+			Count(&children).Error; err == nil {
+			it.childCount = children
+			it.childCounted = true
+		}
+	}
+
+	succeeded, failed := 0, 0
+	for _, idx := range prepared {
+		it := &items[idx]
+		if it.errMsg != "" || it.scopeErr != "" {
+			continue
+		}
 		if req.DryRun {
-			item["ok"] = true
+			it.ok = true
+			continue
+		}
+		if err := h.fileSvc.DeleteFile(it.target); err != nil {
+			it.errMsg = err.Error()
+			continue
+		}
+		h.purgePublicRecords(it.root, it.rel, it.isDir)
+		it.ok = true
+	}
+
+	out := make([]gin.H, 0, len(items))
+	for i := range items {
+		it := &items[i]
+		item := gin.H{"path": it.raw, "ok": it.ok}
+		if it.hasStat {
+			item["is_dir"] = it.isDir
+			item["size"] = it.size
+		}
+		if it.childCounted {
+			item["child_count"] = it.childCount
+		}
+		if it.ok {
 			succeeded++
-			items = append(items, item)
-			continue
-		}
-		if err := h.fileSvc.DeleteFile(target); err != nil {
-			item["error"] = err.Error()
+		} else {
 			failed++
-			items = append(items, item)
-			continue
+			switch {
+			case it.errMsg != "":
+				item["error"] = it.errMsg
+			case it.scopeErr != "":
+				item["error"] = it.scopeErr
+			}
 		}
-		h.purgePublicRecords(rootName, relPath, info.IsDir)
-		item["ok"] = true
-		succeeded++
-		items = append(items, item)
+		out = append(out, item)
 	}
 
 	if !req.DryRun && succeeded > 0 {
@@ -630,7 +702,7 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 		"total":     len(paths),
 		"succeeded": succeeded,
 		"failed":    failed,
-		"items":     items,
+		"items":     out,
 	})
 }
 
@@ -675,44 +747,74 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 	allowed := allowedPathEntries(c)
 	ctx := c.Request.Context()
 
+	// 第一遍：本地清洗路径（不查库），把「路径非法 / 越权 / 格式错误」就地判负，
+	// 其余收集为待查记录，避免逐条 First 产生最多 500 次查询往返。
+	type pendingNote struct {
+		index int
+		root  string
+		rel   string
+	}
 	items := make([]gin.H, 0, len(paths))
-	succeeded, failed := 0, 0
 	for _, raw := range paths {
 		item := gin.H{"path": raw, "ok": false}
+		items = append(items, item)
+	}
+	pending := make([]pendingNote, 0, len(paths))
+	for i, raw := range paths {
 		target, err := normalizeOpenAPIPath(raw)
 		if err != nil {
-			item["error"] = "路径非法: " + err.Error()
-			failed++
-			items = append(items, item)
+			items[i]["error"] = "路径非法: " + err.Error()
 			continue
 		}
 		rootName, relPath := splitRootPath(target)
 		if rootName == "" || relPath == "" {
-			item["error"] = "路径格式错误: 需要 /rootName/path/to/file"
-			failed++
-			items = append(items, item)
+			items[i]["error"] = "路径格式错误: 需要 /rootName/path/to/file"
 			continue
 		}
 		if !pathWithinAllowed(allowed, target) {
-			item["error"] = "API Key 无权操作该路径"
-			failed++
-			items = append(items, item)
+			items[i]["error"] = "API Key 无权操作该路径"
 			continue
 		}
+		pending = append(pending, pendingNote{index: i, root: rootName, rel: relPath})
+	}
 
-		var record models.FileRecordPublic
-		if err := h.db.WithContext(ctx).Where("root_name = ? AND file_path = ? AND status = ?",
-			rootName, relPath, models.FileStatusActive).First(&record).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				item["error"] = "文件记录不存在"
-			} else {
-				item["error"] = "查询文件记录失败"
+	// 第二遍：一次 IN 查询取回全部记录，按 (root_name, file_path) 建索引后回填各项。
+	records := make(map[string]*models.FileRecordPublic, len(pending))
+	if len(pending) > 0 {
+		roots := make([]string, 0, len(pending))
+		rels := make([]string, 0, len(pending))
+		seenRoot := make(map[string]struct{}, len(pending))
+		seenRel := make(map[string]struct{}, len(pending))
+		for _, p := range pending {
+			if _, ok := seenRoot[p.root]; !ok {
+				seenRoot[p.root] = struct{}{}
+				roots = append(roots, p.root)
 			}
-			failed++
-			items = append(items, item)
+			if _, ok := seenRel[p.rel]; !ok {
+				seenRel[p.rel] = struct{}{}
+				rels = append(rels, p.rel)
+			}
+		}
+		var found []models.FileRecordPublic
+		if err := h.db.WithContext(ctx).
+			Where("root_name IN ? AND file_path IN ? AND status = ?", roots, rels, models.FileStatusActive).
+			Find(&found).Error; err != nil {
+			response.HandleInternalServerError(c, "查询文件记录失败: "+err.Error())
+			return
+		}
+		for i := range found {
+			records[found[i].RootName+"\x00"+found[i].FilePath] = &found[i]
+		}
+	}
+
+	// 第三遍：计算最终备注值，收集待写项，最后合并为单条 CASE WHEN UPDATE。
+	updates := make(map[uint]string, len(pending))
+	for _, p := range pending {
+		record, ok := records[p.root+"\x00"+p.rel]
+		if !ok {
+			items[p.index]["error"] = "文件记录不存在"
 			continue
 		}
-
 		value := notes
 		if mode == "append" && notes != "" {
 			if record.Notes == "" {
@@ -721,27 +823,46 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 				value = record.Notes + "\n" + notes
 			}
 			if utf8.RuneCountInString(value) > maxBatchNotesRunes {
-				item["error"] = fmt.Sprintf("追加后备注超过 %d 个字符", maxBatchNotesRunes)
-				failed++
-				items = append(items, item)
+				items[p.index]["error"] = fmt.Sprintf("追加后备注超过 %d 个字符", maxBatchNotesRunes)
 				continue
 			}
 		}
 		if req.DryRun {
-			item["ok"] = true
+			items[p.index]["ok"] = true
+			continue
+		}
+		updates[record.ID] = value
+	}
+
+	if len(updates) > 0 {
+		if err := h.indexSvc.BatchUpdateNotes(updates); err != nil {
+			utils.Warn("批量更新备注失败", utils.Int("count", len(updates)), utils.Err(err))
+			for _, p := range pending {
+				if record, ok := records[p.root+"\x00"+p.rel]; ok && record.ID != 0 {
+					if _, want := updates[record.ID]; want {
+						items[p.index]["error"] = "批量更新备注失败"
+					}
+				}
+			}
+			// CASE WHEN 是单条语句，失败即整批未落库，故所有待写项一并判负。
+		} else {
+			for _, p := range pending {
+				if record, ok := records[p.root+"\x00"+p.rel]; ok {
+					if _, want := updates[record.ID]; want {
+						items[p.index]["ok"] = true
+					}
+				}
+			}
+		}
+	}
+
+	succeeded, failed := 0, 0
+	for _, item := range items {
+		if ok, _ := item["ok"].(bool); ok {
 			succeeded++
-			items = append(items, item)
-			continue
-		}
-		if err := h.indexSvc.UpdateNotes(record.ID, value); err != nil {
-			item["error"] = err.Error()
+		} else {
 			failed++
-			items = append(items, item)
-			continue
 		}
-		item["ok"] = true
-		succeeded++
-		items = append(items, item)
 	}
 
 	if !req.DryRun && succeeded > 0 {
@@ -757,42 +878,64 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 	})
 }
 
+// runBatchConcurrently 以有界并发执行 n 个只读探测任务。
+// 每个任务只按自己的下标写回结果，调用方必须保证任务间无共享可写状态。
+func runBatchConcurrently(n int, fn func(k int)) {
+	if n <= 0 {
+		return
+	}
+	limit := make(chan struct{}, maxBatchConcurrency)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for k := 0; k < n; k++ {
+		limit <- struct{}{}
+		go func(k int) {
+			defer wg.Done()
+			defer func() { <-limit }()
+			fn(k)
+		}(k)
+	}
+	wg.Wait()
+}
+
 // purgePublicRecords 清理被删除对象在公开索引中的记录，并级联清理操作记录。
 // 单条删除与批量删除共用，保证两条路径的索引/审计清理语义一致。
 func (h *Handler) purgePublicRecords(rootName, relPath string, isDir bool) {
 	if h.indexSvc == nil {
 		return
 	}
-	var records []models.FileRecordPublic
+	var ids []uint
 	var queryErr error
 	if isDir {
 		prefix := strings.TrimPrefix(relPath, "/") + "/"
-		queryErr = h.db.Where("root_name = ? AND (file_path = ? OR file_path LIKE ?) AND status = ?",
-			rootName, relPath, "/"+escapeLike(prefix)+"%", models.FileStatusActive).Find(&records).Error
+		queryErr = h.db.Model(&models.FileRecordPublic{}).
+			Where("root_name = ? AND (file_path = ? OR file_path LIKE ?) AND status = ?",
+				rootName, relPath, "/"+escapeLike(prefix)+"%", models.FileStatusActive).
+			Pluck("id", &ids).Error
 	} else {
-		queryErr = h.db.Where("root_name = ? AND file_path = ? AND status = ?",
-			rootName, relPath, models.FileStatusActive).Find(&records).Error
+		queryErr = h.db.Model(&models.FileRecordPublic{}).
+			Where("root_name = ? AND file_path = ? AND status = ?",
+				rootName, relPath, models.FileStatusActive).
+			Pluck("id", &ids).Error
 	}
 	if queryErr != nil {
 		utils.Warn("删除后查找索引记录失败",
 			utils.String("root", rootName), utils.String("path", relPath), utils.Err(queryErr))
 		return
 	}
-
-	recordIDs := make([]uint, 0, len(records))
-	for _, rec := range records {
-		recordIDs = append(recordIDs, rec.ID)
-		if err := h.indexSvc.DeleteRecord(rec.ID); err != nil {
-			utils.Warn("删除索引记录失败",
-				utils.Int("id", int(rec.ID)),
+	if len(ids) > 0 {
+		// 一次 DELETE 收拢，避免目录删除时逐条 autocommit。
+		if err := h.indexSvc.DeleteRecords(ids); err != nil {
+			utils.Warn("批量删除索引记录失败",
+				utils.Int("count", len(ids)),
 				utils.String("root", rootName),
-				utils.String("path", rec.FilePath),
+				utils.String("path", relPath),
 				utils.Err(err))
 		}
 	}
 	// 与 Web 端删除保持一致：级联清理该文件/目录的上传、下载操作记录
 	if removed, err := repositories.NewRecordRepository(h.db).
-		DeleteByFile(rootName, relPath, isDir, recordIDs); err != nil {
+		DeleteByFile(rootName, relPath, isDir, ids); err != nil {
 		utils.Warn("删除后清理操作记录失败",
 			utils.String("root", rootName), utils.String("path", relPath), utils.Err(err))
 	} else if removed > 0 {

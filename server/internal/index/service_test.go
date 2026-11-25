@@ -376,6 +376,105 @@ func TestUpdateNotes_MultipleRecords(t *testing.T) {
 	}
 }
 
+// ========== 测试: BatchUpdateNotes / DeleteRecords ==========
+
+func TestBatchUpdateNotes_SingleStatement(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db, nil)
+
+	id1 := createTestRecord(db, "a.txt", "/a.txt", "docs", "h1", 100)
+	id2 := createTestRecord(db, "b.txt", "/b.txt", "docs", "h2", 200)
+	id3 := createTestRecord(db, "c.txt", "/c.txt", "docs", "h3", 300)
+
+	if err := svc.BatchUpdateNotes(map[uint]string{
+		id1: "备注一",
+		id3: "备注三",
+	}); err != nil {
+		t.Fatalf("批量更新备注失败: %v", err)
+	}
+
+	var r1, r2, r3 models.FileRecordPublic
+	db.First(&r1, id1)
+	db.First(&r2, id2)
+	db.First(&r3, id3)
+	if r1.Notes != "备注一" {
+		t.Errorf("id1 备注期望 %q，实际 %q", "备注一", r1.Notes)
+	}
+	if r3.Notes != "备注三" {
+		t.Errorf("id3 备注期望 %q，实际 %q", "备注三", r3.Notes)
+	}
+	// 未出现在 map 中的记录不能被误改
+	if r2.Notes != "" {
+		t.Errorf("未更新的记录备注应为空，实际 %q", r2.Notes)
+	}
+}
+
+func TestBatchUpdateNotes_OverwriteAndClear(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db, nil)
+
+	id := createTestRecord(db, "d.txt", "/d.txt", "docs", "h", 100)
+	if err := svc.UpdateNotes(id, "旧备注"); err != nil {
+		t.Fatalf("写入初始备注失败: %v", err)
+	}
+	if err := svc.BatchUpdateNotes(map[uint]string{id: "新备注"}); err != nil {
+		t.Fatalf("批量覆盖备注失败: %v", err)
+	}
+	var rec models.FileRecordPublic
+	db.First(&rec, id)
+	if rec.Notes != "新备注" {
+		t.Errorf("覆盖后备注期望 %q，实际 %q", "新备注", rec.Notes)
+	}
+	// 空字符串同样应生效，用于批量清空
+	if err := svc.BatchUpdateNotes(map[uint]string{id: ""}); err != nil {
+		t.Fatalf("批量清空备注失败: %v", err)
+	}
+	db.First(&rec, id)
+	if rec.Notes != "" {
+		t.Errorf("清空后备注应为空，实际 %q", rec.Notes)
+	}
+}
+
+func TestBatchUpdateNotes_EmptyInput(t *testing.T) {
+	svc := NewService(setupTestDB(t), nil)
+	if err := svc.BatchUpdateNotes(nil); err != nil {
+		t.Errorf("空输入应直接返回 nil，实际 %v", err)
+	}
+	if err := svc.BatchUpdateNotes(map[uint]string{}); err != nil {
+		t.Errorf("空 map 应直接返回 nil，实际 %v", err)
+	}
+}
+
+func TestDeleteRecords_Batch(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db, nil)
+
+	id1 := createTestRecord(db, "x.txt", "/x.txt", "docs", "hx", 100)
+	id2 := createTestRecord(db, "y.txt", "/y.txt", "docs", "hy", 200)
+	keep := createTestRecord(db, "z.txt", "/z.txt", "docs", "hz", 300)
+
+	if err := svc.DeleteRecords([]uint{id1, id2}); err != nil {
+		t.Fatalf("批量删除索引记录失败: %v", err)
+	}
+
+	var count int64
+	db.Model(&models.FileRecordPublic{}).Where("id IN ?", []uint{id1, id2}).Count(&count)
+	if count != 0 {
+		t.Errorf("期望删除 2 条记录，实际剩余 %d 条", count)
+	}
+	var survived models.FileRecordPublic
+	if err := db.First(&survived, keep).Error; err != nil {
+		t.Errorf("未指定的记录不应被删除: %v", err)
+	}
+}
+
+func TestDeleteRecords_EmptyInput(t *testing.T) {
+	svc := NewService(setupTestDB(t), nil)
+	if err := svc.DeleteRecords(nil); err != nil {
+		t.Errorf("空输入应直接返回 nil，实际 %v", err)
+	}
+}
+
 // ========== 测试: DependencyService ==========
 
 func TestDependencyService_CreateAndList(t *testing.T) {
