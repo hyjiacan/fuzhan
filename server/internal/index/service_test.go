@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -472,6 +473,103 @@ func TestDeleteRecords_EmptyInput(t *testing.T) {
 	svc := NewService(setupTestDB(t), nil)
 	if err := svc.DeleteRecords(nil); err != nil {
 		t.Errorf("空输入应直接返回 nil，实际 %v", err)
+	}
+}
+
+// ========== 测试: 一致性校验（F-18 精简投影 + 批量修复） ==========
+
+// TestRunCheckBatchFixesMismatched 验证属性不匹配项经 CASE WHEN 批量修复后落库正确，
+// 且差集语义未变：磁盘缺失记录仍被标记删除，磁盘新增记录仍被补齐。
+func TestRunCheckBatchFixesMismatched(t *testing.T) {
+	db := setupTestDB(t)
+	rootPath := t.TempDir()
+	rootName := "docs"
+
+	// 磁盘上存在两个文件，大小分别为 11 / 5 字节
+	writeFile := func(name string, content string) {
+		if err := os.WriteFile(filepath.Join(rootPath, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("写入测试文件失败: %v", err)
+		}
+	}
+	writeFile("a.txt", "hello world")
+	writeFile("b.txt", "12345")
+	writeFile("on_disk_only.txt", "x")
+
+	// DB 中 a.txt 记录的大小与磁盘不一致（应被修复）；b.txt 一致（不应被改动）；
+	// gone.txt 仅存在于 DB（应被标记删除）；on_disk_only.txt 仅存在于磁盘（应被补齐）。
+	createTestRecord(db, "a.txt", "/a.txt", rootName, "", 1)
+	bDir := createTestRecord(db, "b.txt", "/b.txt", rootName, "h-b", 5)
+	goneID := createTestRecord(db, "gone.txt", "/gone.txt", rootName, "", 0)
+	// 用真实 mod_time 对齐 b.txt，避免误判为属性变更
+	info, err := os.Stat(filepath.Join(rootPath, "b.txt"))
+	if err != nil {
+		t.Fatalf("读取测试文件信息失败: %v", err)
+	}
+	db.Model(&models.FileRecordPublic{}).Where("id = ?", bDir).
+		Updates(map[string]interface{}{"mod_time": info.ModTime()})
+
+	checker := NewConsistencyChecker(db, map[string]string{rootName: rootPath})
+	report, err := checker.RunCheck(context.Background())
+	if err != nil {
+		t.Fatalf("一致性校验失败: %v", err)
+	}
+
+	var a, b, gone models.FileRecordPublic
+	db.First(&a, "root_name = ? AND file_path = ?", rootName, "/a.txt")
+	db.First(&b, "root_name = ? AND file_path = ?", rootName, "/b.txt")
+	db.First(&gone, goneID)
+
+	if a.FileSize != 11 {
+		t.Errorf("a.txt 大小应被修复为 11，实际 %d", a.FileSize)
+	}
+	if b.FileSize != 5 {
+		t.Errorf("b.txt 大小不应变化，实际 %d", b.FileSize)
+	}
+	if gone.Status != models.FileStatusDeleted {
+		t.Errorf("gone.txt 应被标记删除，实际状态 %s", gone.Status)
+	}
+
+	// 磁盘新增项应被补齐
+	var created models.FileRecordPublic
+	if err := db.First(&created, "root_name = ? AND file_path = ?", rootName, "/on_disk_only.txt").Error; err != nil {
+		t.Errorf("磁盘新增文件应被补齐索引，实际错误: %v", err)
+	}
+
+	if len(report.Mismatched) != 1 {
+		t.Errorf("期望 1 条属性不匹配，实际 %d: %+v", len(report.Mismatched), report.Mismatched)
+	}
+	if len(report.MissingInFS) != 1 {
+		t.Errorf("期望 1 条索引多余，实际 %d", len(report.MissingInFS))
+	}
+}
+
+// TestRunCheckFlushesOnBatchThreshold 验证差异项超过单批阈值（200）时能全部落库，
+// 且分批之间释放写锁不丢更新。
+func TestRunCheckFlushesOnBatchThreshold(t *testing.T) {
+	db := setupTestDB(t)
+	rootPath := t.TempDir()
+	rootName := "docs"
+
+	const total = consistencyFixBatchSize + 60
+	for i := 0; i < total; i++ {
+		name := fmt.Sprintf("f%03d.txt", i)
+		if err := os.WriteFile(filepath.Join(rootPath, name), []byte("payload"), 0o644); err != nil {
+			t.Fatalf("写入测试文件失败: %v", err)
+		}
+		createTestRecord(db, name, "/"+name, rootName, "", 1)
+	}
+
+	checker := NewConsistencyChecker(db, map[string]string{rootName: rootPath})
+	if _, err := checker.RunCheck(context.Background()); err != nil {
+		t.Fatalf("一致性校验失败: %v", err)
+	}
+
+	var fixed int64
+	db.Model(&models.FileRecordPublic{}).
+		Where("root_name = ? AND file_size = ?", rootName, int64(7)).
+		Count(&fixed)
+	if fixed != total {
+		t.Errorf("期望 %d 条记录大小被修复为 7，实际 %d", total, fixed)
 	}
 }
 

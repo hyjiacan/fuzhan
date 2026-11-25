@@ -211,16 +211,33 @@ func (s *Scanner) scanRootDir(ctx context.Context, rootName, rootPath string) (*
 
 	result := &models.ScanRootResult{RootName: rootName}
 
-	// 加载已有活跃记录, 建立 path→ID 映射
+	// 加载已有活跃记录, 建立 path→ID 映射。
+	// 只取 id 与 file_path 两列并逐行流式扫描：差集判定只需路径与主键，
+	// 跳过 notes(4096) 等大字段，且不产生与 map 同时常驻的整表切片。
 	existing := make(map[string]uint) // filePath → recordID
-	var records []models.FileRecordPublic
-	if err := s.db.Where("root_name = ? AND status = ?",
-		rootName, models.FileStatusActive).Find(&records).Error; err != nil {
+	rows, err := s.db.Model(&models.FileRecordPublic{}).
+		Select("id, file_path").
+		Where("root_name = ? AND status = ?", rootName, models.FileStatusActive).
+		Rows()
+	if err != nil {
 		result.Error = err.Error()
 		return result, err
 	}
-	for _, r := range records {
-		existing[r.FilePath] = r.ID
+	for rows.Next() {
+		var id uint
+		var relPath string
+		if scanErr := rows.Scan(&id, &relPath); scanErr != nil {
+			rows.Close()
+			result.Error = scanErr.Error()
+			return result, scanErr
+		}
+		existing[relPath] = id
+	}
+	scanErr := rows.Err()
+	rows.Close()
+	if scanErr != nil {
+		result.Error = scanErr.Error()
+		return result, scanErr
 	}
 
 	// 批量插入缓冲区（仅在下方向量器消费协程中访问，天然串行，不承受并发竞争）

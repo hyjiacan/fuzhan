@@ -14,6 +14,29 @@ import (
 	"gorm.io/gorm"
 )
 
+// consistencyFixBatchSize 属性修复的单批条目上限：
+// 每批合并为一条 CASE WHEN UPDATE，避免每个变更文件各产生一次 autocommit。
+const consistencyFixBatchSize = 200
+
+// consistencyRecord 一致性校验所需的精简记录投影。
+// 刻意不加载 notes(4096) / uploader_ip / hash_status 等与比对无关的大字段，
+// 使百万级根目录的常驻内存从「记录数 × 整行」降到「记录数 × 数十字节」。
+type consistencyRecord struct {
+	ID       uint
+	FileName string
+	FilePath string
+	FileSize int64
+	ModTime  time.Time
+	Xxh3Hash string
+}
+
+// mismatchFix 一条待修复的属性差异（按主键回填，避免再按路径匹配）。
+type mismatchFix struct {
+	id      uint
+	size    int64
+	modTime time.Time
+}
+
 // ConsistencyChecker 一致性校验器
 // 定期比较 FileRecord 索引与文件系统的实际状态,
 // 发现不一致时自动修复并记录报告。
@@ -109,17 +132,35 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 		}
 	}
 
-	// 1. 加载所有活跃记录
-	var dbRecords []models.FileRecordPublic
-	if err := c.db.Where("root_name = ? AND status = ?",
-		rootName, models.FileStatusActive).Find(&dbRecords).Error; err != nil {
+	// 1. 加载所有活跃记录的必要列作为差集基准。
+	// 只取 id/file_name/file_path/file_size/mod_time/xxh3_hash 并逐行流式扫描，跳过 notes(4096) 等大字段：
+	// 百万级根目录下常驻内存从「记录数 × 整行」降到「记录数 × 数十字节」，且不产生整表切片。
+	// 差集语义保持不变（仍以完整 path→记录 映射为基准），避免退化成仅 ID 集合后无法判断「DB 多余」。
+	dbMap := make(map[string]consistencyRecord)
+	rows, err := c.db.Model(&models.FileRecordPublic{}).
+		Select("id, file_name, file_path, file_size, mod_time, xxh3_hash").
+		Where("root_name = ? AND status = ?", rootName, models.FileStatusActive).
+		Rows()
+	if err != nil {
 		return err
 	}
-	dbMap := make(map[string]models.FileRecordPublic, len(dbRecords))
-	for _, r := range dbRecords {
+	var dbRowCount int64
+	for rows.Next() {
+		var r consistencyRecord
+		if scanErr := rows.Scan(&r.ID, &r.FileName, &r.FilePath, &r.FileSize, &r.ModTime, &r.Xxh3Hash); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
 		dbMap[r.FilePath] = r
+		dbRowCount++
 	}
-	report.TotalDB += int64(len(dbRecords))
+	scanErr := rows.Err()
+	rows.Close()
+	if scanErr != nil {
+		return scanErr
+	}
+	// 与改动前一致：TotalDB 统计索引行数（含同路径重复行），而非去重后的路径数。
+	report.TotalDB += dbRowCount
 
 	now := utils.Now()
 	// 文件系统存在但索引缺失的记录 → 收集后批量新增，避免大目录首次校验时逐条写库
@@ -144,6 +185,51 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 	}
 	// 索引存在但文件系统已删除的记录 ID → 收集后批量标记删除
 	var missingInFSIDs []uint
+
+	// 属性不匹配的待修复项 → 每 200 条合并为单条 CASE WHEN 更新，
+	// 避免大目录校验时每个变更文件各产生一次 autocommit。
+	var pendingFix []mismatchFix
+	lastFixFlush := time.Now()
+	flushPendingFix := func() {
+		if len(pendingFix) == 0 {
+			return
+		}
+		ids := make([]uint, 0, len(pendingFix))
+		var sizeCase, modCase strings.Builder
+		sizeCase.WriteString("CASE id")
+		modCase.WriteString("CASE id")
+		sizeArgs := make([]interface{}, 0, len(pendingFix)*2)
+		modArgs := make([]interface{}, 0, len(pendingFix)*2)
+		for _, f := range pendingFix {
+			ids = append(ids, f.id)
+			sizeCase.WriteString(" WHEN ? THEN ?")
+			sizeArgs = append(sizeArgs, f.id, f.size)
+			modCase.WriteString(" WHEN ? THEN ?")
+			modArgs = append(modArgs, f.id, f.modTime)
+		}
+		sizeCase.WriteString(" END")
+		modCase.WriteString(" END")
+
+		now := utils.Now()
+		release := lockWrite()
+		err := c.db.Model(&models.FileRecordPublic{}).
+			Where("id IN ?", ids).
+			Updates(map[string]interface{}{
+				"file_size":      gorm.Expr(sizeCase.String(), sizeArgs...),
+				"mod_time":       gorm.Expr(modCase.String(), modArgs...),
+				"last_synced_at": now,
+				"updated_at":     now,
+			}).Error
+		release()
+		if err != nil {
+			utils.Error("自动修复批量更新记录失败",
+				utils.String("root", rootName),
+				utils.Int("count", len(pendingFix)),
+				utils.Err(err))
+		}
+		pendingFix = pendingFix[:0]
+		lastFixFlush = time.Now()
+	}
 
 	// 2. 遍历文件系统
 	fsSeen := make(map[string]bool)
@@ -214,8 +300,11 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 				FileName:    info.Name(),
 				Description: "文件属性变更（大小或修改时间）",
 			})
-			c.fixMismatched(rootName, relPath, info)
+			pendingFix = append(pendingFix, mismatchFix{id: dbRec.ID, size: fileSize, modTime: info.ModTime()})
 			report.AutoFixed++
+			if len(pendingFix) >= consistencyFixBatchSize || time.Since(lastFixFlush) >= scanBatchFlushInterval {
+				flushPendingFix()
+			}
 			return nil
 		}
 
@@ -228,8 +317,11 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 				FileName:    info.Name(),
 				Description: "哈希值缺失",
 			})
-			c.fixMismatched(rootName, relPath, info)
+			pendingFix = append(pendingFix, mismatchFix{id: dbRec.ID, size: fileSize, modTime: info.ModTime()})
 			report.AutoFixed++
+			if len(pendingFix) >= consistencyFixBatchSize || time.Since(lastFixFlush) >= scanBatchFlushInterval {
+				flushPendingFix()
+			}
 		}
 
 		return nil
@@ -274,6 +366,8 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 
 	// 3. 批量新增文件系统存在但索引缺失的记录
 	flushPendingCreate()
+	// 3.1 批量落库属性修复（剩余的未满批项）
+	flushPendingFix()
 
 	// 4. 处理 DB 中有但文件系统上不存在的记录
 	for path, rec := range dbMap {
@@ -306,25 +400,4 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 	}
 
 	return walkErr
-}
-
-// fixMismatched 修复属性不匹配的记录（不计算 hash，由 HashWorker 处理）
-func (c *ConsistencyChecker) fixMismatched(rootName, relPath string, info os.FileInfo) {
-	now := utils.Now()
-	if err := c.db.Model(&models.FileRecordPublic{}).
-		Where("root_name = ? AND file_path = ?", rootName, relPath).
-		Updates(map[string]interface{}{
-			"file_size":      fileSizeFromInfo(info),
-			"mod_time":       info.ModTime(),
-			"last_synced_at": now,
-			"updated_at":     now,
-		}).Error; err != nil {
-		utils.Error("自动修复更新记录失败",
-			utils.String("path", relPath),
-			utils.Err(err))
-	} else {
-		utils.Warn("自动修复: 更新文件属性",
-			utils.String("path", relPath),
-			utils.String("root", rootName))
-	}
 }
