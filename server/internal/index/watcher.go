@@ -37,6 +37,10 @@ type Watcher struct {
 	// 判定写完通过 onFileSettled 建立索引，避免大文件写入中被误判提前建索引。
 	gate *SettledGate
 
+	// syncQueue 索引同步任务队列：写完/删除/脏标记都先入队，由单 worker 串行消费。
+	// 解压万级文件时避免每个事件各起协程，同时保证同一路径的处理顺序。
+	syncQueue chan indexTask
+
 	// 忽略模式
 	ignorePatterns []string
 
@@ -64,6 +68,26 @@ type pendingEvent struct {
 	timerBox *time.Timer
 }
 
+// syncQueueSize 索引同步任务队列长度。
+// 解压万级文件时事件集中涌入，靠有界队列 + 单 worker 形成背压，不再按事件堆积协程。
+const syncQueueSize = 4096
+
+// indexTaskKind 索引同步任务类型。
+type indexTaskKind uint8
+
+const (
+	indexTaskSync      indexTaskKind = iota // 建立/更新索引（SyncFile）
+	indexTaskRemove                         // 删除索引（RemoveFile）
+	indexTaskMarkDirty                      // 标记 hash 待重算（MarkHashPending）
+)
+
+// indexTask 一条索引同步任务。
+type indexTask struct {
+	kind     indexTaskKind
+	rootName string
+	relPath  string
+}
+
 // renameAssembly 单次重命名涉及的待配对路径集合。
 // Windows 上对同一文件的重命名会产生"旧名、新名"两个 Rename 事件，
 // 这里在短窗口内聚合同一 root 下的路径，随后还原 (旧名 -> 新名) 配对。
@@ -85,6 +109,7 @@ func NewWatcher(syncer *Syncer, rootNames map[string]string) *Watcher {
 		sizeCheckWait:  2 * time.Second, // 大小检查间隔
 		renamePending:  make(map[string]*renameAssembly),
 		renameWindow:   500 * time.Millisecond, // 重命名配对聚合窗口
+		syncQueue:      make(chan indexTask, syncQueueSize),
 		ignorePatterns: []string{
 			".git", ".svn", ".hg", // VCS
 			"node_modules", "__pycache__", // 依赖/缓存
@@ -126,6 +151,7 @@ func (w *Watcher) Start() error {
 	}
 
 	go w.processEvents(w.events)
+	go w.runIndexQueue()
 
 	utils.Info("文件监听器已启动",
 		utils.Int("roots", len(w.rootNames)),
@@ -302,6 +328,53 @@ func (w *Watcher) handleCreateOrWrite(pe *pendingEvent) {
 	}
 }
 
+// enqueueIndexTask 投递索引同步任务。
+// 队列满时阻塞等待（背压），Stop 后立即放弃，避免关停期间卡住事件循环。
+// 监听器未运行（如单元测试直接驱动事件处理）时同步执行，避免任务滞留队列。
+func (w *Watcher) enqueueIndexTask(task indexTask) {
+	if !w.running.Load() {
+		w.executeIndexTask(task)
+		return
+	}
+	select {
+	case w.syncQueue <- task:
+	case <-w.stopCh:
+	}
+}
+
+// runIndexQueue 串行消费索引同步任务，保证同一路径的处理顺序（MarkHashPending 先于 SyncFile）。
+func (w *Watcher) runIndexQueue() {
+	for {
+		select {
+		case <-w.stopCh:
+			return
+		case task := <-w.syncQueue:
+			w.executeIndexTask(task)
+		}
+	}
+}
+
+func (w *Watcher) executeIndexTask(task indexTask) {
+	switch task.kind {
+	case indexTaskSync:
+		if err := w.syncer.SyncFile(task.rootName, task.relPath); err != nil {
+			utils.Warn("文件写完同步失败",
+				utils.String("path", task.relPath),
+				utils.String("root", task.rootName),
+				utils.Err(err))
+		}
+	case indexTaskRemove:
+		if err := w.syncer.RemoveFile(task.rootName, task.relPath); err != nil {
+			utils.Warn("删除同步失败",
+				utils.String("path", task.relPath),
+				utils.String("root", task.rootName),
+				utils.Err(err))
+		}
+	case indexTaskMarkDirty:
+		w.syncer.MarkHashPending(task.rootName, task.relPath)
+	}
+}
+
 // onFileSettled 由写完判定状态机回调：文件判定写完时建立索引。
 func (w *Watcher) onFileSettled(rootName, relPath string) {
 	// 上传流程已直接写入索引（如分片上传收尾），跳过，避免重复处理
@@ -314,12 +387,7 @@ func (w *Watcher) onFileSettled(rootName, relPath string) {
 	utils.Info("文件写完同步",
 		utils.String("path", relPath),
 		utils.String("root", rootName))
-	if err := w.syncer.SyncFile(rootName, relPath); err != nil {
-		utils.Warn("文件写完同步失败",
-			utils.String("path", relPath),
-			utils.String("root", rootName),
-			utils.Err(err))
-	}
+	w.enqueueIndexTask(indexTask{kind: indexTaskSync, rootName: rootName, relPath: relPath})
 }
 
 // onFileDirty 由写完判定状态机回调：已写完的文件又被追加/覆盖写，
@@ -328,7 +396,7 @@ func (w *Watcher) onFileDirty(rootName, relPath string) {
 	utils.Debug("已写完文件被再次写入，标记 hash 待重算",
 		utils.String("path", relPath),
 		utils.String("root", rootName))
-	w.syncer.MarkHashPending(rootName, relPath)
+	w.enqueueIndexTask(indexTask{kind: indexTaskMarkDirty, rootName: rootName, relPath: relPath})
 }
 
 // handleRename 处理重命名事件：聚合到 rootName 关联的短窗口集合，等待旧名/新名两个事件配对。
@@ -386,12 +454,13 @@ func (w *Watcher) resolveRenames(rootName string) {
 		hasDB  bool // 路径在索引表中已有 active 记录（重命名前的旧名）
 	}
 	cands := make([]renCand, 0, len(paths))
+	hasDBSet := w.syncer.ActiveRecordSet(rootName, paths)
 	for _, p := range paths {
 		c := renCand{path: p}
 		if _, err := os.Stat(filepath.Join(rootPath, p)); err == nil {
 			c.onDisk = true
 		}
-		c.hasDB = w.syncer.HasActiveRecord(rootName, p)
+		c.hasDB = hasDBSet[normalizeDBFilePath(p)]
 		cands = append(cands, c)
 	}
 
@@ -429,12 +498,7 @@ func (w *Watcher) resolveRenames(rootName string) {
 		utils.Info("重命名兜底: 为新路径建立索引",
 			utils.String("root", rootName),
 			utils.String("path", p))
-		if err := w.syncer.SyncFile(rootName, p); err != nil {
-			utils.Warn("重命名兜底同步失败",
-				utils.String("root", rootName),
-				utils.String("path", p),
-				utils.Err(err))
-		}
+		w.enqueueIndexTask(indexTask{kind: indexTaskSync, rootName: rootName, relPath: p})
 	}
 	if len(oldCands) > 0 {
 		utils.Debug("重命名未能配对, 旧名交由全量扫描对账",
@@ -476,12 +540,7 @@ func (w *Watcher) handleRemove(rootName, relPath string) {
 	// 终止该路径在写完判定状态机中的观察，避免继续 poll 已删除文件
 	w.gate.Cancel(rootName, relPath)
 
-	if err := w.syncer.RemoveFile(rootName, relPath); err != nil {
-		utils.Warn("删除同步失败",
-			utils.String("path", relPath),
-			utils.String("root", rootName),
-			utils.Err(err))
-	}
+	w.enqueueIndexTask(indexTask{kind: indexTaskRemove, rootName: rootName, relPath: relPath})
 }
 
 // removePending 从消抖池中移除并清理定时器

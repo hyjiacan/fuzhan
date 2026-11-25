@@ -426,26 +426,50 @@ func (s *Syncer) moveFileOnce(rootName, oldPath, newPath string) error {
 	return nil
 }
 
-// HasActiveRecord 判断指定路径是否已存在 active 索引记录。
-// 供 watcher 处理重命名事件时判定路径身份（旧名 vs 新名）使用。
-func (s *Syncer) HasActiveRecord(rootName, filePath string) bool {
+// normalizeDBFilePath 标准化索引表中的 file_path：统一正斜杠并补前导 /。
+func normalizeDBFilePath(filePath string) string {
 	dbPath := filepath.ToSlash(filePath)
-	// 标准化 file_path：确保有前导 /
 	if !strings.HasPrefix(dbPath, "/") {
 		dbPath = "/" + dbPath
 	}
-	var count int64
-	if err := s.db.Model(&models.FileRecordPublic{}).
-		Where("root_name = ? AND file_path = ? AND status = ?",
-			rootName, dbPath, models.FileStatusActive).
-		Count(&count).Error; err != nil {
-		utils.Warn("查询文件记录失败(重命名配对)",
-			utils.String("root", rootName),
-			utils.String("path", dbPath),
-			utils.Err(err))
-		return false
+	return dbPath
+}
+
+// ActiveRecordSet 批量判定一组路径中哪些已有 active 索引记录（重命名配对用）。
+// 一次 IN 查询替代逐路径查询，避免解压/批量改名时的 N 次查库。
+// 返回的 key 是规范化后的 file_path（带前导 /）；出错时返回已查到的部分。
+func (s *Syncer) ActiveRecordSet(rootName string, filePaths []string) map[string]bool {
+	result := make(map[string]bool, len(filePaths))
+	if len(filePaths) == 0 {
+		return result
 	}
-	return count > 0
+
+	// SQLite 等驱动对单条语句参数个数有上限，按小块分批查询
+	const batchSize = 500
+	for start := 0; start < len(filePaths); start += batchSize {
+		end := start + batchSize
+		if end > len(filePaths) {
+			end = len(filePaths)
+		}
+		dbPaths := make([]string, 0, end-start)
+		for _, p := range filePaths[start:end] {
+			dbPaths = append(dbPaths, normalizeDBFilePath(p))
+		}
+		var rows []string
+		if err := s.db.Model(&models.FileRecordPublic{}).
+			Where("root_name = ? AND file_path IN ? AND status = ?", rootName, dbPaths, models.FileStatusActive).
+			Pluck("file_path", &rows).Error; err != nil {
+			utils.Warn("批量查询文件记录失败(重命名配对)",
+				utils.String("root", rootName),
+				utils.Int("count", len(dbPaths)),
+				utils.Err(err))
+			continue
+		}
+		for _, p := range rows {
+			result[p] = true
+		}
+	}
+	return result
 }
 
 // MarkHashPending 将指定记录的 hash 状态置回 pending，供"已写完文件又被追加/覆盖写"
