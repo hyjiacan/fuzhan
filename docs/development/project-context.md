@@ -198,7 +198,7 @@ LoginLog, AlertMessage, IdentityConflict, AppMeta
 
 `AppMeta`（`internal/appmeta`，表 `app_meta`）是一次性启动任务的执行记录键值表：索引创建、历史回填等幂等但昂贵的操作通过 `appmeta.RunOnce(db, key, token, fn)` 门控，token 不变则跳过，避免每次启动全表扫描。
 
-`OperationRecord`（`operation_records`）的查询型组合索引由 `EnsureOperationRecordIndexes` 统一创建（门控 token 为 `v3`）：`idx__operation_records__action_created_at`、`idx__operation_records__dl_event_created_at_dl_ok`、`idx__operation_records__dl_event_id`、`idx__operation_records__dl_counted_full_path`，以及访问统计覆盖索引 `idx__operation_records__created_at_user_id` / `idx__operation_records__created_at_client_ip`（服务「近 7 天活跃用户」「近 5 分钟在线 IP」的 `COUNT(DISTINCT)` 区间扫描）。`MonitorService.GetAccessStats` 的三项聚合按 60s 进程内 TTL 合并缓存。
+`OperationRecord`（`operation_records`）的查询型组合索引由 `EnsureOperationRecordIndexes` 统一创建（门控 token 为 `v4`）：`idx__operation_records__action_created_at`、`idx__operation_records__dl_event_created_at_dl_ok`、`idx__operation_records__dl_event_id`、`idx__operation_records__dl_counted_full_path`，访问统计覆盖索引 `idx__operation_records__created_at_user_id` / `idx__operation_records__created_at_client_ip`（服务「近 7 天活跃用户」「近 5 分钟在线 IP」的 `COUNT(DISTINCT)` 区间扫描），以及热门关键词聚合索引 `idx__operation_records__action_search_word_created_at`。`SearchWord`（小写规范化副本）由 `BeforeCreate` 写入、`BackfillSearchWord` 一次性回填（appmeta 门控），热门关键词按该列分组以避免 `GROUP BY LOWER(search_query)` 失效。`MonitorService.GetAccessStats` 的三项聚合按 60s 进程内 TTL 合并缓存。
 
 DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk, OperationRecord, User, TempFile, URLDownloadTask, FileRecord×3, FileDependency, ApiKey, OAuthClient, AuthRecord, IdentityConflict, ResourceMetric`。
 

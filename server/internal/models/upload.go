@@ -2,7 +2,9 @@ package models
 
 import (
 	"mime/multipart"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -111,11 +113,15 @@ type OperationRecord struct {
 	UploadType   TargetType `gorm:"size:20;not null;default:regular" json:"upload_type"`
 	Action       string     `gorm:"size:20;default:upload;index" json:"action"` // 操作类型: upload, download, search, preview, delete, rename, mkdir
 	// Overwritten 上传记录是否覆盖了已存在的同名文件（仅 action=upload 有意义）
-	Overwritten bool           `gorm:"not null;default:false" json:"overwritten"`
-	SearchQuery string         `gorm:"size:255;index" json:"search_query"` // 搜索关键词
-	UploadTime  time.Time      `gorm:"not null;index" json:"upload_time"`  // 上传时间
-	CreatedAt   time.Time      `gorm:"index" json:"created_at"`            // 创建时间（用于统计查询）
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
+	Overwritten bool   `gorm:"not null;default:false" json:"overwritten"`
+	SearchQuery string `gorm:"size:255;index" json:"search_query"` // 搜索关键词
+	// SearchWord 搜索关键词的小写规范化副本（仅 action=search 有意义）。
+	// 热门关键词聚合直接按该列分组，避免 GROUP BY LOWER(search_query) 因函数包裹导致索引失效；
+	// 由 BeforeCreate（新写入）与启动回填（存量）维护，属内部派生列，不对外输出。
+	SearchWord string         `gorm:"size:256" json:"-"`
+	UploadTime time.Time      `gorm:"not null;index" json:"upload_time"` // 上传时间
+	CreatedAt  time.Time      `gorm:"index" json:"created_at"`           // 创建时间（用于统计查询）
+	DeletedAt  gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 	// DlEvent 下载统计签名：1=该记录为公开下载事件（action∈{download,download-by-hash} 且来源为公共）。
 	// 写入侧在 BeforeCreate 计算，使行为分析查询退化为 dl_event/dl_ok 等值过滤，命中
 	// (dl_event, created_at, dl_ok) 覆盖索引，避免每次对 action/source_type 做 OR/IN 表达式过滤。
@@ -136,7 +142,8 @@ func (OperationRecord) TableName() string {
 	return "operation_records"
 }
 
-// BeforeCreate 写库前计算下载统计签名，供行为分析按等值列高效过滤。
+// BeforeCreate 写库前计算派生列：下载统计签名（供行为分析按等值列高效过滤）
+// 与搜索关键词小写规范化列（供热门关键词聚合命中索引）。
 // 覆盖所有经 GORM 写入操作记录的路径（异步有界记录器与同步回退直写）。
 func (o *OperationRecord) BeforeCreate(_ *gorm.DB) error {
 	o.DlEvent = 0
@@ -148,7 +155,22 @@ func (o *OperationRecord) BeforeCreate(_ *gorm.DB) error {
 	if o.Status == RecordStatusSuccess || o.Status == "" {
 		o.DlOk = 1
 	}
+	o.SearchWord = NormalizeSearchWord(o.SearchQuery)
 	return nil
+}
+
+// SearchWordMaxLength 与 OperationRecord.SearchWord 的列宽（size:256）保持一致。
+const SearchWordMaxLength = 256
+
+// NormalizeSearchWord 生成热门关键词聚合列的值：小写规范化并截断到列宽。
+// 口径与旧查询的 LOWER(search_query) 一致（仅按小写合并，不做 Trim 等额外处理）；
+// 少数语言的小写下转换会扩张字符数，截断可避免超出列宽导致写库失败。
+func NormalizeSearchWord(query string) string {
+	word := strings.ToLower(query)
+	if utf8.RuneCountInString(word) <= SearchWordMaxLength {
+		return word
+	}
+	return string([]rune(word)[:SearchWordMaxLength])
 }
 
 // UploadRequest 上传请求的数据结构

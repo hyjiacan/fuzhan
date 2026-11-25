@@ -5,6 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"fuzhan/internal/appmeta"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 )
@@ -202,6 +203,47 @@ func BackfillOperationRecordSource(db *gorm.DB) {
 			[]interface{}{models.SourceTypePublic, start, end, "download", "download-by-hash"}
 	})
 	utils.Info("操作记录下载来源回填完成", utils.Int64("affected", affected))
+}
+
+// search_word 物化列回填的 appmeta 门控键与版本；口径变化时递增 token 可重跑一次。
+const (
+	backfillKeySearchWord   = "backfill.operation_records.search_word"
+	backfillTokenSearchWord = "v1"
+)
+
+// BackfillSearchWord 为存量搜索记录补齐小写规范化列 search_word，
+// 口径与 OperationRecord.BeforeCreate 写入侧一致（仅小写 + 按列宽截断）。
+// 通过 appmeta 门控只执行一次；按主键区间分批 UPDATE 并让出写锁，
+// 中断时因未写 token 会重跑，且仅处理 search_word 为空的行，故幂等、可断点续跑。
+func BackfillSearchWord(db *gorm.DB) {
+	if db == nil || !db.Migrator().HasTable(&models.OperationRecord{}) {
+		return
+	}
+	appmeta.RunOnce(db, backfillKeySearchWord, backfillTokenSearchWord, func() error {
+		table := models.OperationRecord{}.TableName()
+		var maxID uint
+		if err := db.Table(table).Select("COALESCE(MAX(id), 0)").Scan(&maxID).Error; err != nil {
+			utils.Warn("查询搜索词回填主键上限失败", utils.Err(err))
+			return err
+		}
+		var affected int64
+		for start := uint(0); start < maxID; start += backfillBatchSize {
+			// SUBSTR 三库通用（SQLite 驱动未提供 LEFT），截断口径与 Go 侧 NormalizeSearchWord 一致。
+			result := db.Exec(`UPDATE `+table+`
+				SET search_word = SUBSTR(LOWER(search_query), 1, ?)
+				WHERE id BETWEEN ? AND ? AND action = ? AND search_query <> ''
+				  AND (search_word IS NULL OR search_word = '')`,
+				models.SearchWordMaxLength, start, start+backfillBatchSize, "search")
+			if result.Error != nil {
+				utils.Warn("搜索词回填失败", utils.Err(result.Error))
+				return result.Error
+			}
+			affected += result.RowsAffected
+			time.Sleep(10 * time.Millisecond)
+		}
+		utils.Info("搜索关键词小写列回填完成", utils.Int64("affected", affected))
+		return nil
+	})
 }
 
 // BackfillDownloadSignature 为存量操作记录计算下载统计签名（dl_event/dl_ok），

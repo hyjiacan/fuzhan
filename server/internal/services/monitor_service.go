@@ -562,15 +562,17 @@ func (s *MonitorService) GetKeywords(ctx context.Context, limit int) ([]KeywordS
 		Count int64
 	}
 	var rows []keywordRow
-	// 按小写分组：MySQL 默认排序规则大小写不敏感，而 SQLite/PostgreSQL 敏感，
-	// 直接 GROUP BY search_query 会让三库的分组结果不一致。展示词取 MIN 保证确定性。
+	// 按物化的小写列 search_word 分组：新写入由 OperationRecord.BeforeCreate 赋值，
+	// 存量由启动回填 BackfillSearchWord 补齐。
+	// 这样既能保证三库的分组口径一致（MySQL 大小写不敏感、SQLite/PostgreSQL 敏感），
+	// 又避免 GROUP BY LOWER(search_query) 因函数包裹导致索引失效。
 	err := s.db.WithContext(ctx).Model(&models.OperationRecord{}).
-		Select("MIN(LOWER(search_query)) AS word, COUNT(*) AS count").
-		Where("action = ? AND search_query IS NOT NULL AND search_query <> ''", "search").
+		Select("search_word AS word, COUNT(*) AS count").
+		Where("action = ? AND search_word IS NOT NULL AND search_word <> ''", "search").
 		Where("created_at >= ?", utils.Now().AddDate(0, 0, -keywordWindowDays)).
-		Group("LOWER(search_query)").
+		Group("search_word").
 		Order("COUNT(*) DESC").
-		Order("MIN(LOWER(search_query)) ASC").
+		Order("search_word ASC").
 		Limit(limit).
 		Scan(&rows).Error
 	if err != nil {

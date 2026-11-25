@@ -124,6 +124,9 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	// 回填下载统计签名（dl_event/dl_ok），供行为分析等值过滤并命中覆盖索引
 	services.BackfillDownloadSignature(db)
 
+	// 回填搜索关键词小写规范化列（search_word），供热门关键词按列分组并命中索引（一次性、幂等）
+	services.BackfillSearchWord(db)
+
 	// 回填下载计数签名（dl_counted）：该列首次引入时补齐存量记录。补齐后索引表里的
 	// download_count 只是历史累加值，需按记录集全量对齐一次（幂等）才能与记录唯一对应；
 	// 未发生补齐（列已是最新）时跳过，避免每次启动都做全量重算。
