@@ -57,6 +57,10 @@ type AccessStats struct {
 	OnlineIPs     int64 `json:"online_ips"`
 }
 
+// accessStatsTTL 访问统计缓存有效期：看板按分钟轮询，60s 内复用同一份结果，
+// 避免每次轮询都对 operation_records 做一次全表 Count + 两次 COUNT(DISTINCT)。
+const accessStatsTTL = 60 * time.Second
+
 // KeywordStat 关键词统计
 type KeywordStat struct {
 	Word  string `json:"word"`
@@ -114,6 +118,12 @@ type MonitorService struct {
 	storageAt         time.Time
 	storageTTL        time.Duration
 	storageRefreshing bool
+
+	// 访问统计缓存：{at, total, users, ips} 三值合并为一条 60s TTL 记录。
+	// 刷新在同一把锁内完成，避免并发轮询叠加多次全表 Count。
+	accessMu  sync.Mutex
+	accessVal *AccessStats
+	accessAt  time.Time
 }
 
 // NewMonitorService 创建监控服务
@@ -477,34 +487,56 @@ func (s *MonitorService) computeStorageStats(ctx context.Context) *StorageStats 
 }
 
 // GetAccessStats 获取访问统计
+//
+// 三项均为聚合值（全表 Count + 两次 COUNT(DISTINCT)），按 60s TTL 合并缓存：
+// 「总请求数」为全表语义，允许最多滞后 60s。
+// 活跃用户/在线 IP 的 Distinct 查询本身已带时间窗（近 7 天 / 近 5 分钟），
+// 配合 (created_at, user_id)、(created_at, client_ip) 覆盖索引做区间扫描，避免回表。
 func (s *MonitorService) GetAccessStats(ctx context.Context) (*AccessStats, error) {
-	// 总请求数
-	var uploadCount int64
-	s.db.WithContext(ctx).Model(&models.OperationRecord{}).Count(&uploadCount)
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
 
-	sevenDaysAgo := utils.Now().AddDate(0, 0, -7)
-	fiveMinutesAgo := utils.Now().Add(-5 * time.Minute)
+	now := utils.Now()
+	if s.accessVal != nil && now.Sub(s.accessAt) < accessStatsTTL {
+		cached := *s.accessVal
+		return &cached, nil
+	}
+
+	// 总请求数（全表）
+	var total int64
+	if err := s.db.WithContext(ctx).Model(&models.OperationRecord{}).Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	sevenDaysAgo := now.AddDate(0, 0, -7)
+	fiveMinutesAgo := now.Add(-5 * time.Minute)
 
 	// 活跃用户数（过去7天有操作的非管理员用户）
 	// 管理员子查询用 GORM 构造（表名取自模型），不硬编码表名。
 	var activeUsers int64
 	adminIDs := s.db.WithContext(ctx).Model(&models.User{}).Select("uuid").Where("role = ?", "admin")
-	s.db.WithContext(ctx).Model(&models.OperationRecord{}).
+	err := s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Where("created_at > ? AND user_id != ''", sevenDaysAgo).
 		Where("user_id NOT IN (?)", adminIDs).
-		Distinct("user_id").Count(&activeUsers)
+		Distinct("user_id").Count(&activeUsers).Error
+	if err != nil {
+		return nil, err
+	}
 
 	// 在线 IP 数（过去5分钟有操作的）
 	var onlineIPs int64
-	s.db.WithContext(ctx).Model(&models.OperationRecord{}).
+	err = s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Where("created_at > ? AND client_ip != ''", fiveMinutesAgo).
-		Distinct("client_ip").Count(&onlineIPs)
+		Distinct("client_ip").Count(&onlineIPs).Error
+	if err != nil {
+		return nil, err
+	}
 
-	return &AccessStats{
-		TotalRequests: uploadCount,
-		ActiveUsers:   activeUsers,
-		OnlineIPs:     onlineIPs,
-	}, nil
+	// 全部查询成功后才写入缓存：失败结果不缓存，避免瞬时错误被固化 60s。
+	s.accessVal = &AccessStats{TotalRequests: total, ActiveUsers: activeUsers, OnlineIPs: onlineIPs}
+	s.accessAt = now
+	stats := *s.accessVal
+	return &stats, nil
 }
 
 // 热门搜索关键词的统计窗口与条数上限。

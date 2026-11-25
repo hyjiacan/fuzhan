@@ -28,7 +28,8 @@ func getMonitorTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("创建测试数据库失败: %v", err)
 	}
-	if err := db.AutoMigrate(&models.OperationRecord{}, &models.FileRecordPublic{}); err != nil {
+	// 访问统计的活跃用户查询会按 role 过滤 users 表（管理员排除），故一并迁移。
+	if err := db.AutoMigrate(&models.OperationRecord{}, &models.FileRecordPublic{}, &models.User{}); err != nil {
 		t.Fatalf("迁移数据库失败: %v", err)
 	}
 	return db

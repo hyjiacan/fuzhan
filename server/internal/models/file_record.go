@@ -22,6 +22,8 @@ const (
 	indexMetaKeySecurityEvents   = "indexes.security_events"
 	// v2：MySQL 下超长字符串列改用前缀索引（见 createIndexIfMissing），需对存量库重新执行一次
 	indexMetaTokenIndexesV2 = "v2"
+	// v3：operation_records 新增访问统计覆盖索引 (created_at,user_id) / (created_at,client_ip)
+	indexMetaTokenIndexesV3 = "v3"
 )
 
 // FileStatus 文件状态
@@ -272,7 +274,7 @@ func EnsureFileRecordIndexes(db *gorm.DB) {
 // 最近/热门列表与统计都按 action + created_at 过滤排序，组合索引优于单列索引。
 // 通过 appmeta 版本门控：索引定义未变化时整体跳过；修改索引定义时必须递增版本号。
 func EnsureOperationRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyOperationRecords, indexMetaTokenIndexesV2, func() error {
+	appmeta.RunOnce(db, indexMetaKeyOperationRecords, indexMetaTokenIndexesV3, func() error {
 		compositeIndexes := []struct {
 			name    string
 			columns []string
@@ -286,6 +288,10 @@ func EnsureOperationRecordIndexes(db *gorm.DB) {
 			// 下载次数重算：按 dl_counted 等值 + full_path 计数（删除记录后回退下载次数），
 			// 同时覆盖「按 dl_counted 分组统计各路径计数」的全量对齐扫描，避免扫全表。
 			{name: "dl_counted_full_path", columns: []string{"dl_counted", "full_path"}},
+			// 访问统计：(created_at, user_id)/(created_at, client_ip) 覆盖「近 7 天活跃用户」
+			// 与「近 5 分钟在线 IP」的 COUNT(DISTINCT)，时间窗内索引区间扫描且无需回表。
+			{name: "created_at_user_id", columns: []string{"created_at", "user_id"}},
+			{name: "created_at_client_ip", columns: []string{"created_at", "client_ip"}},
 		}
 		for _, idx := range compositeIndexes {
 			createIndexIfMissing(db, &OperationRecord{}, "idx__operation_records__"+idx.name, false, idx.columns...)
