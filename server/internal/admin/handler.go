@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/access/webdav"
 	"fuzhan/internal/behavioranalytics"
 	"fuzhan/internal/constants"
 	"fuzhan/internal/middleware"
@@ -434,6 +435,7 @@ func (h *Handler) SetUserDisabledHandler(c *gin.Context) {
 	}
 	// 用户状态变更成功：清除禁用状态缓存，使新状态对认证中间件即时生效
 	middleware.InvalidateUserDisabledCache(uuid)
+	webdav.InvalidateUserAuthCache(uuid)
 	middleware.LogOperation(c, op, uuid, nil)
 	response.HandleSuccess(c, http.StatusOK, msg, nil)
 }
@@ -461,6 +463,7 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 
 	// 用户删除成功：清除禁用状态缓存，避免已被删除的用户在 TTL 内仍被放行
 	middleware.InvalidateUserDisabledCache(uuid)
+	webdav.InvalidateUserAuthCache(uuid)
 	middleware.LogOperation(c, "admin.user.delete", uuid, nil)
 	response.HandleSuccess(c, http.StatusOK, "用户已删除", nil)
 }
@@ -535,6 +538,7 @@ func (h *Handler) BatchDeleteUsersHandler(c *gin.Context) {
 	for _, item := range results {
 		if item.Status == "ok" {
 			middleware.InvalidateUserDisabledCache(item.UUID)
+			webdav.InvalidateUserAuthCache(item.UUID)
 		}
 	}
 	middleware.LogOperation(c, "admin.user.batch_delete", fmt.Sprintf("%d 个", len(uuids)), nil)
@@ -565,6 +569,7 @@ func (h *Handler) BatchDisableUsersHandler(c *gin.Context) {
 	for _, item := range results {
 		if item.Status == "ok" {
 			middleware.InvalidateUserDisabledCache(item.UUID)
+			webdav.InvalidateUserAuthCache(item.UUID)
 		}
 	}
 	middleware.LogOperation(c, "admin.user.batch_disable", fmt.Sprintf("%d 个", len(uuids)), nil)

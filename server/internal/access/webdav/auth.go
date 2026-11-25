@@ -1,9 +1,11 @@
 package webdav
 
 import (
+	"container/list"
 	"context"
 	"encoding/base64"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -45,47 +47,46 @@ type authCacheEntry struct {
 	userUUID  string
 	disabled  bool
 	expiresAt time.Time
+	elem      *list.Element // LRU 位置（最近使用在队首）
 }
 
-// authCache is a simple TTL-based cache for bcrypt results.
-// Key format: xxh3 hex digest of "username:password"
+// authCache 认证结果的 TTL + LRU 缓存（取代原来的「满了随机淘汰」）。
+// Key 为 "username:password" 的 xxh3 摘要，避免明文密码留在内存。
+// 并发访问频繁但单次操作极短（纯内存），因此用单把互斥锁即可。
 type authCache struct {
-	mu      sync.RWMutex
+	mu      sync.Mutex
 	entries map[string]*authCacheEntry
+	lru     *list.List // 队首 = 最近使用
 	ttl     time.Duration
 	maxSize int
 }
 
 func newAuthCache(ttl time.Duration, maxSize int) *authCache {
+	if maxSize <= 0 {
+		maxSize = 1
+	}
 	return &authCache{
 		entries: make(map[string]*authCacheEntry),
+		lru:     list.New(),
 		ttl:     ttl,
 		maxSize: maxSize,
 	}
 }
 
 func (c *authCache) get(key string) (*authCacheEntry, bool) {
-	c.mu.RLock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	entry, ok := c.entries[key]
-	c.mu.RUnlock()
 	if !ok {
 		return nil, false
 	}
-	if time.Now().After(entry.expiresAt) {
-		c.mu.Lock()
-		// Re-check entry after acquiring write lock (TOCTOU mitigation)
-		entry, ok = c.entries[key]
-		if !ok {
-			c.mu.Unlock()
-			return nil, false
-		}
-		if !time.Now().After(entry.expiresAt) {
-			c.mu.Unlock()
-			return entry, true
-		}
-		delete(c.entries, key)
-		c.mu.Unlock()
+	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
+		c.removeLocked(key)
 		return nil, false
+	}
+	if entry.elem != nil {
+		c.lru.MoveToFront(entry.elem)
 	}
 	return entry, true
 }
@@ -93,31 +94,74 @@ func (c *authCache) get(key string) (*authCacheEntry, bool) {
 func (c *authCache) set(key string, entry *authCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	// Default expiration if not set
 	if entry.expiresAt.IsZero() {
 		entry.expiresAt = time.Now().Add(c.ttl)
 	}
-	if len(c.entries) >= c.maxSize {
-		// Evict expired entries first
-		now := time.Now()
-		for k, e := range c.entries {
-			if now.After(e.expiresAt) {
-				delete(c.entries, k)
-			}
+	if exist, ok := c.entries[key]; ok {
+		exist.userUUID = entry.userUUID
+		exist.disabled = entry.disabled
+		exist.expiresAt = entry.expiresAt
+		if exist.elem != nil {
+			c.lru.MoveToFront(exist.elem)
 		}
-		// If still full, evict one entry
-		if len(c.entries) >= c.maxSize {
-			for k := range c.entries {
-				delete(c.entries, k)
-				break
-			}
+		return
+	}
+	entry.elem = c.lru.PushFront(key)
+	c.entries[key] = entry
+	// 超限时淘汰最久未使用的条目
+	for len(c.entries) > c.maxSize {
+		c.evictOldestLocked()
+	}
+}
+
+// removeLocked 删除条目并同步 LRU 链表；调用方需持有锁。
+func (c *authCache) removeLocked(key string) {
+	entry, ok := c.entries[key]
+	if !ok {
+		return
+	}
+	if entry.elem != nil {
+		c.lru.Remove(entry.elem)
+	}
+	delete(c.entries, key)
+}
+
+// evictOldestLocked 淘汰队尾（最久未使用）条目；调用方需持有锁。
+func (c *authCache) evictOldestLocked() {
+	back := c.lru.Back()
+	if back == nil {
+		return
+	}
+	key, _ := back.Value.(string)
+	c.removeLocked(key)
+}
+
+// deleteByUser 删除某用户的全部认证缓存（用户被禁用/删除时调用）；
+// 遍历上限为 maxSize，仅在管理操作时触发，不影响请求路径。
+func (c *authCache) deleteByUser(userUUID string) {
+	if userUUID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.entries {
+		if e.userUUID == userUUID {
+			c.removeLocked(k)
 		}
 	}
-	c.entries[key] = entry
 }
 
 // globalAuthCache is the shared authentication cache for WebDAV Basic Auth.
-var globalAuthCache = newAuthCache(5*time.Minute, 1000)
+// 容量提升到 10000：大团队/多客户端批量挂载时不再频繁淘汰导致反复 bcrypt。
+var globalAuthCache = newAuthCache(5*time.Minute, 10000)
+
+// InvalidateUserAuthCache 清除指定用户的 WebDAV 认证缓存，
+// 使用户禁用/删除后立即对后续 Basic Auth 生效（无需等待 5 分钟 TTL）。
+func InvalidateUserAuthCache(userUUID string) {
+	globalAuthCache.deleteByUser(userUUID)
+}
 
 // BasicAuthMiddleware returns a Gin middleware that authenticates requests
 // using HTTP Basic Authentication. The authenticator function is called to
@@ -223,7 +267,7 @@ func authenticateRequest(r *http.Request, authenticate UserAuthenticator) (strin
 	}
 
 	// Authenticate against database
-	userUUID, disabled, err := authenticate(username, password)
+	userUUID, disabled, err := authenticateWithLimit(authenticate, username, password)
 	if err != nil {
 		return "", errUnauthorized
 	}
@@ -240,6 +284,25 @@ func authenticateRequest(r *http.Request, authenticate UserAuthenticator) (strin
 	}
 
 	return userUUID, nil
+}
+
+// bcryptSem 限制同时执行的密码校验（bcrypt）数量，容量为 CPU 核数。
+// 大量并发首次认证时排队执行，避免 CPU 被 bcrypt 打满造成全站长尾；命中缓存的请求不经过信号量。
+var bcryptSem = make(chan struct{}, bcryptConcurrency())
+
+func bcryptConcurrency() int {
+	n := runtime.NumCPU()
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// authenticateWithLimit 在信号量内执行一次密码校验（含 bcrypt），保证并发上限。
+func authenticateWithLimit(authenticate UserAuthenticator, username, password string) (string, bool, error) {
+	bcryptSem <- struct{}{}
+	defer func() { <-bcryptSem }()
+	return authenticate(username, password)
 }
 
 // parseBasicAuth parses an HTTP Basic Authentication header.

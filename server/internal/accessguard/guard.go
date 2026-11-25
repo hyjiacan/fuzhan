@@ -29,6 +29,12 @@ const (
 	defaultWindow       = 1 * time.Minute  // 统计窗口（配置未设或 <=0 时使用）
 	defaultLockDuration = 10 * time.Minute // 锁定持续时长（配置未设或 <=0 时使用）
 	defaultCleanup      = 5 * time.Minute  // 过期记录清理周期
+
+	// guardShardCount 分片数：把原来的单把全局锁拆成固定数量的分片锁，
+	// 不同 (scope, IP) 落到不同分片，降低高并发下的锁竞争。
+	guardShardCount = 64
+	// failHookQueueSize 锁定事件回调队列长度（队列满时回退独立协程，保证不丢事件）。
+	failHookQueueSize = 256
 )
 
 type record struct {
@@ -39,48 +45,111 @@ type record struct {
 	lockUntil   time.Time     // 锁定截止时间
 }
 
-var (
-	guardMu sync.Mutex
-	cache   = make(map[string]*record)
+// guardShard 一个分片：独立的锁与记录表。
+type guardShard struct {
+	mu    sync.Mutex
+	cache map[string]*record
+}
 
+var guardShards [guardShardCount]guardShard
+
+// failEvent 一次锁定事件。
+type failEvent struct {
+	scope string
+	ip    string
+}
+
+var (
 	// failHook 达到阈值触发锁定时回调（scope 为锁定作用域，ip 为客户端 IP）。
 	// 由外层（main）注入，用于把共享码/口令暴破锁定写入安全事件。
-	failHook func(scope, ip string)
+	failHookMu sync.RWMutex
+	failHook   func(scope, ip string)
+	// failHookCh 锁定事件投递队列：回调在锁外由专用协程执行，避免在持锁期间做日志/写库等慢操作。
+	failHookCh = make(chan failEvent, failHookQueueSize)
 )
 
 // SetFailHook 设置锁定事件回调；重复调用会覆盖上一次的设置。
 func SetFailHook(fn func(scope, ip string)) {
+	failHookMu.Lock()
 	failHook = fn
+	failHookMu.Unlock()
+}
+
+func currentFailHook() func(scope, ip string) {
+	failHookMu.RLock()
+	fn := failHook
+	failHookMu.RUnlock()
+	return fn
 }
 
 func init() {
-	go func() {
-		ticker := time.NewTicker(defaultCleanup)
-		defer ticker.Stop()
-		for range ticker.C {
-			guardMu.Lock()
-			now := time.Now()
-			for k, rec := range cache {
+	for i := range guardShards {
+		guardShards[i].cache = make(map[string]*record)
+	}
+	go cleanupLoop()
+	go failHookLoop()
+}
+
+// cleanupLoop 周期清理过期记录（逐分片加锁，避免长时持锁阻塞请求）。
+func cleanupLoop() {
+	ticker := time.NewTicker(defaultCleanup)
+	defer ticker.Stop()
+	for range ticker.C {
+		now := time.Now()
+		for i := range guardShards {
+			sh := &guardShards[i]
+			sh.mu.Lock()
+			for k, rec := range sh.cache {
 				// 清理：锁定期已过，且窗口已过期
 				if now.After(rec.lockUntil) && now.Sub(rec.windowStart) > rec.windowDur {
-					delete(cache, k)
+					delete(sh.cache, k)
 				}
 			}
-			guardMu.Unlock()
+			sh.mu.Unlock()
 		}
-	}()
+	}
+}
+
+// failHookLoop 串行执行锁定事件回调（回调内部通常已是有界异步写库，此处仅隔离锁外执行）。
+func failHookLoop() {
+	for ev := range failHookCh {
+		if fn := currentFailHook(); fn != nil {
+			fn(ev.scope, ev.ip)
+		}
+	}
+}
+
+// notifyLockOutsideLock 在锁外投递锁定事件：优先入有界队列；队列满时回退独立协程，保证不丢事件。
+func notifyLockOutsideLock(scope, ip string) {
+	select {
+	case failHookCh <- failEvent{scope: scope, ip: ip}:
+	default:
+		if fn := currentFailHook(); fn != nil {
+			go fn(scope, ip)
+		}
+	}
 }
 
 func scopeKey(scope, ip string) string {
 	return scope + "|" + ip
 }
 
-func currentRecord(scope, ip string, now time.Time, windowDur time.Duration) *record {
-	key := scopeKey(scope, ip)
-	rec := cache[key]
+// shardOf 按 key 的 FNV-1a 哈希选择分片。
+func shardOf(key string) *guardShard {
+	var h uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return &guardShards[h%guardShardCount]
+}
+
+// currentRecord 读取/重置分片内的记录；调用方需持有该分片的锁。
+func currentRecord(sh *guardShard, key string, now time.Time, windowDur time.Duration) *record {
+	rec := sh.cache[key]
 	if rec == nil || now.Sub(rec.windowStart) > windowDur {
 		rec = &record{windowStart: now, windowDur: windowDur}
-		cache[key] = rec
+		sh.cache[key] = rec
 	}
 	return rec
 }
@@ -124,11 +193,13 @@ func acquireWithinWindow(scope, ip string, maxRequests int, windowDur time.Durat
 		return true
 	}
 
-	guardMu.Lock()
-	defer guardMu.Unlock()
+	key := scopeKey(scope, ip)
+	sh := shardOf(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
 
 	now := time.Now()
-	rec := currentRecord(scope, ip, now, windowDur)
+	rec := currentRecord(sh, key, now, windowDur)
 	if now.Before(rec.lockUntil) {
 		return false
 	}
@@ -150,9 +221,11 @@ func IsLocked(scope, ip string) bool {
 	if scope == "" || ip == "" {
 		return false
 	}
-	guardMu.Lock()
-	defer guardMu.Unlock()
-	rec := cache[scopeKey(scope, ip)]
+	key := scopeKey(scope, ip)
+	sh := shardOf(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	rec := sh.cache[key]
 	return rec != nil && time.Now().Before(rec.lockUntil)
 }
 
@@ -169,22 +242,29 @@ func Fail(scope, ip string) {
 	windowDur := configWindow(cfg)
 	lockDur := configLockDuration(cfg)
 
-	guardMu.Lock()
-	defer guardMu.Unlock()
+	key := scopeKey(scope, ip)
+	sh := shardOf(key)
+	sh.mu.Lock()
 
 	now := time.Now()
-	rec := currentRecord(scope, ip, now, windowDur)
+	rec := currentRecord(sh, key, now, windowDur)
 	if now.Before(rec.lockUntil) {
+		sh.mu.Unlock()
 		return
 	}
 	rec.fail++
+	locked := false
 	if rec.fail >= cfg.LockAfter {
 		rec.lockUntil = now.Add(lockDur)
 		rec.fail = 0
 		rec.total = 0
-		if failHook != nil {
-			failHook(scope, ip)
-		}
+		locked = true
+	}
+	sh.mu.Unlock()
+
+	// 锁外投递：避免 failHook 内部的写库/日志阻塞其它请求的限流判定
+	if locked {
+		notifyLockOutsideLock(scope, ip)
 	}
 }
 

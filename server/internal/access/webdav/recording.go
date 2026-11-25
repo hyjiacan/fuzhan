@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"golang.org/x/net/webdav"
 
@@ -47,7 +46,7 @@ func (fs *RecordingFileSystem) Mkdir(ctx context.Context, name string, perm os.F
 	}
 	rootName, filePath, targetType := decodeUnifiedPath(name)
 	now := utils.Now()
-	fs.recordAsync(&models.OperationRecord{
+	fs.record(&models.OperationRecord{
 		Action:     "mkdir",
 		FileName:   filepath.Base(name),
 		FilePath:   filePath,
@@ -107,7 +106,7 @@ func (fs *RecordingFileSystem) OpenFile(ctx context.Context, name string, flag i
 		}
 	}
 
-	fs.recordAsync(record)
+	fs.record(record)
 	return f, nil
 }
 
@@ -127,7 +126,7 @@ func (fs *RecordingFileSystem) RemoveAll(ctx context.Context, name string) error
 		sourceType = models.SourceTypeTemp
 	}
 	now := utils.Now()
-	fs.recordAsync(&models.OperationRecord{
+	fs.record(&models.OperationRecord{
 		Action:     "delete",
 		FileName:   filepath.Base(name),
 		FilePath:   filePath,
@@ -238,26 +237,13 @@ func ensureLeadingSlash(s string) string {
 	return "/" + s
 }
 
-// recordAsync records an operation in a background goroutine.
-// Failures are silently ignored since recording is non-critical.
-func (fs *RecordingFileSystem) recordAsync(record *models.OperationRecord) {
-	go func() {
-		// 带超时保护，防止 goroutine 因 DB 卡住而永久泄漏
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		done := make(chan struct{})
-		go func() {
-			_ = fs.recordRepo.Create(record)
-			close(done)
-		}()
-
-		select {
-		case <-done:
-		case <-timer.C:
-			// 超时，放弃记录操作以避免 goroutine 无限等待
-		}
-	}()
+// record 提交一条操作记录。
+//
+// 异步与批量化统一由全局有界记录器（services.RecordWriter）承担：其 Submit 为非阻塞入队，
+// 队列满时降级为应急落盘，因此这里不再为每次操作单独启协程（旧实现每次操作 2 个协程 + 10s 超时）。
+func (fs *RecordingFileSystem) record(rec *models.OperationRecord) {
+	// 记录失败不影响业务操作（记录器内部已按批记录错误日志）
+	_ = fs.recordRepo.Create(rec)
 }
 
 // Compile-time interface checks.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	webdavfs "fuzhan/internal/access/webdav"
 	"fuzhan/internal/appconfig"
@@ -24,30 +25,54 @@ import (
 // privateRootName 私有文件在索引表中的根名（固定值，与 internal/file 约定一致）。
 const privateRootName = "private"
 
+const (
+	// backendCacheTTL 角色/配额用量缓存有效期：允许最多 60s 的最终一致。
+	// 配额检查在每次私有文件写入后主动失效，避免连续上传把用量算旧。
+	backendCacheTTL = 60 * time.Second
+	// backendCacheMaxEntries 缓存条目上限（按用户数）。
+	backendCacheMaxEntries = 10000
+)
+
 // webdavBackend 实现 webdavfs.Backend：将 WebDAV 虚拟文件系统的
 // 上传开关/扩展名/磁盘配额/索引哈希委托给 Web 上传体系。
 type webdavBackend struct {
 	db          *gorm.DB
 	indexSvc    *index.Service
 	privatePath string // 私有存储根路径（未启用时为空串）
+
+	// 角色与配额用量短缓存：WebDAV 每个操作都会读，命中即免查库。
+	roleCache  *utils.BoundedCache[string, bool]
+	quotaCache *utils.BoundedCache[string, int64]
 }
 
 // NewWebDAVBackend 创建 WebDAV 后端能力实现。
 // privatePath 为私有存储根路径，未启用私有存储时传空串。
 func NewWebDAVBackend(db *gorm.DB, indexSvc *index.Service, privatePath string) webdavfs.Backend {
-	return &webdavBackend{db: db, indexSvc: indexSvc, privatePath: privatePath}
+	return &webdavBackend{
+		db:          db,
+		indexSvc:    indexSvc,
+		privatePath: privatePath,
+		roleCache:   utils.NewBoundedCache[string, bool](backendCacheMaxEntries, utils.DefaultBoundedCacheSweepInterval),
+		quotaCache:  utils.NewBoundedCache[string, int64](backendCacheMaxEntries, utils.DefaultBoundedCacheSweepInterval),
+	}
 }
 
-// IsAdmin 按用户 UUID 查询角色（未知返回 false）。
+// IsAdmin 按用户 UUID 查询角色（未知返回 false）。结果缓存 60s。
 func (b *webdavBackend) IsAdmin(userUUID string) bool {
 	if userUUID == "" || b.db == nil {
 		return false
 	}
+	if isAdmin, ok := b.roleCache.Get(userUUID); ok {
+		return isAdmin
+	}
 	var user models.User
 	if err := b.db.Select("role").Where("uuid = ?", userUUID).First(&user).Error; err != nil {
+		// 查询失败不缓存，避免临时故障被固化成错误角色
 		return false
 	}
-	return user.Role == "admin"
+	isAdmin := user.Role == "admin"
+	b.roleCache.Set(userUUID, isAdmin, backendCacheTTL)
+	return isAdmin
 }
 
 // UploadEnabled 公共目录上传总开关（与 Web 上传一致，不豁免管理员）。
@@ -69,11 +94,27 @@ func (b *webdavBackend) CheckPrivateQuota(userUUID string, addSize int64) error 
 	if quota <= 0 {
 		return nil
 	}
-	used := file.GetUserUsedQuota(b.privatePath, userUUID)
+	used := b.cachedUsedQuota(userUUID)
 	if used+addSize > quota {
 		return fmt.Errorf("超出用户配额限制（已用：%d 字节，配额：%d 字节）", used, quota)
 	}
 	return nil
+}
+
+// cachedUsedQuota 读取用户已用空间（60s 缓存）。
+// 本后端每次写入/删除私有文件后会主动失效，保证自身操作序列内的用量准确。
+func (b *webdavBackend) cachedUsedQuota(userUUID string) int64 {
+	if used, ok := b.quotaCache.Get(userUUID); ok {
+		return used
+	}
+	used := file.GetUserUsedQuota(b.privatePath, userUUID)
+	b.quotaCache.Set(userUUID, used, backendCacheTTL)
+	return used
+}
+
+// invalidateQuotaCache 使指定用户的配额用量缓存立即失效。
+func (b *webdavBackend) invalidateQuotaCache(userUUID string) {
+	b.quotaCache.Delete(userUUID)
 }
 
 // ValidateExtension 校验文件名是否符合扩展名白名单（空白名单放行）。
@@ -205,6 +246,7 @@ func (b *webdavBackend) AddPrivateFile(userUUID, relPath, fileName string, size 
 			Where("id = ?", exist.ID).Updates(updates).Error; err != nil {
 			return fmt.Errorf("更新私有文件记录失败: %w", err)
 		}
+		b.invalidateQuotaCache(userUUID)
 		if b.indexSvc != nil {
 			b.indexSvc.TriggerHash(context.Background())
 		}
@@ -215,6 +257,7 @@ func (b *webdavBackend) AddPrivateFile(userUUID, relPath, fileName string, size 
 		b.removePrivateFile(userUUID, relPath)
 		return fmt.Errorf("写入私有文件记录失败: %w", err)
 	}
+	b.invalidateQuotaCache(userUUID)
 	if b.indexSvc != nil {
 		b.indexSvc.TriggerHash(context.Background())
 	}
@@ -227,13 +270,17 @@ func (b *webdavBackend) SoftDeletePrivateFile(userUUID, relPath string) error {
 		return fmt.Errorf("数据库未就绪")
 	}
 	now := utils.Now()
-	return b.db.Model(&models.FileRecordPrivate{}).
+	err := b.db.Model(&models.FileRecordPrivate{}).
 		Where("owner_id = ? AND file_path = ? AND status = ?", userUUID, relPath, models.FileStatusActive).
 		Updates(map[string]interface{}{
 			"status":     models.FileStatusDeleted,
 			"deleted_at": now,
 			"updated_at": now,
 		}).Error
+	if err == nil {
+		b.invalidateQuotaCache(userUUID)
+	}
+	return err
 }
 
 // RenamePrivateFile 同步私有文件重命名/移动后的记录路径。

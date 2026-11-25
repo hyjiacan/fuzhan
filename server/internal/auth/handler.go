@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fuzhan/internal/access/webdav"
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/captcha"
 	"fuzhan/internal/middleware"
@@ -430,6 +431,7 @@ func (h *Handler) DeleteAccount(c *gin.Context) {
 	}
 
 	middleware.InvalidateUserDisabledCache(user.UUID)
+	webdav.InvalidateUserAuthCache(user.UUID)
 	middleware.LogOperation(c, "auth.delete_account", user.Username, nil)
 	middleware.ClearAuthCookie(c)
 	response.HandleSuccess(c, http.StatusOK, "账号已注销", nil)
