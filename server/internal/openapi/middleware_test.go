@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -289,8 +290,148 @@ func TestAPICallStat_Trim(t *testing.T) {
 		stat.Record(CallRecord{IP: "10.0.0.1", Endpoint: "/test", Method: "GET", StatusCode: 200, Duration: 1})
 	}
 	summary := stat.GetSummary()
-	if summary.TotalCalls > 21 {
-		t.Errorf("expected trimmed calls <= 20, got %d", summary.TotalCalls)
+	// 统计改为累计计数：不再按 maxRecords 丢弃历史明细，maxRecords 仅限制维度键数量
+	if summary.TotalCalls != 30 {
+		t.Errorf("expected accumulated total 30, got %d", summary.TotalCalls)
+	}
+	if summary.ByEndpoint["/test"] != 30 {
+		t.Errorf("expected 30 endpoint calls, got %d", summary.ByEndpoint["/test"])
+	}
+}
+
+// 窗口一致性：burst 内放行、超出限流，窗口内不会因淘汰/清理重建桶
+func TestRateLimiter_WindowConsistency(t *testing.T) {
+	rl := NewRateLimiter(&RateLimitConfig{Enabled: true, RequestsPerMinute: 60, BurstSize: 2})
+	bucket := rl.GetBucket("10.0.0.5")
+	if !bucket.Allow() || !bucket.Allow() {
+		t.Fatal("burst 内前两次应放行")
+	}
+	if bucket.Allow() {
+		t.Fatal("窗口内第 3 次应被限流")
+	}
+	if rl.GetBucket("10.0.0.5") != bucket {
+		t.Fatal("窗口内有效计数不应被清理/重建")
+	}
+}
+
+// 空闲桶（令牌已回满）可被 Sweep 清理，重建后判定结果与保留旧桶一致
+func TestRateLimiter_IdleBucketEvicted(t *testing.T) {
+	rl := NewRateLimiter(&RateLimitConfig{Enabled: true, RequestsPerMinute: 60, BurstSize: 1})
+	old := rl.GetBucket("10.0.0.9")
+	if !old.Allow() || old.Allow() {
+		t.Fatal("burst=1 时首个请求应放行、第二个应被限流")
+	}
+	rl.GetBucket("10.0.0.10")
+
+	time.Sleep(1100 * time.Millisecond) // 超过 idleTTL（burst/rate = 1s）
+	rl.Sweep()
+	if got := rl.bucketCount(); got != 0 {
+		t.Fatalf("空闲桶应被清理，剩余 %d", got)
+	}
+
+	rebuilt := rl.GetBucket("10.0.0.9")
+	if rebuilt == old {
+		t.Fatal("空闲桶应被重建")
+	}
+	if !rebuilt.Allow() {
+		t.Fatal("重建后的桶令牌已回满，应与保留旧桶的判定一致（放行）")
+	}
+}
+
+// 桶数量必须有上限，海量来源 IP 不应无界增长
+func TestRateLimiter_BucketLimit(t *testing.T) {
+	rl := NewRateLimiter(&RateLimitConfig{Enabled: true, RequestsPerMinute: 60, BurstSize: 1})
+	for i := 0; i < maxRateLimitBuckets+300; i++ {
+		rl.GetBucket(fmt.Sprintf("10.%d.%d.%d", i/65536%256, i/256%256, i%256))
+	}
+	if got := rl.bucketCount(); got > maxRateLimitBuckets {
+		t.Fatalf("桶数量超过上限: %d", got)
+	}
+}
+
+// 并发累加计数准确
+func TestAPICallStat_ConcurrentRecord(t *testing.T) {
+	stat := NewAPICallStat(1000)
+	const goroutines = 8
+	const perGoroutine = 500
+
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < perGoroutine; i++ {
+				stat.Record(CallRecord{
+					Timestamp:  time.Now(),
+					IP:         fmt.Sprintf("10.0.0.%d", g),
+					Endpoint:   "/files/list",
+					Method:     "GET",
+					StatusCode: 200,
+				})
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	summary := stat.GetSummary()
+	want := goroutines * perGoroutine
+	if summary.TotalCalls != want {
+		t.Fatalf("TotalCalls = %d, want %d", summary.TotalCalls, want)
+	}
+	if summary.ByEndpoint["/files/list"] != want {
+		t.Fatalf("ByEndpoint = %d, want %d", summary.ByEndpoint["/files/list"], want)
+	}
+	if summary.ByStatusCode[200] != want {
+		t.Fatalf("ByStatusCode = %d, want %d", summary.ByStatusCode[200], want)
+	}
+	if len(summary.TopIPs) != goroutines {
+		t.Fatalf("TopIPs 条数 = %d, want %d", len(summary.TopIPs), goroutines)
+	}
+}
+
+// TopIPs 最多返回 100 条且按次数降序
+func TestAPICallStat_TopIPsLimit(t *testing.T) {
+	stat := NewAPICallStat(10000)
+	for i := 0; i < 150; i++ {
+		ip := fmt.Sprintf("10.0.%d.%d", i/256, i%256)
+		for j := 0; j <= i%5; j++ {
+			stat.Record(CallRecord{Timestamp: time.Now(), IP: ip, Endpoint: "/x", StatusCode: 200})
+		}
+	}
+
+	summary := stat.GetSummary()
+	if len(summary.TopIPs) > apiStatSummaryTopN {
+		t.Fatalf("TopIPs 条数超过上限: %d", len(summary.TopIPs))
+	}
+	for i := 1; i < len(summary.TopIPs); i++ {
+		if summary.TopIPs[i-1].Count < summary.TopIPs[i].Count {
+			t.Fatalf("TopIPs 未按次数降序: %+v", summary.TopIPs)
+		}
+	}
+}
+
+// GetSummary 结果缓存 5s，缓存期内不影响统计累加
+func TestAPICallStat_SummaryCache(t *testing.T) {
+	stat := NewAPICallStat(100)
+	stat.Record(CallRecord{Timestamp: time.Now(), IP: "10.0.0.1", Endpoint: "/a", StatusCode: 200})
+
+	first := stat.GetSummary()
+	if first.TotalCalls != 1 {
+		t.Fatalf("首次摘要 TotalCalls = %d, want 1", first.TotalCalls)
+	}
+
+	stat.Record(CallRecord{Timestamp: time.Now(), IP: "10.0.0.1", Endpoint: "/a", StatusCode: 200})
+	if cached := stat.GetSummary(); cached.TotalCalls != 1 {
+		t.Fatalf("5s 内应命中缓存，TotalCalls = %d, want 1", cached.TotalCalls)
+	}
+
+	// 模拟缓存过期
+	stat.summaryMu.Lock()
+	stat.cachedAt = time.Now().Add(-apiStatSummaryTTL - time.Second)
+	stat.summaryMu.Unlock()
+
+	if refreshed := stat.GetSummary(); refreshed.TotalCalls != 2 {
+		t.Fatalf("缓存过期后 TotalCalls = %d, want 2", refreshed.TotalCalls)
 	}
 }
 

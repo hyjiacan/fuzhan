@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"fuzhan/internal/appconfig"
@@ -25,40 +24,29 @@ import (
 // userStatusEntry 一条用户禁用状态缓存记录
 type userStatusEntry struct {
 	disabled bool
-	expire   time.Time
 }
 
 // userStatusCache 缓存用户禁用状态（正反两面），避免正常用户每个请求都回源查库。
 // 禁用与正常结果统一走短 TTL：命中即免查库，管理员禁用/恢复在 TTL(5s) 内生效。
 // 管理员在用户管理路径（禁用/启用/删除）会主动清除对应条目，做到即时生效。
+// 底层为有界缓存（5000 条），超限淘汰 + 惰性增量清理，不再起常驻 goroutine。
 type userStatusCache struct {
-	mu      sync.RWMutex
-	entries map[string]userStatusEntry // uuid -> 禁用状态 + 过期时间
+	cache *utils.BoundedCache[string, userStatusEntry]
 }
 
-var userDisabledCache = &userStatusCache{entries: make(map[string]userStatusEntry)}
+var userDisabledCache = &userStatusCache{
+	cache: utils.NewBoundedCache[string, userStatusEntry](
+		utils.DefaultBoundedCacheMaxEntries, utils.DefaultBoundedCacheSweepInterval),
+}
 
 // disabledCacheTTL 用户禁用状态缓存 TTL。
 // 已尽可能缩短（5s）；配合管理员禁用/删除路径的主动清除，理论上可即时生效。
 const disabledCacheTTL = 5 * time.Second
 
-// init 启动缓存后台清理协程
-func init() {
-	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			userDisabledCache.cleanExpired()
-		}
-	}()
-}
-
 // isDisabled 返回缓存的禁用状态；未命中或已过期时 cached=false。
 func (sc *userStatusCache) isDisabled(uuid string) (disabled, cached bool) {
-	sc.mu.RLock()
-	e, ok := sc.entries[uuid]
-	sc.mu.RUnlock()
-	if !ok || utils.Now().After(e.expire) {
+	e, ok := sc.cache.Get(uuid)
+	if !ok {
 		return false, false
 	}
 	return e.disabled, true
@@ -66,28 +54,12 @@ func (sc *userStatusCache) isDisabled(uuid string) (disabled, cached bool) {
 
 // set 写入一次用户禁用状态（正反结果均可缓存）。
 func (sc *userStatusCache) set(uuid string, disabled bool) {
-	sc.mu.Lock()
-	sc.entries[uuid] = userStatusEntry{disabled: disabled, expire: utils.Now().Add(disabledCacheTTL)}
-	sc.mu.Unlock()
-}
-
-// cleanExpired 定期清理过期条目，防止用户积累
-func (sc *userStatusCache) cleanExpired() {
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	now := utils.Now()
-	for uuid, e := range sc.entries {
-		if now.After(e.expire) {
-			delete(sc.entries, uuid)
-		}
-	}
+	sc.cache.Set(uuid, userStatusEntry{disabled: disabled}, disabledCacheTTL)
 }
 
 // invalidate 删除指定用户的缓存条目，使禁用/启用/删除即时生效。
 func (sc *userStatusCache) invalidate(uuid string) {
-	sc.mu.Lock()
-	delete(sc.entries, uuid)
-	sc.mu.Unlock()
+	sc.cache.Delete(uuid)
 }
 
 // InvalidateUserDisabledCache 清除指定用户的禁用状态缓存条目。

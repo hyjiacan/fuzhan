@@ -29,7 +29,6 @@ type apiKeyCacheEntry struct {
 	scopes       string
 	allowedPaths string
 	allowedIPs   string
-	at           time.Time
 }
 
 // ApiKeyIdentity 校验通过的 API Key 身份信息
@@ -46,8 +45,8 @@ type ApiKeyService struct {
 
 	// 校验结果 TTL 缓存：ValidateApiKey 每次做 bcrypt（cost 10，约几十 ms）。
 	// 缓存成功结果可显著提升 OpenAPI 认证吞吐，短 TTL 兼顾密钥禁用/过期及时性。
-	cacheMu  sync.Mutex
-	cache    map[string]apiKeyCacheEntry
+	// 缓存有界（5000 条），超限淘汰 + 惰性清理，避免大量不同密钥打满内存。
+	cache    *utils.BoundedCache[string, apiKeyCacheEntry]
 	cacheTTL time.Duration
 
 	// last_used_at 写节流：避免每个请求都异步起 goroutine 更新，高并发下产生无界协程。
@@ -59,8 +58,9 @@ type ApiKeyService struct {
 // NewApiKeyService 创建 API Key 服务
 func NewApiKeyService(db *gorm.DB) *ApiKeyService {
 	return &ApiKeyService{
-		db:        db,
-		cache:     make(map[string]apiKeyCacheEntry),
+		db: db,
+		cache: utils.NewBoundedCache[string, apiKeyCacheEntry](
+			utils.DefaultBoundedCacheMaxEntries, utils.DefaultBoundedCacheSweepInterval),
 		cacheTTL:  60 * time.Second,
 		lastTouch: make(map[uint]time.Time),
 		touchTTL:  5 * time.Minute,
@@ -183,17 +183,14 @@ func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity
 		return nil, fmt.Errorf("无效的 API Key 格式")
 	}
 
-	// 命中缓存直接返回，跳过 bcrypt 与查库
-	s.cacheMu.Lock()
-	if e, ok := s.cache[rawKey]; ok && time.Since(e.at) < s.cacheTTL {
-		s.cacheMu.Unlock()
+	// 命中缓存直接返回，跳过 bcrypt 与查库（TTL 由 BoundedCache 惰性判定）
+	if e, ok := s.cache.Get(rawKey); ok {
 		if !models.AllowsIP(e.allowedIPs, clientIP) {
 			utils.Warn("API Key 认证失败: 来源 IP 不在允许范围内", utils.String("client_ip", clientIP))
 			return nil, fmt.Errorf("来源 IP 不在允许范围内")
 		}
 		return &ApiKeyIdentity{UserID: e.userID, Scopes: e.scopes, AllowedPaths: e.allowedPaths, AllowedIPs: e.allowedIPs}, nil
 	}
-	s.cacheMu.Unlock()
 
 	// 分离 keyID 和 secret
 	parts := strings.SplitN(rawKey, ":", 2)
@@ -251,10 +248,8 @@ func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity
 		}(key.ID, keyID)
 	}
 
-	// 缓存成功结果
-	s.cacheMu.Lock()
-	s.cache[rawKey] = apiKeyCacheEntry{userID: key.UserID, scopes: key.Scopes, allowedPaths: key.AllowedPaths, allowedIPs: key.AllowedIPs, at: utils.Now()}
-	s.cacheMu.Unlock()
+	// 缓存成功结果（原 TTL 保持 60s 不变）
+	s.cache.Set(rawKey, apiKeyCacheEntry{userID: key.UserID, scopes: key.Scopes, allowedPaths: key.AllowedPaths, allowedIPs: key.AllowedIPs}, s.cacheTTL)
 
 	utils.Info("API Key 认证成功", utils.String("key_id", keyID), utils.String("scopes", key.Scopes),
 		utils.String("allowed_paths", key.AllowedPaths), utils.String("allowed_ips", key.AllowedIPs), utils.Int("user_id", int(key.UserID)))
