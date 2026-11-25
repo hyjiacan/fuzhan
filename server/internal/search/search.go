@@ -112,22 +112,39 @@ func buildSearchDoc(id, fileName string, seg *segmenter) *bluge.Document {
 }
 
 // writeEntries 将一批条目写入指定 writer（不涉及锁与词表缓存，供线上 IndexBatch 与影子重建共用）。
+// writeEntries 批量写入条目。按 1000 条一批提交，避免把全量文档堆进同一个 Batch。
 func writeEntries(w *bluge.Writer, seg *segmenter, entries []IndexEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
+	const batchSize = 1000
 	b := bluge.NewBatch()
+	pending := 0
+	flush := func() error {
+		if pending == 0 {
+			return nil
+		}
+		if err := w.Batch(b); err != nil {
+			return fmt.Errorf("批量写入检索索引失败: %w", err)
+		}
+		b = bluge.NewBatch()
+		pending = 0
+		return nil
+	}
 	for _, e := range entries {
 		if strings.TrimSpace(e.FileName) == "" {
 			continue
 		}
 		id := fmt.Sprintf("%d", e.ID)
 		b.Update(bluge.Identifier(id), buildSearchDoc(id, e.FileName, seg))
+		pending++
+		if pending >= batchSize {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
 	}
-	if err := w.Batch(b); err != nil {
-		return fmt.Errorf("批量写入检索索引失败: %w", err)
-	}
-	return nil
+	return flush()
 }
 
 // IndexFile 将一条文件名写入索引。
@@ -236,31 +253,39 @@ func (s *SearchIndex) AllFileIDs() ([]int64, error) {
 	}
 	defer reader.Close()
 
-	// 用 MatchAll 查询命中全部文档，再回读存储的 _id 字段
-	req := bluge.NewTopNSearch(1<<20, bluge.NewMatchAllQuery())
-	dmi, err := reader.Search(context.Background(), req)
-	if err != nil {
-		return nil, fmt.Errorf("遍历索引文档失败: %w", err)
-	}
-
+	// 用 MatchAll 查询命中全部文档，再回读存储的 _id 字段。
+	// 分页拉取（每页 10000）避免一次性在内存里物化百万级匹配。
+	const pageSize = 10000
 	var ids []int64
-	for {
-		match, err := dmi.Next()
+	for from := 0; ; from += pageSize {
+		req := bluge.NewTopNSearch(pageSize, bluge.NewMatchAllQuery()).SetFrom(from)
+		dmi, err := reader.Search(context.Background(), req)
 		if err != nil {
-			return nil, fmt.Errorf("遍历索引 ID 失败: %w", err)
+			return nil, fmt.Errorf("遍历索引文档失败: %w", err)
 		}
-		if match == nil {
+		count := 0
+		for {
+			match, err := dmi.Next()
+			if err != nil {
+				return nil, fmt.Errorf("遍历索引 ID 失败: %w", err)
+			}
+			if match == nil {
+				break
+			}
+			count++
+			_ = match.VisitStoredFields(func(fieldName string, value []byte) bool {
+				if fieldName == "_id" {
+					if id, perr := strconv.ParseInt(string(value), 10, 64); perr == nil {
+						ids = append(ids, id)
+					}
+					return false
+				}
+				return true
+			})
+		}
+		if count < pageSize {
 			break
 		}
-		_ = match.VisitStoredFields(func(fieldName string, value []byte) bool {
-			if fieldName == "_id" {
-				if id, perr := strconv.ParseInt(string(value), 10, 64); perr == nil {
-					ids = append(ids, id)
-				}
-				return false
-			}
-			return true
-		})
 	}
 	return ids, nil
 }

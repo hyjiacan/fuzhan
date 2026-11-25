@@ -51,8 +51,8 @@ func listActiveFiles(db *gorm.DB) ([]IndexEntry, error) {
 //
 // 重建全程在影子目录（<dir>.rebuild.<nano>）用独立 writer 进行，不触碰线上索引，
 // 因此重建期间的查询始终命中旧索引（完整、一致、零写锁阻塞）。全部写盘成功后，
-// 在 rwMu 写锁下关闭旧 writer、删除旧目录、将影子目录重命名为规范目录并重新打开，
-// 一次完成切换。
+// 在 rwMu 写锁下只做换盘：关闭旧 writer、把旧目录改名为待清理目录、将影子目录
+// 重命名为规范目录并重新打开；旧目录的实际删除放在锁外完成。
 func (s *SearchIndex) RebuildFromDB(db *gorm.DB) error {
 	if s == nil || s.writer == nil {
 		return fmt.Errorf("索引未打开")
@@ -84,37 +84,63 @@ func (s *SearchIndex) RebuildFromDB(db *gorm.DB) error {
 		return fmt.Errorf("刷新影子索引失败: %w", err)
 	}
 
-	// 原子热替换：写锁持有期仅做近距离换盘，查询全程要么读旧、要么读新。
+	// 原子热替换：写锁内只做近距离换盘（关闭 → 挪走旧目录 → 提升影子目录 → 重新打开），
+	// 目录删除等慢操作放到锁外，查询全程要么读旧、要么读新。
 	s.rwMu.Lock()
-	defer s.rwMu.Unlock()
 
 	oldWriter := s.writer
-	oldDir := s.dir
+	originalDir := s.dir
+	// 关闭必须先于 rename（Windows 上打开中的句柄会导致改名失败）
 	if oldWriter != nil {
 		if cerr := oldWriter.Close(); cerr != nil {
+			s.rwMu.Unlock()
 			_ = os.RemoveAll(shadowDir)
 			return fmt.Errorf("关闭旧索引失败: %w", cerr)
 		}
 		s.writer = nil
 	}
-	// 将影子目录提升为规范目录。先移除旧目录内容，再原地改名。
-	if err := os.RemoveAll(oldDir); err != nil {
-		// 删除失败不致命，继续尝试把影子目录改名为规范目录（若 rename 目标存在会冲突）。
-		_ = err
+
+	// 先把旧目录整体挪开（同盘 rename 极快），锁内不做删除
+	retireDir := fmt.Sprintf("%s.old.%d", originalDir, time.Now().UnixNano())
+	retireOK := false
+	if err := os.Rename(originalDir, retireDir); err == nil {
+		retireOK = true
 	}
-	if err := os.Rename(shadowDir, oldDir); err != nil {
-		// 规范目录可能仍存在（删除失败），回退为打开影子目录并以它作规范目录。
-		oldDir = shadowDir
+
+	newDir := originalDir
+	if err := os.Rename(shadowDir, originalDir); err != nil {
+		// 旧目录未能挪开或跨设备时，回退为直接把影子目录作为索引目录
+		newDir = shadowDir
 		utils.Warn("检索索引热替换目录提升失败，将以影子目录作为索引目录", utils.Err(err))
 	}
-	nw, oerr := openBlugeWriter(oldDir, s.seg)
+
+	nw, oerr := openBlugeWriter(newDir, s.seg)
 	if oerr != nil {
+		s.rwMu.Unlock()
+		_ = os.RemoveAll(shadowDir)
 		return fmt.Errorf("热替换后重新打开索引失败: %w", oerr)
 	}
 	s.writer = nw
-	s.dir = oldDir
+	s.dir = newDir
 	// 数据集合已整体更换，词表缓存整表失效，下次读重建。
 	s.resetTermCache()
+	s.rwMu.Unlock()
+
+	// 锁外清理被替换下来的旧目录
+	if retireOK {
+		if err := os.RemoveAll(retireDir); err != nil {
+			utils.Warn("清理旧检索索引目录失败",
+				utils.String("dir", retireDir),
+				utils.Err(err))
+		}
+	} else if newDir != originalDir {
+		// 旧目录仍留在原位且已不再使用，锁外删除
+		if err := os.RemoveAll(originalDir); err != nil {
+			utils.Warn("清理旧检索索引目录失败",
+				utils.String("dir", originalDir),
+				utils.Err(err))
+		}
+	}
 	return nil
 }
 

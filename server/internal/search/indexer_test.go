@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,6 +91,11 @@ func TestRebuildFromDBHotSwap(t *testing.T) {
 	if len(matches) != 0 {
 		t.Fatalf("影子目录未清理: %v", matches)
 	}
+	// 旧目录应在锁外被清理，不残留 .old.<nano>
+	oldDirs, _ := filepath.Glob(idxDir + ".old.*")
+	if len(oldDirs) != 0 {
+		t.Fatalf("旧索引目录未清理: %v", oldDirs)
+	}
 
 	// 查询应看到重建后的数据：新名命中断言、旧名不再命中
 	assertHits := func(prefix string, want ...string) {
@@ -147,6 +153,45 @@ func TestRebuildFromDBIdempotent(t *testing.T) {
 	if !sliceContains(got, "财务报表") {
 		t.Fatalf("重建后词表缓存未刷新，期望含 财务报表，实际 %v", got)
 	}
+	if err := idx.CloseWriter(); err != nil {
+		t.Fatalf("CloseWriter 失败: %v", err)
+	}
+}
+
+// TestAllFileIDsPaged 覆盖超过单页（10000）时的分页枚举：不重不漏。
+func TestAllFileIDsPaged(t *testing.T) {
+	idx, err := OpenIndex(filepath.Join(t.TempDir(), "search_index"), "zh_s")
+	if err != nil {
+		t.Fatalf("OpenIndex 失败: %v", err)
+	}
+
+	const total = 10005
+	entries := make([]IndexEntry, 0, total)
+	for i := 1; i <= total; i++ {
+		entries = append(entries, IndexEntry{ID: int64(i), FileName: fmt.Sprintf("文件%05d.txt", i)})
+	}
+	if err := idx.IndexBatch(entries); err != nil {
+		t.Fatalf("IndexBatch 失败: %v", err)
+	}
+
+	ids, err := idx.AllFileIDs()
+	if err != nil {
+		t.Fatalf("AllFileIDs 失败: %v", err)
+	}
+	if len(ids) != total {
+		t.Fatalf("枚举条数不符: 期望 %d，实际 %d", total, len(ids))
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id < 1 || id > total {
+			t.Fatalf("出现越界 ID: %d", id)
+		}
+		if _, dup := seen[id]; dup {
+			t.Fatalf("ID 重复: %d", id)
+		}
+		seen[id] = struct{}{}
+	}
+
 	if err := idx.CloseWriter(); err != nil {
 		t.Fatalf("CloseWriter 失败: %v", err)
 	}
