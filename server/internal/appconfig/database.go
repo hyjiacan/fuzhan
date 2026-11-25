@@ -1,6 +1,7 @@
 package appconfig
 
 import (
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -136,11 +138,83 @@ func InitDB(cfg *DatabaseConfig) (*gorm.DB, error) {
 	sqlDB.SetConnMaxLifetime(time.Duration(pool.ConnMaxLifetime) * time.Second)
 
 	utils.Info("数据库连接成功",
-		utils.String("driver", cfg.Driver),
-		utils.Int("max_idle_conns", pool.MaxIdleConns),
-		utils.Int("max_open_conns", pool.MaxOpenConns),
-		utils.Int("conn_max_lifetime_sec", pool.ConnMaxLifetime))
+		append([]zap.Field{
+			utils.String("driver", cfg.Driver),
+			utils.Int("max_idle_conns", pool.MaxIdleConns),
+			utils.Int("max_open_conns", pool.MaxOpenConns),
+			utils.Int("conn_max_lifetime_sec", pool.ConnMaxLifetime),
+		}, collectDBRuntimeInfo(db)...)...)
 	return db, nil
+}
+
+// collectDBRuntimeInfo 采集数据库运行期信息（版本、字符集、严格模式、隔离级别等）。
+// 不同驱动支持的查询项不同，逐项容错：任一项失败只跳过该项，不影响启动。
+// 目的是排障时能直接看到实际连接的是哪种数据库/版本，避免"MySQL 还是 MariaDB"这类歧义。
+func collectDBRuntimeInfo(db *gorm.DB) []zap.Field {
+	if db == nil {
+		return nil
+	}
+	sqlDB, err := db.DB()
+	if err != nil || sqlDB == nil {
+		return nil
+	}
+	fields := make([]zap.Field, 0, 10)
+	// 探测直接走 database/sql，绕过 GORM logger：
+	// 这些查询只为收集环境信息，失败属正常情况（变量名随版本/发行版不同），不应产生错误日志。
+	queryOne := func(sqlText string) (string, bool) {
+		var v sql.NullString
+		if err := sqlDB.QueryRow(sqlText).Scan(&v); err != nil || !v.Valid {
+			return "", false
+		}
+		return v.String, true
+	}
+	add := func(key, sqlText string) {
+		if v, ok := queryOne(sqlText); ok && v != "" {
+			fields = append(fields, utils.String(key, v))
+		}
+	}
+
+	switch db.Dialector.Name() {
+	case "sqlite":
+		add("db_version", "SELECT sqlite_version()")
+		add("encoding", "PRAGMA encoding")
+		add("journal_mode", "PRAGMA journal_mode")
+		add("synchronous", "PRAGMA synchronous")
+		add("busy_timeout_ms", "PRAGMA busy_timeout")
+		add("foreign_keys", "PRAGMA foreign_keys")
+	case "mysql":
+		// VERSION() 在 MySQL 与 MariaDB 上都可用；version_comment 用于区分发行版
+		add("db_version", "SELECT VERSION()")
+		add("db_vendor_comment", "SELECT @@version_comment")
+		add("character_set", "SELECT @@character_set_database")
+		add("collation", "SELECT @@collation_database")
+		add("sql_mode", "SELECT @@SESSION.sql_mode")
+		// 隔离级别变量名随版本/发行版不同：MySQL 5.7.20+ / 8.0 与 MariaDB 10.2.4+ 用
+		// transaction_isolation；更旧的 MySQL 与部分 MariaDB 版本仍只有 tx_isolation。
+		// 逐个尝试，避免在不支持的那一侧留下一条错误日志。
+		if v, ok := queryOne("SELECT @@transaction_isolation"); ok && v != "" {
+			fields = append(fields, utils.String("tx_isolation", v))
+		} else if v, ok := queryOne("SELECT @@tx_isolation"); ok && v != "" {
+			fields = append(fields, utils.String("tx_isolation", v))
+		}
+		add("lower_case_table_names", "SELECT @@lower_case_table_names")
+		add("max_allowed_packet", "SELECT @@max_allowed_packet")
+	case "postgres":
+		add("db_version", "SELECT version()")
+		add("server_encoding", "SELECT current_setting('server_encoding')")
+		add("lc_collate", "SELECT current_setting('lc_collate')")
+		add("timezone", "SELECT current_setting('TimeZone')")
+		add("tx_isolation", "SELECT current_setting('transaction_isolation')")
+		add("max_connections", "SELECT current_setting('max_connections')")
+	}
+
+	// 连接池实际生效值（SetMaxOpenConns 等之后才会反映真实上限）
+	stats := sqlDB.Stats()
+	fields = append(fields,
+		utils.Int("pool_open_conns", stats.OpenConnections),
+		utils.Int("pool_in_use", stats.InUse),
+		utils.Int("pool_idle", stats.Idle))
+	return fields
 }
 
 // defaultSQLiteDSN 返回默认 SQLite 数据文件路径（位于工作目录 data 子目录下）
