@@ -28,6 +28,8 @@ const (
 	indexMetaTokenIndexesV4 = "v4"
 	// v5：file_records 新增热门下载索引 (status,is_dir,download_count)
 	indexMetaTokenIndexesV5 = "v5"
+	// v6：file_records_public 新增哈希映射水位索引 (root_name,status,last_synced_at)
+	indexMetaTokenIndexesV6 = "v6"
 )
 
 // FileStatus 文件状态
@@ -209,9 +211,9 @@ var fileRecordIndexTables = []struct {
 // 索引命名格式：idx__{table}__{col1}_{col2}_...
 // 在 AutoMigrate 后调用，与 GORM 的自动索引创建解耦，避免 SQLite 索引名冲突。
 // 通过 appmeta 版本门控：索引定义未变化（token 一致）时整体跳过；
-// 修改索引定义时必须递增对应的版本号（当前为 indexMetaTokenIndexesV5）。
+// 修改索引定义时必须递增对应的版本号（当前为 indexMetaTokenIndexesV6）。
 func EnsureFileRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV5, func() error {
+	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV6, func() error {
 		// 单列索引
 		singleColIndexes := []string{
 			"full_path",
@@ -257,6 +259,11 @@ func EnsureFileRecordIndexes(db *gorm.DB) {
 		createIndexIfMissing(db, &FileRecordPublic{},
 			"idx__"+publicName+"__status_is_dir_download_count", false,
 			"status", "is_dir", "download_count")
+
+		// CLI 哈希映射缓存的水位：按根目录取 MAX(last_synced_at)，等值列在前可走索引右端直接取值。
+		createIndexIfMissing(db, &FileRecordPublic{},
+			"idx__"+publicName+"__root_name_status_last_synced_at", false,
+			"root_name", "status", "last_synced_at")
 
 		// 同一路径只允许一条 active 记录：并发"先查再建"的数据库级兜底。
 		// 条件用 status='active' 而不是 deleted_at IS NULL：历史状态为 deleted 的行（deleted_at 为空）

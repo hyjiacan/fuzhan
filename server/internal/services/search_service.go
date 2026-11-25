@@ -2,26 +2,62 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
+	"fuzhan/internal/search"
 	"fuzhan/internal/utils"
 )
 
-// SearchService 搜索服务（基于数据库索引表）
+// fileNameSearcher 文件名召回能力（*search.SearchIndex 实现；测试可注入桩）。
+type fileNameSearcher interface {
+	SearchFileIDs(ctx context.Context, keywords []string, limit int) ([]uint, error)
+}
+
+// SearchService 搜索服务（基于数据库索引表 + 文件名检索索引）
 type SearchService struct {
 	db *gorm.DB
+	// index 文件名检索索引（Bluge）。未开启 index.segmenter 时为 nil，
+	// 此时搜索退回数据库 LIKE 全量匹配。
+	index fileNameSearcher
+
+	// hashMu 保护 hashCache。加载期间持锁，使并发未命中只触发一次全量查询。
+	hashMu    sync.Mutex
+	hashCache map[string]*hashMapCacheEntry
+}
+
+// hashMapCacheTTL 哈希映射缓存的最长有效期：水位不变时也最多沿用 60s，
+// 用于覆盖不改变 last_synced_at 的变更（如哈希回填）。
+const hashMapCacheTTL = 60 * time.Second
+
+// hashMapCacheEntry 单个根目录的哈希映射缓存。
+type hashMapCacheEntry struct {
+	updatedAt time.Time
+	watermark string
+	data      map[string]string
 }
 
 // NewSearchService 创建搜索服务实例
 func NewSearchService(db *gorm.DB) *SearchService {
 	return &SearchService{db: db}
+}
+
+// SetSearchIndex 注入文件名检索索引；传 nil 表示关闭索引召回（搜索退回数据库 LIKE）。
+func (s *SearchService) SetSearchIndex(idx *search.SearchIndex) {
+	if idx == nil {
+		s.index = nil
+		return
+	}
+	s.index = idx
 }
 
 // GetPublicFileIDByPath 按路径反查公共文件索引记录 ID（active），用于下载记录
@@ -91,7 +127,7 @@ func (s *SearchService) SearchFiles(query string, rootDirs []appconfig.Directory
 		extFilter = strings.ToLower(parts[1])
 	}
 
-	utils.Info("开始数据库索引搜索",
+	utils.Info("开始文件搜索",
 		utils.String("query", query),
 		utils.Int("keywords", len(keywords)),
 		utils.Int("roots", len(rootNameSet)),
@@ -107,29 +143,93 @@ func (s *SearchService) SearchFiles(query string, rootDirs []appconfig.Directory
 		roots = append(roots, rn)
 	}
 
-	tx := s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
-		Where("status = 'active'")
-	if len(roots) > 0 {
-		tx = tx.Where("root_name IN ?", roots)
-	}
-	for _, kw := range keywords {
-		// 同时匹配文件名与备注，便于用备注内容检索文件
-		tx = tx.Where("(file_name LIKE ? OR notes LIKE ?)", "%"+kw+"%", "%"+kw+"%")
-	}
-	// 添加扩展名过滤条件
-	if extFilter != "" {
-		tx = tx.Where("file_name LIKE ?", "%."+extFilter)
+	// baseQuery 携带所有两路召回共用的过滤条件（活跃、根目录、扩展名）。
+	baseQuery := func() *gorm.DB {
+		tx := s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
+			Where("status = 'active'")
+		if len(roots) > 0 {
+			tx = tx.Where("root_name IN ?", roots)
+		}
+		if extFilter != "" {
+			tx = tx.Where("file_name LIKE ?", "%."+extFilter)
+		}
+		return tx
 	}
 
-	var records []models.FileRecordPublic
-	if err := tx.Order("id DESC").Limit(maxResults).Find(&records).Error; err != nil {
-		utils.Warn("数据库搜索查询失败", utils.Err(err))
-		return nil, fmt.Errorf("数据库搜索查询失败: %w", err)
+	var merged []models.FileRecordPublic
+	seen := make(map[uint]struct{}, maxResults)
+
+	if s.index == nil {
+		// 检索索引未开启：保持原「文件名 + 备注」单次 LIKE 查询作为兜底。
+		tx := baseQuery()
+		for _, kw := range keywords {
+			tx = tx.Where("(file_name LIKE ? OR notes LIKE ?)", "%"+kw+"%", "%"+kw+"%")
+		}
+		if err := tx.Order("id DESC").Limit(maxResults).Find(&merged).Error; err != nil {
+			utils.Warn("数据库搜索查询失败", utils.Err(err))
+			return nil, fmt.Errorf("数据库搜索查询失败: %w", err)
+		}
+		for _, r := range merged {
+			seen[r.ID] = struct{}{}
+		}
+	} else {
+		// 文件名召回：检索索引按相关度返回 ID，再回查数据库补齐展示字段并应用过滤条件。
+		nameIDs, idxErr := s.index.SearchFileIDs(ctx, keywords, maxResults)
+		if idxErr != nil {
+			utils.Warn("检索索引查询失败，文件名结果缺失", utils.Err(idxErr))
+		}
+		if len(nameIDs) > 0 {
+			var fetched []models.FileRecordPublic
+			if err := baseQuery().Where("id IN ?", nameIDs).Find(&fetched).Error; err != nil {
+				utils.Warn("按检索结果回查索引记录失败", utils.Err(err))
+			} else {
+				byID := make(map[uint]models.FileRecordPublic, len(fetched))
+				for _, rec := range fetched {
+					byID[rec.ID] = rec
+				}
+				// 保持 Bluge 的相关度顺序，丢弃已删除/换根/扩展名不符的记录
+				for _, id := range nameIDs {
+					rec, ok := byID[id]
+					if !ok {
+						continue
+					}
+					if _, dup := seen[id]; dup {
+						continue
+					}
+					seen[id] = struct{}{}
+					merged = append(merged, rec)
+				}
+			}
+		}
+
+		// 备注召回：只查 notes（文件名已由检索索引负责），按路径升序追加去重。
+		tx := baseQuery()
+		for _, kw := range keywords {
+			tx = tx.Where("notes LIKE ?", "%"+kw+"%")
+		}
+		var noteRecords []models.FileRecordPublic
+		if err := tx.Order("id DESC").Limit(maxResults).Find(&noteRecords).Error; err != nil {
+			utils.Warn("备注搜索查询失败", utils.Err(err))
+		} else {
+			sort.Slice(noteRecords, func(i, j int) bool {
+				return noteRecords[i].FullPath < noteRecords[j].FullPath
+			})
+			for _, rec := range noteRecords {
+				if len(merged) >= maxResults {
+					break
+				}
+				if _, dup := seen[rec.ID]; dup {
+					continue
+				}
+				seen[rec.ID] = struct{}{}
+				merged = append(merged, rec)
+			}
+		}
 	}
 
 	// 依赖条数：单次批量聚合，失败不影响搜索结果返回
-	ids := make([]uint, 0, len(records))
-	for _, record := range records {
+	ids := make([]uint, 0, len(merged))
+	for _, record := range merged {
 		ids = append(ids, record.ID)
 	}
 	depCounts, err := s.LoadDependencyCounts(ids)
@@ -137,8 +237,8 @@ func (s *SearchService) SearchFiles(query string, rootDirs []appconfig.Directory
 		utils.Warn("统计搜索结果依赖数量失败", utils.Err(err))
 	}
 
-	results := make([]appconfig.FileInfo, 0, len(records))
-	for _, record := range records {
+	results := make([]appconfig.FileInfo, 0, len(merged))
+	for _, record := range merged {
 		fileType := "file"
 		if record.IsDir {
 			fileType = "directory"
@@ -158,8 +258,9 @@ func (s *SearchService) SearchFiles(query string, rootDirs []appconfig.Directory
 		})
 	}
 
-	utils.Info("数据库索引搜索完成",
+	utils.Info("文件搜索完成",
 		utils.String("query", query),
+		utils.Bool("bluge", s.index != nil),
 		utils.Int("results", len(results)),
 		utils.String("duration", time.Since(startTime).String()))
 
@@ -248,8 +349,62 @@ func (s *SearchService) GetFileHashByPath(fullPath string) (string, error) {
 	return record.Xxh3Hash, nil
 }
 
-// LoadHashMap 加载指定根目录下所有文件的 xxh3 哈希映射（fullPath -> hash）
+// LoadHashMap 加载指定根目录下所有文件的 xxh3 哈希映射（fullPath -> hash）。
+//
+// 进程内按 root_name 缓存：水位（MAX(last_synced_at)）变化立即重载；水位不变时
+// 最多沿用 hashMapCacheTTL（60s），覆盖哈希回填、删除等不改变水位的变更。
+// 返回的 map 由缓存持有，调用方只读，不得修改。
 func (s *SearchService) LoadHashMap(rootName string) (map[string]string, error) {
+	if s.db == nil || rootName == "" {
+		return map[string]string{}, nil
+	}
+
+	s.hashMu.Lock()
+	defer s.hashMu.Unlock()
+
+	watermark, err := s.loadHashMapWatermark(rootName)
+	if err != nil {
+		// 水位查询失败不阻断主流程：退化为每次都全量加载
+		utils.Warn("查询哈希映射水位失败", utils.String("root", rootName), utils.Err(err))
+		return s.queryHashMap(rootName)
+	}
+	if entry := s.hashCache[rootName]; entry != nil &&
+		entry.watermark == watermark && utils.Now().Sub(entry.updatedAt) < hashMapCacheTTL {
+		return entry.data, nil
+	}
+
+	data, err := s.queryHashMap(rootName)
+	if err != nil {
+		return nil, err
+	}
+	if s.hashCache == nil {
+		s.hashCache = make(map[string]*hashMapCacheEntry)
+	}
+	s.hashCache[rootName] = &hashMapCacheEntry{
+		updatedAt: utils.Now(),
+		watermark: watermark,
+		data:      data,
+	}
+	return data, nil
+}
+
+// loadHashMapWatermark 返回根目录下活跃记录的最大同步时间（无记录时为空串）。
+// 该值随新增/变更文件推进，用作哈希映射缓存的水位。
+// 以字符串形式接收：各驱动的日期时间值统一由 sql 包渲染，避免跨库解析差异。
+func (s *SearchService) loadHashMapWatermark(rootName string) (string, error) {
+	var watermark sql.NullString
+	row := s.db.Model(&models.FileRecordPublic{}).
+		Select("MAX(last_synced_at)").
+		Where("root_name = ? AND status = ?", rootName, models.FileStatusActive).
+		Row()
+	if err := row.Scan(&watermark); err != nil {
+		return "", err
+	}
+	return watermark.String, nil
+}
+
+// queryHashMap 从数据库全量读取根目录下的路径 → 哈希映射。
+func (s *SearchService) queryHashMap(rootName string) (map[string]string, error) {
 	var records []struct {
 		FullPath string
 		Xxh3Hash string

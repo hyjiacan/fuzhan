@@ -362,10 +362,10 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	// 本地后端不注入时保持 rootNames 物理路径语义）
 	indexService.SetStorages(publicStorages)
 
-	// ===== 文件名检索索引（自动补全 / 拼写纠错）=====
+	// ===== 文件名检索索引（自动补全 / 拼写纠错 / 主搜索文件名召回）=====
 	// 数据存放于 <data>/search_index，用于 HomeView 搜索框的下拉联想与纠错。
 	// index.segmenter=off 时完全不加载分词词典、不打开索引（省约 130MB 堆内存），
-	// 主搜索仍走数据库 LIKE，建议/纠错/相关词自动关闭。
+	// 主搜索退回数据库 LIKE 匹配，建议/纠错/相关词自动关闭。
 	var idxSearch *search.SearchIndex
 	segmenterMode := cfg.Index.EffectiveIndexSegmenter()
 	if segmenterMode == appconfig.SegmenterOff {
@@ -386,6 +386,8 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 			idxSearch = idx
 		}
 	}
+	// 主搜索：文件名召回交给检索索引，备注仍由数据库 LIKE 补齐（索引未开启时全部走 LIKE）
+	searchService.SetSearchIndex(idxSearch)
 	// 文件名检索提示处理器（索引未打开时为 nil，搜索联想/纠错不可用）
 	suggestHandler := search.NewHandler(idxSearch)
 	// /lite 轻量版页面检索的推荐/纠错同样依赖检索索引

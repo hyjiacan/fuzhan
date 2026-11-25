@@ -278,6 +278,88 @@ func (s *SearchIndex) AllFileIDs() ([]int64, error) {
 	return ids, nil
 }
 
+// SearchFileIDs 按关键词从检索索引召回文件名匹配的文件记录 ID，按相关度降序返回。
+//
+// 语义：关键词之间为 AND（每个关键词都必须在文件名中命中）；单个关键词用片段分析器
+// 切分为「完整词 + 2~4 位片段」并以 AND 组合，因此 ASCII 词的中段片段也能召回；
+// 中文按 gse 完整词召回（不做字级片段，跨词边界的子串与单字符输入召回有限）。
+func (s *SearchIndex) SearchFileIDs(ctx context.Context, keywords []string, limit int) ([]uint, error) {
+	if s == nil || limit <= 0 || len(keywords) == 0 {
+		return nil, nil
+	}
+	s.rwMu.RLock()
+	writer := s.writer
+	seg := s.seg
+	s.rwMu.RUnlock()
+	if writer == nil {
+		return nil, nil
+	}
+
+	reader, err := writer.Reader()
+	if err != nil {
+		return nil, fmt.Errorf("打开读端失败: %w", err)
+	}
+	defer reader.Close()
+
+	analyzer := newNgramAnalyzer(seg)
+	bq := bluge.NewBooleanQuery()
+	clauses := 0
+	for _, kw := range keywords {
+		kw = strings.ToLower(strings.TrimSpace(kw))
+		if kw == "" {
+			continue
+		}
+		sub := bluge.NewBooleanQuery()
+		terms := 0
+		for _, tok := range analyzer.Analyze([]byte(kw)) {
+			term := string(tok.Term)
+			if term == "" {
+				continue
+			}
+			// 索引里长度 >4 的完整词只保证「作为整词出现」，直接要求它会漏掉中段子串
+			// （如 report 无法命中 reporting）；这类词改由 2~4 位片段组合表达。
+			if isASCIIWord(term) && len(term) > ngramMax {
+				continue
+			}
+			sub.AddMust(bluge.NewTermQuery(term).SetField(FieldFileNameNgram))
+			terms++
+		}
+		if terms == 0 {
+			continue
+		}
+		bq.AddMust(sub)
+		clauses++
+	}
+	if clauses == 0 {
+		return nil, nil
+	}
+
+	dmi, err := reader.Search(ctx, bluge.NewTopNSearch(limit, bq))
+	if err != nil {
+		return nil, fmt.Errorf("检索索引查询失败: %w", err)
+	}
+	ids := make([]uint, 0, limit)
+	for {
+		match, err := dmi.Next()
+		if err != nil {
+			return ids, fmt.Errorf("遍历检索结果失败: %w", err)
+		}
+		if match == nil {
+			break
+		}
+		_ = match.VisitStoredFields(func(fieldName string, value []byte) bool {
+			if fieldName == "_id" {
+				if id, perr := strconv.ParseUint(string(value), 10, 64); perr == nil && id > 0 {
+					ids = append(ids, uint(id))
+				}
+				return false
+			}
+			return true
+		})
+	}
+	return ids, nil
+}
+
 // suggestTerm 索引中一个关键词（去重后的 term）及其在全部文档中的出现次数。
 type suggestTerm struct {
 	term  string
