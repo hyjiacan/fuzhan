@@ -26,6 +26,8 @@ const (
 	indexMetaTokenIndexesV3 = "v3"
 	// v4：operation_records 新增关键词聚合索引 (action,search_word,created_at)
 	indexMetaTokenIndexesV4 = "v4"
+	// v5：file_records 新增热门下载索引 (status,is_dir,download_count)
+	indexMetaTokenIndexesV5 = "v5"
 )
 
 // FileStatus 文件状态
@@ -207,9 +209,9 @@ var fileRecordIndexTables = []struct {
 // 索引命名格式：idx__{table}__{col1}_{col2}_...
 // 在 AutoMigrate 后调用，与 GORM 的自动索引创建解耦，避免 SQLite 索引名冲突。
 // 通过 appmeta 版本门控：索引定义未变化（token 一致）时整体跳过；
-// 修改索引定义时必须递增 indexMetaTokenIndexesV2 对应的版本号。
+// 修改索引定义时必须递增对应的版本号（当前为 indexMetaTokenIndexesV5）。
 func EnsureFileRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV2, func() error {
+	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV5, func() error {
 		// 单列索引
 		singleColIndexes := []string{
 			"full_path",
@@ -248,6 +250,13 @@ func EnsureFileRecordIndexes(db *gorm.DB) {
 		// 私有表额外建 share_code 唯一索引（分享下载按码直接反查）。
 		// 空的 share_code（存量未迁移记录）在 SQLite 唯一索引下按 NULL 处理，多行互不冲突。
 		createIndexIfMissing(db, &FileRecordPrivate{}, "idx__"+FileRecordPrivate{}.TableName()+"__share_code", true, "share_code")
+
+		// 热门下载：公共表按「活跃 + 非目录 + 下载次数降序」取 Top-N。
+		// 等值列在前、排序列在后，可直接命中索引取前 N 行，避免全表扫描与 filesort。
+		publicName := FileRecordPublic{}.TableName()
+		createIndexIfMissing(db, &FileRecordPublic{},
+			"idx__"+publicName+"__status_is_dir_download_count", false,
+			"status", "is_dir", "download_count")
 
 		// 同一路径只允许一条 active 记录：并发"先查再建"的数据库级兜底。
 		// 条件用 status='active' 而不是 deleted_at IS NULL：历史状态为 deleted 的行（deleted_at 为空）

@@ -365,33 +365,31 @@ func TestMonitorHandler_Rankings_WithRecords(t *testing.T) {
 	}
 }
 
-// TestHotDownloads_OnlyPublicSuccessCounted 验证热门下载的统计口径：
-// 只统计公开来源、成功、且计入下载次数的新下载；私有/临时/失败/续传/预览一律不计；
-// 同一文件（按 file_record_id 身份）的 download 与 download-by-hash 合并计数（不按文件大小拆组）；
-// 展示信息以索引表当前值为准（改名后仍指向最新路径与备注）；已软删除的文件不再出现。
-func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
+// TestHotDownloads_UsesDownloadCount 验证热门下载直接读取索引表冗余列 download_count：
+// 只返回活跃、非目录且 download_count>0 的文件；软删除、已删除状态、0 次下载均不出现；
+// 展示信息（名称/路径/备注/大小/上传时间）取自索引表当前值，改名后仍指向最新路径。
+func TestHotDownloads_UsesDownloadCount(t *testing.T) {
 	db := getMonitorTestDB(t)
 	baseTime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	recA := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
-		FileName: "a.txt", FilePath: "/a.txt", RootName: "docs", FullPath: "/docs/a.txt",
-		FileSize: 100, Status: models.FileStatusActive, CreatedAt: baseTime,
-	}}
-	recB := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
-		FileName: "b.txt", FilePath: "/b.txt", RootName: "docs", FullPath: "/docs/b.txt",
-		FileSize: 300, Status: models.FileStatusActive, CreatedAt: baseTime,
-	}}
-	recGone := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
-		FileName: "gone.txt", FilePath: "/gone.txt", RootName: "docs", FullPath: "/docs/gone.txt",
-		FileSize: 400, Status: models.FileStatusActive, CreatedAt: baseTime,
-	}}
-	for _, r := range []*models.FileRecordPublic{&recA, &recB, &recGone} {
-		if err := db.Create(r).Error; err != nil {
+	mk := func(name string, count int64, status models.FileStatus, isDir bool) *models.FileRecordPublic {
+		rec := &models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
+			FileName: name, FilePath: "/" + name, RootName: "docs", FullPath: "/docs/" + name,
+			FileSize: 100, DownloadCount: count, IsDir: isDir, Status: status, CreatedAt: baseTime,
+		}}
+		if err := db.Create(rec).Error; err != nil {
 			t.Fatalf("创建索引记录失败: %v", err)
 		}
+		return rec
 	}
-	// 软删除的文件不应出现在热门列表中
-	if err := db.Delete(&recGone).Error; err != nil {
+	recA := mk("a.txt", 3, models.FileStatusActive, false)
+	mk("b.txt", 2, models.FileStatusActive, false)
+	mk("c.txt", 1, models.FileStatusActive, false)
+	mk("zero.txt", 0, models.FileStatusActive, false)            // 0 次下载不进榜
+	mk("dir", 5, models.FileStatusActive, true)                  // 目录不进榜
+	mk("deleted.txt", 6, models.FileStatusDeleted, false)        // 已删除状态不进榜
+	recGone := mk("gone.txt", 4, models.FileStatusActive, false) // 软删除不进榜
+	if err := db.Delete(recGone).Error; err != nil {
 		t.Fatalf("软删除索引记录失败: %v", err)
 	}
 	// 移动/重命名 + 覆盖上传后，索引表记录的是当前路径、备注与大小
@@ -402,85 +400,24 @@ func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
 		t.Fatalf("更新索引记录失败: %v", err)
 	}
 
-	now := utils.Now()
-	ops := []models.OperationRecord{
-		// A：3 次成功新下载（含 1 次按哈希下载，且 file_size 与索引表不一致，验证不按大小拆组）
-		{Action: "download", FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 1, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		{Action: "download", FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 1, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		{Action: "download-by-hash", FileName: "a.txt", FilePath: "/", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 1, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		// A：断点续传/分段延续（不计入下载次数）
-		{Action: "download", FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 1, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 0, CreatedAt: now},
-		// A：失败下载
-		{Action: "download", FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 0, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusFailed, FailReason: "文件不存在", DlCounted: 0, CreatedAt: now},
-		// A：预览
-		{Action: "preview", FileName: "a.txt", FilePath: "/a.txt", FullPath: "/docs/a.txt", RootName: "docs", FileSize: 1, FileRecordID: recA.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, CreatedAt: now},
-		// B：2 次成功新下载
-		{Action: "download", FileName: "b.txt", FilePath: "/b.txt", FullPath: "/docs/b.txt", RootName: "docs", FileSize: 300, FileRecordID: recB.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		{Action: "download", FileName: "b.txt", FilePath: "/b.txt", FullPath: "/docs/b.txt", RootName: "docs", FileSize: 300, FileRecordID: recB.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		// 私有/临时下载：评分口径只统计公共来源
-		{Action: "download", FileName: "p.txt", FilePath: "/p.txt", FullPath: "/private/u1/p.txt", RootName: "private", FileSize: 1, SourceType: models.SourceTypePrivate, UploadType: models.TargetTypePrivate, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		{Action: "download", FileName: "t.txt", FilePath: "/t.txt", FullPath: "/temp/t.txt", RootName: "temp", FileSize: 1, SourceType: models.SourceTypeTemp, UploadType: models.TargetTypeTemp, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		// 已删除文件
-		{Action: "download", FileName: "gone.txt", FilePath: "/gone.txt", FullPath: "/docs/gone.txt", RootName: "docs", FileSize: 400, FileRecordID: recGone.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		// 历史记录（未关联 file_record_id）：回退按完整路径关联索引表
-		{Action: "download", FileName: "c.txt", FilePath: "/c.txt", FullPath: "/docs/c.txt", RootName: "docs", FileSize: 500, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-	}
-	for i := range ops {
-		if err := db.Create(&ops[i]).Error; err != nil {
-			t.Fatalf("创建操作记录失败: %v", err)
-		}
-	}
-	recC := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
-		FileName: "c.txt", FilePath: "/c.txt", RootName: "docs", FullPath: "/docs/c.txt",
-		FileSize: 500, Status: models.FileStatusActive, CreatedAt: baseTime,
-	}}
-	if err := db.Create(&recC).Error; err != nil {
-		t.Fatalf("创建索引记录失败: %v", err)
-	}
-
-	// D：覆盖老版本升级后的历史记录——file_record_id 列由 AutoMigrate 追加，存量行取值为 NULL。
-	// 这类记录既不属于 >0 分支也不属于 =0 分支，必须与索引记录的其他下载记录合并为同一条。
-	recD := models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
-		FileName: "d.txt", FilePath: "/d.txt", RootName: "docs", FullPath: "/docs/d.txt",
-		FileSize: 600, Status: models.FileStatusActive, CreatedAt: baseTime,
-	}}
-	if err := db.Create(&recD).Error; err != nil {
-		t.Fatalf("创建索引记录失败: %v", err)
-	}
-	dOps := []*models.OperationRecord{
-		{Action: "download", FileName: "d.txt", FilePath: "/d.txt", FullPath: "/docs/d.txt", RootName: "docs", FileSize: 600, FileRecordID: recD.ID, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-		{Action: "download", FileName: "d.txt", FilePath: "/d.txt", FullPath: "/docs/d.txt", RootName: "docs", FileSize: 600, SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now},
-	}
-	for i := range dOps {
-		if err := db.Create(dOps[i]).Error; err != nil {
-			t.Fatalf("创建操作记录失败: %v", err)
-		}
-	}
-	if err := db.Model(&models.OperationRecord{}).Where("id = ?", dOps[1].ID).
-		UpdateColumn("file_record_id", nil).Error; err != nil {
-		t.Fatalf("置空历史记录的身份失败: %v", err)
-	}
-	// 启动流程会回填 NULL/0 的身份（bootstrap 中调用），热门统计依赖回填后的身份归并
-	services.BackfillFileRecordIDs(db)
-
 	svc := services.NewMonitorService(repositories.NewRecordRepository(db), db)
 	res, err := svc.GetHotDownloads(context.Background(), 1, 20)
 	if err != nil {
 		t.Fatalf("获取热门下载失败: %v", err)
 	}
-	if res.Total != 4 {
-		t.Errorf("期望 4 个热门文件，实际 %d", res.Total)
+	if res.Total != 3 {
+		t.Errorf("期望 3 个热门文件（0 次/目录/已删除/软删除均不计），实际 %d", res.Total)
 	}
-	if len(res.Records) != 4 {
-		t.Fatalf("期望 4 条记录，实际 %d", len(res.Records))
+	if len(res.Records) != 3 {
+		t.Fatalf("期望 3 条记录，实际 %d", len(res.Records))
 	}
 
 	a := res.Records[0]
 	if a.FullPath != "/docs/a-renamed.txt" || a.FileName != "a-renamed.txt" {
-		t.Errorf("应按索引表回填当前路径，实际 %s / %s", a.FullPath, a.FileName)
+		t.Errorf("应按索引表当前值展示，实际 %s / %s", a.FullPath, a.FileName)
 	}
 	if a.Count != 3 {
-		t.Errorf("A 期望 3 次下载（含 download-by-hash），实际 %d", a.Count)
+		t.Errorf("A 期望 3 次下载，实际 %d", a.Count)
 	}
 	if a.Notes != "备注A" {
 		t.Errorf("A 期望备注 备注A，实际 %q", a.Notes)
@@ -494,22 +431,19 @@ func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
 	if res.Records[1].FullPath != "/docs/b.txt" || res.Records[1].Count != 2 {
 		t.Errorf("B 期望 /docs/b.txt 2 次，实际 %s %d", res.Records[1].FullPath, res.Records[1].Count)
 	}
-	if res.Records[2].FullPath != "/docs/d.txt" || res.Records[2].Count != 2 {
-		t.Errorf("D 期望 /docs/d.txt 2 次（含 file_record_id 为 NULL 的历史记录），实际 %s %d", res.Records[2].FullPath, res.Records[2].Count)
-	}
-	if res.Records[3].FullPath != "/docs/c.txt" || res.Records[3].Count != 1 {
-		t.Errorf("C 期望 /docs/c.txt 1 次，实际 %s %d", res.Records[3].FullPath, res.Records[3].Count)
+	if res.Records[2].FullPath != "/docs/c.txt" || res.Records[2].Count != 1 {
+		t.Errorf("C 期望 /docs/c.txt 1 次，实际 %s %d", res.Records[2].FullPath, res.Records[2].Count)
 	}
 
-	// 分页按 count 降序稳定推进：不重复、不漏项
+	// 分页按 download_count 降序 + id 升序稳定推进：不重复、不漏项
 	seen := make(map[string]bool)
-	for page := 1; page <= 4; page++ {
+	for page := 1; page <= 3; page++ {
 		pr, err := svc.GetHotDownloads(context.Background(), page, 1)
 		if err != nil {
 			t.Fatalf("分页查询失败: %v", err)
 		}
-		if pr.Total != 4 {
-			t.Errorf("第 %d 页总数期望 4，实际 %d", page, pr.Total)
+		if pr.Total != 3 {
+			t.Errorf("第 %d 页总数期望 3，实际 %d", page, pr.Total)
 		}
 		if len(pr.Records) != 1 {
 			t.Fatalf("第 %d 页期望 1 条，实际 %d", page, len(pr.Records))
@@ -519,34 +453,23 @@ func TestHotDownloads_OnlyPublicSuccessCounted(t *testing.T) {
 		}
 		seen[pr.Records[0].FullPath] = true
 	}
-	if len(seen) != 4 {
-		t.Errorf("分页应覆盖 4 个文件，实际 %d", len(seen))
+	if len(seen) != 3 {
+		t.Errorf("分页应覆盖 3 个文件，实际 %d", len(seen))
 	}
 }
 
 // TestHotDownloads_EqualCountStableOrder 验证下载次数相同时的分页稳定性：
-// 次序由文件身份决定，跨页不会重复或漏项。
+// 次序按 id 升序决定，跨页不会重复或漏项。
 func TestHotDownloads_EqualCountStableOrder(t *testing.T) {
 	db := getMonitorTestDB(t)
 
 	recs := []models.FileRecordPublic{
-		{FileRecordBase: models.FileRecordBase{FileName: "x.txt", FilePath: "/x.txt", RootName: "r", FullPath: "/r/x.txt", FileSize: 1, Status: models.FileStatusActive}},
-		{FileRecordBase: models.FileRecordBase{FileName: "y.txt", FilePath: "/y.txt", RootName: "r", FullPath: "/r/y.txt", FileSize: 1, Status: models.FileStatusActive}},
+		{FileRecordBase: models.FileRecordBase{FileName: "x.txt", FilePath: "/x.txt", RootName: "r", FullPath: "/r/x.txt", FileSize: 1, DownloadCount: 1, Status: models.FileStatusActive}},
+		{FileRecordBase: models.FileRecordBase{FileName: "y.txt", FilePath: "/y.txt", RootName: "r", FullPath: "/r/y.txt", FileSize: 1, DownloadCount: 1, Status: models.FileStatusActive}},
 	}
 	for i := range recs {
 		if err := db.Create(&recs[i]).Error; err != nil {
 			t.Fatalf("创建索引记录失败: %v", err)
-		}
-	}
-	now := utils.Now()
-	for _, r := range recs {
-		op := models.OperationRecord{
-			Action: "download", FileName: r.FileName, FilePath: r.FilePath, FullPath: r.FullPath,
-			RootName: r.RootName, FileSize: r.FileSize, FileRecordID: r.ID,
-			SourceType: models.SourceTypePublic, Status: models.RecordStatusSuccess, DlCounted: 1, CreatedAt: now,
-		}
-		if err := db.Create(&op).Error; err != nil {
-			t.Fatalf("创建操作记录失败: %v", err)
 		}
 	}
 

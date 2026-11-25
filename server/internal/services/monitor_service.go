@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -137,118 +136,37 @@ func NewMonitorService(recordRepo repositories.AuditStore, db *gorm.DB) *Monitor
 
 // GetHotDownloads 获取热门下载文件
 //
-// 统计口径与「文件下载次数」「行为分析」保持一致，全部基于写时物化的下载签名列：
-//   - dl_event=1：仅公开来源的下载事件（download / download-by-hash），私有、临时下载一律不计；
-//   - dl_ok=1：仅成功下载，失败/异常记录不计入热度；
-//   - dl_counted=1：仅计一次新下载（排除断点续传/分段延续），与 file_records_public.download_count 同口径。
-//
-// 分组按文件身份（已关联的用 file_record_id，历史无关联记录回退完整路径），
-// 避免覆盖上传导致同一文件按大小拆成多行；展示信息（名称/路径/备注/上传时间）
-// 以索引表为权威来源按身份回填，保证移动/重命名后仍指向当前路径。
+// 直接读取索引表冗余列 file_records_public.download_count，与 operation_records 的规模解耦：
+// 该列由下载入口在每次「新下载」时递增（公开来源、成功、非断点续传/分段延续），
+// 与行为分析的 dl_counted=1 计数口径一致，因此榜单不再需要按记录做两遍全量聚合。
+// 仅返回活跃、非目录且下载次数 > 0 的文件；历史无关联记录（file_record_id=0）不再计入，
+// 榜单只反映已建立索引身份的文件（口径变更见上游方案 §9 实施记录）。
+// 排序按 download_count 降序、id 升序，保证分页稳定（不重复、不漏项）。
 func (s *MonitorService) GetHotDownloads(ctx context.Context, page, pageSize int) (*HotDownloadResult, error) {
-	type hotRow struct {
-		// 聚合列 MAX() 在 MySQL/PostgreSQL 下返回 int64，统一用 int64 接收，
-		// 避免各驱动把无符号列扫进 uint 时的差异。
-		FileRecordID int64
-		FileName     string
-		FilePath     string
-		FullPath     string
-		RootName     string
-		FileSize     int64
-		Count        int64
-	}
-
-	const hotCond = "dl_event = 1 AND dl_ok = 1 AND dl_counted = 1"
-	// 分组键：拼接统一用 CONCAT（SQLite / MySQL / PostgreSQL 通用），
-	// 不用 `||`（MySQL 会按逻辑 OR 解析）。
-	groupKey := `(CASE WHEN file_record_id > 0
-		THEN CONCAT('f', file_record_id)
-		ELSE CONCAT('p', COALESCE(full_path, ''))
-		END)`
-
 	base := func() *gorm.DB {
-		return repositories.ApplyExistingFileFilter(
-			s.db.WithContext(ctx).Model(&models.OperationRecord{}).Where(hotCond),
-		)
+		return s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
+			Where("status = ? AND is_dir = ? AND download_count > 0", models.FileStatusActive, false)
 	}
 
-	// 统计总分组数
 	var total int64
-	if err := s.db.WithContext(ctx).Table("(?) AS grouped", base().Select("1").Group(groupKey)).Count(&total).Error; err != nil {
+	if err := base().Count(&total).Error; err != nil {
 		return nil, err
 	}
 
-	// 分页查询；count 相同则按身份排序，保证 LIMIT/OFFSET 跨页稳定（不重复、不漏项）
-	var rows []hotRow
+	var records []models.FileRecordPublic
 	offset := (page - 1) * pageSize
 	if err := base().
-		Select("COALESCE(MAX(file_record_id), 0) AS file_record_id, MAX(file_name) AS file_name, " +
-			"MAX(file_path) AS file_path, MAX(full_path) AS full_path, MAX(root_name) AS root_name, " +
-			"MAX(file_size) AS file_size, COUNT(*) AS count").
-		Group(groupKey).
-		Order("COUNT(*) DESC").
-		Order(groupKey + " ASC").
+		Order("download_count DESC").
+		Order("id ASC").
 		Limit(pageSize).Offset(offset).
-		Scan(&rows).Error; err != nil {
+		Find(&records).Error; err != nil {
 		return nil, err
 	}
 
-	result := make([]HotDownloadStat, 0, len(rows))
-	byID := make(map[uint]int, len(rows))
-	byPath := make(map[string]int, len(rows))
-	for _, r := range rows {
-		fullPath := r.FullPath
-		if fullPath == "" && r.RootName != "" {
-			fullPath = "/" + r.RootName + "/" + strings.TrimPrefix(r.FilePath, "/")
-		}
-		idx := len(result)
-		result = append(result, HotDownloadStat{
-			FileName: r.FileName,
-			FilePath: r.FilePath,
-			FullPath: fullPath,
-			RootName: r.RootName,
-			FileSize: r.FileSize,
-			Count:    int(r.Count),
-		})
-		if r.FileRecordID > 0 {
-			byID[uint(r.FileRecordID)] = idx
-		} else if fullPath != "" {
-			byPath[fullPath] = idx
-		}
+	result := make([]HotDownloadStat, 0, len(records))
+	for _, rec := range records {
+		result = append(result, hotStatFromRecord(rec, int(rec.DownloadCount)))
 	}
-
-	// 按索引记录 ID 回填（主路径：移动/重命名后仍指向当前路径）
-	if len(byID) > 0 {
-		ids := make([]uint, 0, len(byID))
-		for id := range byID {
-			ids = append(ids, id)
-		}
-		var fres []models.FileRecordPublic
-		if err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&fres).Error; err == nil {
-			for i := range fres {
-				if idx, ok := byID[fres[i].ID]; ok {
-					result[idx] = hotStatFromRecord(fres[i], result[idx].Count)
-				}
-			}
-		}
-	}
-
-	// 历史记录（未建立身份关联）回退按完整路径回填
-	if len(byPath) > 0 {
-		paths := make([]string, 0, len(byPath))
-		for p := range byPath {
-			paths = append(paths, p)
-		}
-		var fres []models.FileRecordPublic
-		if err := s.db.WithContext(ctx).Where("full_path IN ? AND status = ?", paths, models.FileStatusActive).Find(&fres).Error; err == nil {
-			for i := range fres {
-				if idx, ok := byPath[fres[i].FullPath]; ok {
-					result[idx] = hotStatFromRecord(fres[i], result[idx].Count)
-				}
-			}
-		}
-	}
-
 	return &HotDownloadResult{Records: result, Total: int(total), Page: page, PageSize: pageSize}, nil
 }
 
