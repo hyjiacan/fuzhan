@@ -122,8 +122,6 @@ func (s *SearchIndex) RebuildFromDB(db *gorm.DB) error {
 	}
 	s.writer = nw
 	s.dir = newDir
-	// 数据集合已整体更换，词表缓存整表失效，下次读重建。
-	s.resetTermCache()
 	s.rwMu.Unlock()
 
 	// 锁外清理被替换下来的旧目录
@@ -142,15 +140,6 @@ func (s *SearchIndex) RebuildFromDB(db *gorm.DB) error {
 		}
 	}
 	return nil
-}
-
-// resetTermCache 使词表缓存彻底失效（须已持有 rwMu）。
-func (s *SearchIndex) resetTermCache() {
-	s.termCacheMu.Lock()
-	s.lastWriteAt = 0
-	s.termCacheLoaded = false
-	s.termCacheTerms = nil
-	s.termCacheMu.Unlock()
 }
 
 // ReconcileIndex 将检索索引与索引表对齐（本质是两集合求差，而非全量重建）：

@@ -72,7 +72,6 @@ func TestAnalyzerFieldSeparation(t *testing.T) {
 func TestSuggestTermTableIsPureFullWords(t *testing.T) {
 	idx := newTestIndex(t)
 	defer idx.CloseWriter()
-	idx.suggestDebounceNs = 0 // 禁用节流，写入后下次读立即重建
 
 	for id, name := range map[int64]string{
 		1: "final report.pdf",
@@ -84,10 +83,7 @@ func TestSuggestTermTableIsPureFullWords(t *testing.T) {
 		}
 	}
 
-	terms, err := idx.enumSuggestTerms()
-	if err != nil {
-		t.Fatalf("enumSuggestTerms 失败: %v", err)
-	}
+	terms := collectAllTerms(t, idx)
 	set := make(map[string]struct{}, len(terms))
 	for _, x := range terms {
 		set[x.term] = struct{}{}

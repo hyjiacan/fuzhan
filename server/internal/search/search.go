@@ -6,7 +6,7 @@
 //
 // 分词策略（面向中英文混排文件名，采用双字段隔离）：
 //   - 完整词字段 file_name：中文语义单元（如"年度财务报表" → 年度/财务/报表）与英文/数字整词，
-//     开启 store 供回读文件名；它是建议与纠错词表的唯一枚举来源。
+//     开启 store 供回读文件名；它是建议与纠错词表的唯一枚举来源，按区间扫描词表。
 //   - 片段字段 file_name_ngram：在完整词基础上再补英文/数字的 N-gram（长度 2~4）片段，
 //     仅索引不 store，只服务需要子串/中段召回的查询。
 //   - 统一小写化：README / readme / Readme 等价
@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/blugelabs/bluge"
@@ -38,25 +37,19 @@ const (
 // writer 不支持并发写，因此所有写操作必须经 mu 串行化。
 //
 // 热替换隔离（rebuild 与查询解耦）：
-//   - rwMu 保护 writer 字段的生命周期。读（AutoComplete/SpellCheck/enumSuggestTerms/AllFileIDs）
+//   - rwMu 保护 writer 字段的生命周期。读（AutoComplete/SpellCheck/walkDictTerms/AllFileIDs）
 //     持有 rwMu.RLock（读共享），全量重建完成后的原子切换持有 rwMu.Lock（写独占）。
 //   - RebuildFromDB 在影子目录用独立 writer 全量重建，不触碰线上 writer，因此重建全程
 //     查询都命中旧索引（完整、一致、零阻塞）；最后一次性原子替换。
+//
+// 建议接口（SuggestKeywords/SuggestCorrectKeywords）不再维护全量词表缓存：
+// 它们按区间扫描完整词字段 FieldFileName 的词表，只枚举候选区间的词项。
 type SearchIndex struct {
 	writer *bluge.Writer
 	dir    string // 本索引的磁盘目录（用于计算影子重建目录）
 	seg    *segmenter
 	mu     sync.Mutex   // 串行化写操作
 	rwMu   sync.RWMutex // 保护 writer 字段生命周期：读共享 / 热替换写独占
-
-	// 词表缓存：建议接口（SuggestKeywords/SuggestCorrectKeywords）基于去重后的 term 词表工作，
-	// 直接每次枚举全词表开销大，这里在写入后节流（debounce）重建一次，后续读复用。
-	// 词表只从完整词字段 FieldFileName 枚举，天然不含 N-gram 碎片，无需再做子串清洗。
-	termCacheMu       sync.Mutex // 保护 termCacheTerms 及 lastWriteAt/loaded 的重建
-	lastWriteAt       int64      // 最近一次索引写入的 UnixNano 时间，用于节流判定
-	termCacheLoaded   bool
-	termCacheTerms    []suggestTerm
-	suggestDebounceNs int64 // 写后重建的节流窗口（纳秒），0=不节流
 }
 
 // OpenIndex 打开（或创建）位于 dir 的搜索索引，并加载 gse 分词词典。
@@ -73,10 +66,9 @@ func OpenIndex(dir, dict string) (*SearchIndex, error) {
 		return nil, err
 	}
 	return &SearchIndex{
-		writer:            writer,
-		dir:               dir,
-		seg:               seg,
-		suggestDebounceNs: int64(suggestRebuildDebounce), // 写后重建节流窗口
+		writer: writer,
+		dir:    dir,
+		seg:    seg,
 	}, nil
 }
 
@@ -167,7 +159,6 @@ func (s *SearchIndex) IndexFile(fileID int64, fileName string) error {
 	if err := s.writer.Update(bluge.Identifier(id), buildSearchDoc(id, fileName, s.seg)); err != nil {
 		return fmt.Errorf("写入索引失败: %w", err)
 	}
-	s.invalidateTermCache()
 	return nil
 }
 
@@ -193,7 +184,6 @@ func (s *SearchIndex) IndexBatch(entries []IndexEntry) error {
 	if err := writeEntries(s.writer, s.seg, entries); err != nil {
 		return err
 	}
-	s.invalidateTermCache()
 	return nil
 }
 
@@ -211,7 +201,6 @@ func (s *SearchIndex) Delete(fileID int64) error {
 	if err := s.writer.Delete(id); err != nil {
 		return fmt.Errorf("删除索引失败: %w", err)
 	}
-	s.invalidateTermCache()
 	return nil
 }
 
@@ -235,7 +224,6 @@ func (s *SearchIndex) DeleteBatch(fileIDs []int64) error {
 	if err := s.writer.Batch(b); err != nil {
 		return fmt.Errorf("批量删除索引失败: %w", err)
 	}
-	s.invalidateTermCache()
 	return nil
 }
 
@@ -296,109 +284,74 @@ type suggestTerm struct {
 	count uint64
 }
 
-// suggestRebuildDebounce 词表缓存写后重建的节流窗口：写入后若尚有后续写入或高频读，
-// 暂不重建，等待该窗口内无新写入且用户敲击有间隙时再重建，避免频繁全量枚举。
-var suggestRebuildDebounce = 500 * time.Millisecond
-
-// invalidateTermCache 标记词表缓存失效并记录写入时刻。写入索引后调用；
-// 实际重建由下次读在节流窗口过后执行。
-func (s *SearchIndex) invalidateTermCache() {
-	s.lastWriteAt = time.Now().UnixNano()
+// prefixRange 返回以 prefix 开头的词项字节区间 [start, end)。
+// prefix 为空时返回 nil, nil（不设边界，覆盖全词表）。
+// 上界取 prefix 末字节 +1 并截断尾部进位；全部字节均为 0xFF 时无上界。
+func prefixRange(prefix string) (start, end []byte) {
+	if prefix == "" {
+		return nil, nil
+	}
+	start = []byte(prefix)
+	end = append([]byte(nil), start...)
+	for i := len(end) - 1; i >= 0; i-- {
+		if end[i] < 0xFF {
+			end[i]++
+			return start, end[:i+1]
+		}
+	}
+	return start, nil
 }
 
-// enumSuggestTerms 返回去重后的建议词表（含频率），供建议接口复用。
-// 词表只从完整词字段 FieldFileName 枚举，天然不含 N-gram 碎片，无需再做子串清洗。
-// 带惰性+节流缓存：首读重建一次；写入后不立即重建，待节流窗口（suggestRebuildDebounce）
-// 过后再重建，窗口内的高频读直接复用旧缓存，避免每次键入都枚举全词表。
-// termCacheMu 互斥串行化所有读与重建，保证同一时刻仅一个 goroutine 枚举词表。
-func (s *SearchIndex) enumSuggestTerms() ([]suggestTerm, error) {
-	// RLock 与热替换互斥：重建期间词表缓存不被替换，保证缓存数据与当前 writer 一致。
+// walkDictTerms 在完整词字段的 [start, end) 区间内枚举词项（nil 表示不设边界）。
+// 回调返回 false 时提前结束。所有错误文案沿用现有中文表述。
+func (s *SearchIndex) walkDictTerms(start, end []byte, fn func(term string, count uint64) bool) error {
 	s.rwMu.RLock()
 	defer s.rwMu.RUnlock()
 	if s.writer == nil {
-		return nil, nil
-	}
-	s.termCacheMu.Lock()
-	defer s.termCacheMu.Unlock()
-
-	// 缓存未失效且有结果，直接返回
-	if s.termCacheLoaded && s.lastWriteAt == 0 {
-		return s.termCacheTerms, nil
+		return nil
 	}
 
-	// 缓存曾有数据但刚写入（仍在节流窗口内）：复用旧缓存，不打断高频读
-	if s.termCacheLoaded && s.writeStillRecent() {
-		return s.termCacheTerms, nil
-	}
-
-	// 需要重建；CAS 抢到重建权才执行，其余并发调用复用旧缓存
-	if s.termCacheLoaded {
-		s.lastWriteAt = 0 // 允许后续本次重建被接住后再判定
-	}
-
-	raw, err := s.enumSuggestTermsUncached()
-	if err != nil {
-		return nil, err
-	}
-	// 词表来自完整词字段，已是纯完整词，直接作为缓存词表
-	s.termCacheTerms = raw
-	s.termCacheLoaded = true
-	s.lastWriteAt = 0
-	return s.termCacheTerms, nil
-}
-
-// writeStillRecent 判断最近一次写入是否仍在节流窗口内。（须持有 termCacheMu）
-func (s *SearchIndex) writeStillRecent() bool {
-	if s.suggestDebounceNs <= 0 || s.lastWriteAt == 0 {
-		return false
-	}
-	return time.Now().UnixNano()-s.lastWriteAt < s.suggestDebounceNs
-}
-
-// enumSuggestTermsUncached 实际枚举词表（无缓存）。
-// 只枚举完整词字段 FieldFileName：该字段不含 N-gram 片段，枚举结果即纯完整词词表。
-func (s *SearchIndex) enumSuggestTermsUncached() ([]suggestTerm, error) {
 	reader, err := s.writer.Reader()
 	if err != nil {
-		return nil, fmt.Errorf("打开读端失败: %w", err)
+		return fmt.Errorf("打开读端失败: %w", err)
 	}
 	defer reader.Close()
 
-	dict, err := reader.DictionaryIterator(FieldFileName, nil, nil, nil)
+	dict, err := reader.DictionaryIterator(FieldFileName, nil, start, end)
 	if err != nil {
-		return nil, fmt.Errorf("打开词表迭代器失败: %w", err)
+		return fmt.Errorf("打开词表迭代器失败: %w", err)
 	}
 	defer dict.Close()
 
-	var terms []suggestTerm
 	for {
 		entry, err := dict.Next()
 		if err != nil {
-			return nil, fmt.Errorf("遍历词表失败: %w", err)
+			return fmt.Errorf("遍历词表失败: %w", err)
 		}
 		if entry == nil {
-			break
+			return nil
 		}
-		terms = append(terms, suggestTerm{term: entry.Term(), count: entry.Count()})
+		if !fn(entry.Term(), entry.Count()) {
+			return nil
+		}
 	}
-	return terms, nil
 }
 
 // SuggestKeywords 自动补全关键词：返回以 prefix 开头的最常见关键词（term），而非完整文件名。
-// 基于词表枚举（只含完整词，无 N-gram 碎片），按出现频率排序；返回最多 limit 个。英文为小写，中文为语义词。
+// 只在前缀区间（[prefix, 上界)）内枚举词表，天然只含完整词、无 N-gram 碎片；
+// 按出现频率排序，返回最多 limit 个。英文为小写，中文为语义词。
 func (s *SearchIndex) SuggestKeywords(prefix string, limit int) ([]string, error) {
-	terms, err := s.enumSuggestTerms()
-	if err != nil {
+	want := strings.ToLower(strings.TrimSpace(prefix))
+	start, end := prefixRange(want)
+
+	var cand []suggestTerm
+	if err := s.walkDictTerms(start, end, func(term string, count uint64) bool {
+		cand = append(cand, suggestTerm{term: term, count: count})
+		return true
+	}); err != nil {
 		return nil, err
 	}
-
-	want := strings.ToLower(strings.TrimSpace(prefix))
-	var cand []suggestTerm
-	for _, t := range terms {
-		if strings.HasPrefix(t.term, want) {
-			cand = append(cand, t)
-		}
-	}
+	// 区间左闭右开已保证前缀语义，无需再逐个 HasPrefix 过滤
 	sort.SliceStable(cand, func(i, j int) bool { return cand[i].count > cand[j].count })
 
 	out := make([]string, 0, limit)
@@ -410,35 +363,32 @@ func (s *SearchIndex) SuggestKeywords(prefix string, limit int) ([]string, error
 
 // SuggestCorrectKeywords 拼写纠错关键词：在词表中做编辑距离模糊匹配（fuzziness=2、prefix_length=1），
 // 返回最相似的关键词，按（距离升序→频率降序）排序，最多 limit 个。
+// 只扫描首字节区间内的词项，避免全词表枚举。
 func (s *SearchIndex) SuggestCorrectKeywords(word string, limit int) ([]string, error) {
-	terms, err := s.enumSuggestTerms()
-	if err != nil {
-		return nil, err
-	}
 	want := strings.ToLower(strings.TrimSpace(word))
 	if want == "" {
 		return []string{}, nil
 	}
+	// 首字节区间与"首字符必须精确"的过滤完全等价
+	start, end := prefixRange(want[:1])
 
-	// 词表只含完整词，直接用于距离比较，无需再排除 N-gram 噪声。
-	firstChar := want[0]
 	type scored struct {
 		suggestTerm
 		dist int
 	}
 	var cand []scored
-	for _, t := range terms {
-		if len(t.term) == 0 || t.term[0] != firstChar {
-			continue
-		}
+	if err := s.walkDictTerms(start, end, func(term string, count uint64) bool {
 		// 编辑距离 <=2 必然要求长度差 <=2，先按长度剪枝，跳过注定不能命中的候选，省去较贵的 DP
-		if len(t.term) > len(want)+2 || len(t.term) < len(want)-2 {
-			continue
+		if len(term) > len(want)+2 || len(term) < len(want)-2 {
+			return true
 		}
-		d := editDistance(want, t.term)
+		d := editDistance(want, term)
 		if d <= 2 {
-			cand = append(cand, scored{suggestTerm: t, dist: d})
+			cand = append(cand, scored{suggestTerm: suggestTerm{term: term, count: count}, dist: d})
 		}
+		return true
+	}); err != nil {
+		return nil, err
 	}
 	sort.SliceStable(cand, func(i, j int) bool {
 		if cand[i].dist != cand[j].dist {
