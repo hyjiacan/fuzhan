@@ -797,30 +797,44 @@ func (s *AdminService) ListSessions(page, pageSize int) (*SessionListResult, err
 func (s *AdminService) CleanupSessions(sessionIDs []uint) (int, error) {
 	cleanedCount := 0
 	var errs []error
-	for _, sessionID := range sessionIDs {
-		var session models.UploadSession
-		if err := s.db.First(&session, sessionID).Error; err != nil {
+	// 按批查询与删除：单条语句只处理 cleanupBatchSize 个会话，避免逐条事务的写放大
+	for i := 0; i < len(sessionIDs); i += cleanupBatchSize {
+		end := i + cleanupBatchSize
+		if end > len(sessionIDs) {
+			end = len(sessionIDs)
+		}
+		batch := sessionIDs[i:end]
+
+		var sessions []models.UploadSession
+		if err := s.db.Where("id IN ?", batch).Find(&sessions).Error; err != nil {
+			errs = append(errs, fmt.Errorf("查询会话失败: %w", err))
+			continue
+		}
+		ids := make([]uint, 0, len(sessions))
+		for _, session := range sessions {
+			ids = append(ids, session.ID)
+			// 清理落盘的 uploadin 残留文件（按 targetType 推导真实路径）
+			if uploadingPath, perr := resolveUploadingPath(&session); perr == nil {
+				if rmErr := os.Remove(uploadingPath); rmErr != nil && !os.IsNotExist(rmErr) {
+					errs = append(errs, fmt.Errorf("删除上传中残留文件失败(session=%d): %w", session.ID, rmErr))
+				}
+			}
+		}
+		if len(ids) == 0 {
 			continue
 		}
 
-		// 清理落盘的 uploadin 残留文件（按 targetType 推导真实路径）
-		if uploadingPath, perr := resolveUploadingPath(&session); perr == nil {
-			if rmErr := os.Remove(uploadingPath); rmErr != nil && !os.IsNotExist(rmErr) {
-				errs = append(errs, fmt.Errorf("删除上传中残留文件失败(session=%d): %w", sessionID, rmErr))
-			}
-		}
-
 		// 删除分片记录
-		if err := s.db.Where("session_id = ?", sessionID).Delete(&models.UploadedChunk{}).Error; err != nil {
-			errs = append(errs, fmt.Errorf("删除分片记录失败(session=%d): %w", sessionID, err))
+		if err := s.db.Where("session_id IN ?", ids).Delete(&models.UploadedChunk{}).Error; err != nil {
+			errs = append(errs, fmt.Errorf("删除分片记录失败: %w", err))
 		}
 
 		// 删除会话记录
-		if err := s.db.Delete(&models.UploadSession{}, sessionID).Error; err != nil {
-			errs = append(errs, fmt.Errorf("删除会话记录失败(session=%d): %w", sessionID, err))
+		if err := s.db.Where("id IN ?", ids).Delete(&models.UploadSession{}).Error; err != nil {
+			errs = append(errs, fmt.Errorf("删除会话记录失败: %w", err))
 		}
 
-		cleanedCount++
+		cleanedCount += len(ids)
 	}
 
 	if len(errs) > 0 {

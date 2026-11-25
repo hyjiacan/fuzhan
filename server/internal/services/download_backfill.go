@@ -1,11 +1,40 @@
 package services
 
 import (
+	"time"
+
 	"gorm.io/gorm"
 
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 )
+
+// backfillBatchSize 回填时单批处理的主键区间跨度。
+// 单条 UPDATE 全表会长时间持有写锁，改为按主键区间分批并让出写锁。
+const backfillBatchSize = 5000
+
+// backfillByIDRange 按 id BETWEEN ? AND ? 分批执行回填 UPDATE，批间短暂让出写锁。
+// build 接收区间边界并返回 SQL 与参数（前两个参数必须是 start/end）。
+// 返回成功批次累计的影响行数；某批失败即停止并保留已完成部分（回填均幂等，可下次重试）。
+func backfillByIDRange(db *gorm.DB, table string, build func(start, end uint) (string, []interface{})) int64 {
+	var maxID uint
+	if err := db.Table(table).Select("COALESCE(MAX(id), 0)").Scan(&maxID).Error; err != nil {
+		utils.Warn("查询回填主键上限失败", utils.String("table", table), utils.Err(err))
+		return 0
+	}
+	var affected int64
+	for start := uint(0); start < maxID; start += backfillBatchSize {
+		stmt, args := build(start, start+backfillBatchSize)
+		result := db.Exec(stmt, args...)
+		if result.Error != nil {
+			utils.Warn("分批回填失败", utils.String("table", table), utils.Err(result.Error))
+			return affected
+		}
+		affected += result.RowsAffected
+		time.Sleep(10 * time.Millisecond)
+	}
+	return affected
+}
 
 // BackfillPublicDownloadCounts 从下载记录(operation_records)统计各公共文件的下载次数并回写到文件索引表。
 // 作为升级/启动时的一次性回填：仅处理 download_count 仍为 0 的记录，幂等且避免覆盖真实增量，
@@ -82,17 +111,17 @@ func BackfillDownloadCounted(db *gorm.DB) int64 {
 	if db == nil || !db.Migrator().HasTable(&models.OperationRecord{}) {
 		return 0
 	}
-	result := db.Exec(`UPDATE ` + models.OperationRecord{}.TableName() + `
-		SET dl_counted = 1
-		WHERE dl_event = 1 AND dl_ok = 1 AND dl_counted = 0 AND deleted_at IS NULL`)
-	if result.Error != nil {
-		utils.Warn("回填下载计数签名失败", utils.Err(result.Error))
-		return 0
+	table := models.OperationRecord{}.TableName()
+	result := backfillByIDRange(db, table, func(start, end uint) (string, []interface{}) {
+		return `UPDATE ` + table + `
+			SET dl_counted = 1
+			WHERE id BETWEEN ? AND ? AND dl_event = 1 AND dl_ok = 1 AND dl_counted = 0 AND deleted_at IS NULL`,
+			[]interface{}{start, end}
+	})
+	if result > 0 {
+		utils.Info("下载计数签名回填完成", utils.Int64("affected", result))
 	}
-	if result.RowsAffected > 0 {
-		utils.Info("下载计数签名回填完成", utils.Int64("affected", result.RowsAffected))
-	}
-	return result.RowsAffected
+	return result
 }
 
 // BackfillFileRecordIDs 回填历史操作记录的 file_record_id：按路径反查公共文件索引记录 ID。
@@ -163,17 +192,16 @@ func BackfillOperationRecordSource(db *gorm.DB) {
 	if !db.Migrator().HasTable(&models.OperationRecord{}) {
 		return
 	}
-	result := db.Exec(`UPDATE `+models.OperationRecord{}.TableName()+`
-		SET source_type = ?,
-		    source_id = COALESCE(file_record_id, 0)
-		WHERE action IN (?, ?) AND deleted_at IS NULL
-		  AND (source_type IS NULL OR source_type = '')`,
-		models.SourceTypePublic, "download", "download-by-hash")
-	if result.Error != nil {
-		utils.Warn("回填操作记录下载来源失败", utils.Err(result.Error))
-		return
-	}
-	utils.Info("操作记录下载来源回填完成", utils.Int64("affected", result.RowsAffected))
+	table := models.OperationRecord{}.TableName()
+	affected := backfillByIDRange(db, table, func(start, end uint) (string, []interface{}) {
+		return `UPDATE ` + table + `
+			SET source_type = ?,
+			    source_id = COALESCE(file_record_id, 0)
+			WHERE id BETWEEN ? AND ? AND action IN (?, ?) AND deleted_at IS NULL
+			  AND (source_type IS NULL OR source_type = '')`,
+			[]interface{}{models.SourceTypePublic, start, end, "download", "download-by-hash"}
+	})
+	utils.Info("操作记录下载来源回填完成", utils.Int64("affected", affected))
 }
 
 // BackfillDownloadSignature 为存量操作记录计算下载统计签名（dl_event/dl_ok），
@@ -186,17 +214,18 @@ func BackfillDownloadSignature(db *gorm.DB) {
 	if !db.Migrator().HasTable(&models.OperationRecord{}) {
 		return
 	}
-	result := db.Exec(`UPDATE ` + models.OperationRecord{}.TableName() + `
-		SET dl_event = CASE
-		      WHEN deleted_at IS NULL
-		       AND action IN ('download', 'download-by-hash')
-		       AND (source_type = 'public' OR source_type = '' OR source_type IS NULL)
-		      THEN 1 ELSE 0 END,
-		    dl_ok = CASE
-		      WHEN (status = 'success' OR status = '' OR status IS NULL) THEN 1 ELSE 0 END`)
-	if result.Error != nil {
-		utils.Warn("回填操作记录下载统计签名失败", utils.Err(result.Error))
-		return
-	}
-	utils.Info("操作记录下载统计签名回填完成", utils.Int64("affected", result.RowsAffected))
+	table := models.OperationRecord{}.TableName()
+	affected := backfillByIDRange(db, table, func(start, end uint) (string, []interface{}) {
+		return `UPDATE ` + table + `
+			SET dl_event = CASE
+			      WHEN deleted_at IS NULL
+			       AND action IN ('download', 'download-by-hash')
+			       AND (source_type = 'public' OR source_type = '' OR source_type IS NULL)
+			      THEN 1 ELSE 0 END,
+			    dl_ok = CASE
+			      WHEN (status = 'success' OR status = '' OR status IS NULL) THEN 1 ELSE 0 END
+			WHERE id BETWEEN ? AND ?`,
+			[]interface{}{start, end}
+	})
+	utils.Info("操作记录下载统计签名回填完成", utils.Int64("affected", affected))
 }

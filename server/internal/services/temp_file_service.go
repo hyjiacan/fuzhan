@@ -187,14 +187,27 @@ func (s *TempFileService) CleanupExpired() (int, error) {
 		return 0, fmt.Errorf("查询过期文件失败: %w", err)
 	}
 
+	// 物理文件逐个删除：单个失败不阻断整批
 	for _, f := range files {
 		if f.FilePath != "" {
 			if err := os.Remove(f.FilePath); err != nil {
 				utils.Warn("删除过期文件失败", utils.String("path", f.FilePath), utils.Err(err))
 			}
 		}
-		if err := s.db.Delete(&f).Error; err != nil {
-			utils.Error("删除过期记录失败", utils.Err(err))
+	}
+
+	// 数据库记录按批删除，避免逐条 DELETE 的写放大
+	for i := 0; i < len(files); i += cleanupBatchSize {
+		end := i + cleanupBatchSize
+		if end > len(files) {
+			end = len(files)
+		}
+		ids := make([]uint, 0, end-i)
+		for _, f := range files[i:end] {
+			ids = append(ids, f.ID)
+		}
+		if err := s.db.Where("id IN ?", ids).Delete(&models.TempFile{}).Error; err != nil {
+			utils.Error("批量删除过期记录失败", utils.Int("count", len(ids)), utils.Err(err))
 		}
 	}
 

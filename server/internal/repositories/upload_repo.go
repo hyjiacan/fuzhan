@@ -118,6 +118,22 @@ func (r *SessionRepository) UpdateStatus(id uint, status models.UploadStatus) er
 	return r.db.Model(&models.UploadSession{}).Where("id = ?", id).Update("status", status).Error
 }
 
+// UpdateStatusBatch 批量更新会话状态（清理过期会话时替代逐条更新）。
+func (r *SessionRepository) UpdateStatusBatch(ids []uint, status models.UploadStatus) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.Model(&models.UploadSession{}).Where("id IN ?", ids).Update("status", status).Error
+}
+
+// DeleteBatch 批量删除会话记录。
+func (r *SessionRepository) DeleteBatch(ids []uint) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.Where("id IN ?", ids).Delete(&models.UploadSession{}).Error
+}
+
 // RefreshExpiredAt 刷新会话过期时间（有交互则延期24小时）
 func (r *SessionRepository) RefreshExpiredAt(id uint) error {
 	newExpiredAt := utils.Now().Add(24 * time.Hour)
@@ -193,6 +209,14 @@ func (r *ChunkRepository) GetUploadedIndexes(sessionID uint) ([]int, error) {
 // DeleteBySessionID 删除会话的所有分片记录
 func (r *ChunkRepository) DeleteBySessionID(sessionID uint) error {
 	return r.db.Where("session_id = ?", sessionID).Delete(&models.UploadedChunk{}).Error
+}
+
+// DeleteBySessionIDs 批量删除多个会话的分片记录。
+func (r *ChunkRepository) DeleteBySessionIDs(sessionIDs []uint) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	return r.db.Where("session_id IN ?", sessionIDs).Delete(&models.UploadedChunk{}).Error
 }
 
 // RecordRepository 上传记录仓库
