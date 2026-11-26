@@ -6,8 +6,8 @@
         <p class="description">管理系统配置和参数调整</p>
       </div>
       <div class="header-right">
-        <div class="dirty-tip dirty-tip--chip" v-if="isDirty" @click="showChanges = true">
-          <span class="dot"></span>有未保存的更改（{{ changeList.length }} 项）
+        <div class="dirty-tip dirty-tip--chip" v-if="isDirty" @click="openChanges">
+          <span class="dot"></span>有未保存的更改（{{ dirtyKeys.length }} 个分组）
           <span class="dirty-link">查看更改</span>
         </div>
       </div>
@@ -45,7 +45,9 @@
           <el-button type="primary" @click="loadSettings">重新加载</el-button>
         </el-empty>
         <transition v-else name="panel-fade" mode="out-in">
-          <component :is="currentComponent" :key="activePanel" :settings="settings" />
+          <keep-alive>
+            <component :is="currentComponent" :key="activePanel" :settings="settings" />
+          </keep-alive>
         </transition>
       </div>
     </div>
@@ -56,8 +58,8 @@
           <template v-if="isDirty"><span class="dot warning"></span>当前有未保存的更改</template>
         </div>
         <div class="actions-btns">
-          <el-button :disabled="!settingsLoaded || !isDirty" @click="showChanges = true">
-            查看更改{{ changeList.length ? `（${changeList.length}）` : '' }}
+          <el-button :disabled="!settingsLoaded || !isDirty" @click="openChanges">
+            查看更改{{ dirtyKeys.length ? `（${dirtyKeys.length} 个分组）` : '' }}
           </el-button>
           <el-button :disabled="!settingsLoaded || !isDirty" @click="handleReset">重置</el-button>
           <el-button type="primary" :loading="saving" :disabled="!settingsLoaded || !isDirty" @click="saveSettings">
@@ -72,22 +74,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, shallowRef, computed, onMounted } from 'vue'
+import { ref, reactive, shallowRef, computed, defineAsyncComponent, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeRouteLeave } from 'vue-router'
 import { Setting, FolderOpened, Files, UploadFilled, Cpu, PictureRounded, Coin, Lock, Key, Expand, Fold } from '@element-plus/icons-vue'
 import { NumberUtils } from '@/utils'
 import { ConfigApi, SystemApi } from '@/api'
 import store from '@/store'
-import SettingsAppInfo from './settings/SettingsAppInfo.vue'
-import SettingsFilesQuota from './settings/SettingsFilesQuota.vue'
-import SettingsUploadConfig from './settings/SettingsUploadConfig.vue'
-import SettingsService from './settings/SettingsService.vue'
-import SettingsStorage from './settings/SettingsStorage.vue'
-import SettingsPreview from './settings/SettingsPreview.vue'
-import SettingsDatabase from './settings/SettingsDatabase.vue'
-import SettingsAccess from './settings/SettingsAccess.vue'
-import SettingsAuth from './settings/SettingsAuth.vue'
 import SettingsChangesDrawer from './settings/SettingsChangesDrawer.vue'
 import { diffSettings } from './settings/useSettingsDiff'
 import { formatToUnit } from './settings/useSettingsUtils'
@@ -172,6 +165,17 @@ const navGroups = [
   }
 ]
 
+// 分区组件异步加载：每个分区独立成 chunk，首屏只加载当前面板
+const SettingsAppInfo = defineAsyncComponent(() => import('./settings/SettingsAppInfo.vue'))
+const SettingsFilesQuota = defineAsyncComponent(() => import('./settings/SettingsFilesQuota.vue'))
+const SettingsUploadConfig = defineAsyncComponent(() => import('./settings/SettingsUploadConfig.vue'))
+const SettingsService = defineAsyncComponent(() => import('./settings/SettingsService.vue'))
+const SettingsStorage = defineAsyncComponent(() => import('./settings/SettingsStorage.vue'))
+const SettingsPreview = defineAsyncComponent(() => import('./settings/SettingsPreview.vue'))
+const SettingsDatabase = defineAsyncComponent(() => import('./settings/SettingsDatabase.vue'))
+const SettingsAccess = defineAsyncComponent(() => import('./settings/SettingsAccess.vue'))
+const SettingsAuth = defineAsyncComponent(() => import('./settings/SettingsAuth.vue'))
+
 const panelMap = {
   appInfo: SettingsAppInfo,
   filesQuota: SettingsFilesQuota,
@@ -186,26 +190,90 @@ const panelMap = {
 
 const currentComponent = computed(() => panelMap[activePanel.value])
 
-// 脏标记：以 settings 序列化快照为基准，判断是否存在未保存更改
-// 基线用 ref 而非普通变量，否则 markClean 更新基线时 isDirty 不会重算（保存后脏标记无法复位）
-const baselineSnapshot = ref('')
-// 直接序列化响应式对象：若用 toRaw 剥离代理，computed 无法收集字段依赖，isDirty 将永不响应变更。
-// 同时忽略以下划线开头的 UI 临时字段（如 Webhook 端点的 _headersRows），
-// 这些字段由设置面板初始化时写入，不代表用户更改，不能计入脏标记。
+// 脏标记：以 settings 各顶层节的基线快照为基准，判断是否存在未保存更改。
+// 基线在 markClean 时做一次深拷贝，脏判断逐字段做引用比较，不再每次击键 JSON.stringify 全量配置。
+const baseline = shallowRef(null)
+// 变更明细惰性计算：仅在打开变更抽屉时计算一次，避免逐键全量 diff
+const changeList = ref([])
+
+// 剔除以下划线开头的 UI 临时字段后序列化（仅用于建立分节基线与生成变更明细）
 const serialize = (v) => JSON.stringify(v, (key, value) => (key.startsWith('_') ? undefined : value))
-const isDirty = computed(() => baselineSnapshot.value !== '' && serialize(settings) !== baselineSnapshot.value)
-// 变更明细：逐字段对比当前 settings 与基线快照（同样剔除 `_` 前缀的 UI 临时字段）
-const changeList = computed(() => {
-  if (!isDirty.value || !baselineSnapshot.value) return []
-  try {
-    return diffSettings(JSON.parse(serialize(settings)), JSON.parse(baselineSnapshot.value))
-  } catch (e) {
-    console.error('生成设置变更明细失败', e)
-    return []
+
+// 深拷贝配置（同时剔除 `_` 前缀的 UI 临时字段），仅在 markClean 时执行一次
+const cloneSettings = (v) => {
+  if (Array.isArray(v)) return v.map(cloneSettings)
+  if (v && typeof v === 'object') {
+    const out = {}
+    for (const k of Object.keys(v)) {
+      if (k.startsWith('_')) continue
+      out[k] = cloneSettings(v[k])
+    }
+    return out
   }
+  return v
+}
+
+// 逐层比较当前值与基线值：标量直接用 !== 判断，数组/普通对象比较键集合与子值（递归），不做序列化
+const hasShallowChange = (cur, base) => {
+  if (Object.is(cur, base)) return false
+  if (Array.isArray(cur) || Array.isArray(base)) {
+    if (!Array.isArray(cur) || !Array.isArray(base) || cur.length !== base.length) return true
+    for (let i = 0; i < cur.length; i++) {
+      if (hasShallowChange(cur[i], base[i])) return true
+    }
+    return false
+  }
+  if (cur && base && typeof cur === 'object' && typeof base === 'object') {
+    const curKeys = Object.keys(cur).filter(k => !k.startsWith('_'))
+    const baseKeys = Object.keys(base).filter(k => !k.startsWith('_'))
+    if (curKeys.length !== baseKeys.length) return true
+    for (const k of curKeys) {
+      if (!Object.prototype.hasOwnProperty.call(base, k)) return true
+      if (hasShallowChange(cur[k], base[k])) return true
+    }
+    return false
+  }
+  return true
+}
+
+// 指定顶层节是否相对基线发生变化；基线尚未建立时视为无脏数据
+const sectionDirty = (key) => {
+  const base = baseline.value
+  if (!base) return false
+  if (!Object.prototype.hasOwnProperty.call(base, key)) return true
+  return hasShallowChange(settings[key], base[key])
+}
+// 脏分组 = 当前/基线两侧出现过的顶层节中发生变化者（覆盖新增与删除的节）
+const dirtyKeys = computed(() => {
+  const base = baseline.value
+  if (!base) return []
+  const keys = new Set([...Object.keys(settings), ...Object.keys(base)])
+  return [...keys].filter(k => !k.startsWith('_') && sectionDirty(k))
 })
+const isDirty = computed(() => dirtyKeys.value.length > 0)
+
+// 计算变更明细（惰性触发：打开变更抽屉 / 保存前）
+const computeChanges = () => {
+  if (baseline.value) {
+    try {
+      changeList.value = diffSettings(JSON.parse(serialize(settings)), JSON.parse(serialize(baseline.value)))
+    } catch (e) {
+      console.error('生成设置变更明细失败', e)
+      changeList.value = []
+    }
+  } else {
+    changeList.value = []
+  }
+}
+
+// 打开变更抽屉：先计算一次差异明细
+const openChanges = () => {
+  computeChanges()
+  showChanges.value = true
+}
+
 // 各顶层配置节的基线序列化值，供保存时增量 diff：仅提交发生变化的配置节
-let baselineSections = null
+const baselineSections = shallowRef(null)
 
 // 保存原始服务器/数据库配置用于变更检测与危险操作确认
 const originalServerConfig = ref(null)
@@ -603,11 +671,13 @@ const loadSettings = async () => {
   }
 }
 
-// 标记为已保存，建立新基线
+// 标记为已保存，建立新基线（此处一次性深拷贝，之后脏判断只做逐字段比较）
 const markClean = () => {
-  baselineSnapshot.value = serialize(settings)
-  baselineSections = {}
-  for (const k of Object.keys(settings)) baselineSections[k] = serialize(settings[k])
+  baseline.value = cloneSettings(settings)
+  const sections = {}
+  for (const k of Object.keys(settings)) sections[k] = serialize(settings[k])
+  baselineSections.value = sections
+  changeList.value = []
 }
 
 // configData 顶层节（后端 snake_case）-> 其来源的 settings 顶层节（前端内部 camelCase），
@@ -632,7 +702,7 @@ const SECTION_SOURCES = {
 }
 
 // 判定任一来源设置节是否相对基线变化；基线尚未建立时视为全量提交
-const sectionChanged = (keys) => !baselineSections || keys.some(k => baselineSections[k] !== serialize(settings[k]))
+const sectionChanged = (keys) => !baselineSections.value || keys.some(k => baselineSections.value[k] !== serialize(settings[k]))
 
 // 等待服务就绪后导航
 const pollServerHealth = (url, maxRetries, interval, onReady) => {
@@ -658,7 +728,7 @@ const pollServerHealth = (url, maxRetries, interval, onReady) => {
 // 危险操作二次确认：数据库驱动、存储后端等需重启生效的高风险变更
 const confirmCriticalChange = async () => {
   const dbChanged = settings.database.driver !== originalDatabaseDriver.value
-  const storageChanged = !!baselineSections && baselineSections.storageBackend !== serialize(settings.storageBackend)
+  const storageChanged = !!baselineSections.value && baselineSections.value.storageBackend !== serialize(settings.storageBackend)
   if (dbChanged || storageChanged) {
     const messages = []
     if (dbChanged) {
@@ -937,8 +1007,9 @@ const doSaveSettings = async () => {
   }
 }
 
-// 保存配置入口
+// 保存配置入口：保存前刷新一次变更明细（供抽屉内容保持最新）
 const saveSettings = () => {
+  computeChanges()
   doSaveSettings()
 }
 

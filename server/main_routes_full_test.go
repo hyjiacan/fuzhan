@@ -282,8 +282,9 @@ func TestCLIRedirectNoLoop(t *testing.T) {
 	}
 }
 
-// TestIsIEBrowser 验证 IE/Trident 判定，并排除 Edge（Chromium/旧版）与 curl 等非浏览器。
-func TestIsIEBrowser(t *testing.T) {
+// TestIsLegacyBrowser 验证老旧浏览器判定：IE/Trident、EdgeHTML、Android 4.x、极旧 UC/QQ 内核，
+// 并排除 Chromium Edge（Edg/）、现代 Android、现代 UC/QQ、curl 等非浏览器。
+func TestIsLegacyBrowser(t *testing.T) {
 	cases := []struct {
 		ua   string
 		want bool
@@ -292,18 +293,30 @@ func TestIsIEBrowser(t *testing.T) {
 		{"Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko", true},
 		{"Mozilla/5.0 (Windows NT 6.1; WOW64; Trident/7.0; rv:11.0) like Gecko", true},
 		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0", false},
-		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edge/18.10240", false},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edge/18.10240", true},
 		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", false},
 		{"curl/8.0.1", false},
 		{"wget/1.21", false},
 		{"", false},
 		{"some generic client", false},
+		// Android 4.x 系统 WebView 过旧 → 跳 lite；Android 10 放行
+		{"Mozilla/5.0 (Linux; Android 4.4.2; Nexus 5 Build/KOT49H) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/34.0.1847.114 Mobile Safari/537.36", true},
+		{"Mozilla/5.0 (Linux; Android 10; MI 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36", false},
+		// 极旧 UC（主版本 ≤ 11）→ 跳 lite；UC 13 放行
+		{"Mozilla/5.0 (Linux; U; Android 4.2.2; zh-CN; MI 2 Build/JDQ39) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 UCBrowser/11.0.0.1 U3/0.8.0 Mobile Safari/534.30", true},
+		{"Mozilla/5.0 (Linux; U; Android 10; zh-CN; MI 9 Build/QKQ1) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/78.0.3904.108 UCBrowser/13.4.0.1306 Mobile Safari/537.36", false},
+		// 旧 QQ 浏览器（主版本 ≤ 6）→ 跳 lite；QQ 10 放行
+		{"Mozilla/5.0 (Linux; U; Android 4.2.2; zh-cn; MI 2 Build/JDQ39) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/37.0.0.0 MQQBrowser/6.2 Mobile Safari/537.36", true},
+		{"Mozilla/5.0 (Linux; U; Android 10; zh-cn; MI 9 Build/QKQ1) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 MQQBrowser/10.1 Mobile Safari/537.36", false},
+		// 现代 Chrome / Safari 放行
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", false},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", false},
 	}
 	for _, c := range cases {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Header.Set("User-Agent", c.ua)
-		if got := isIEBrowser(req); got != c.want {
-			t.Errorf("isIEBrowser(%q) = %v, 期望 %v", c.ua, got, c.want)
+		if got := isLegacyBrowser(req); got != c.want {
+			t.Errorf("isLegacyBrowser(%q) = %v, 期望 %v", c.ua, got, c.want)
 		}
 	}
 }

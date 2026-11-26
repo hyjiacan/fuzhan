@@ -198,6 +198,8 @@ const totalChunks = ref(0);
 const startOffset = ref(0);
 const endOffset = ref(0);
 const totalSize = ref(0);
+// 分段请求序号：过期响应直接丢弃
+let chunkSeq = 0;
 
 // Icons
 const FileIcon = () =>
@@ -331,6 +333,8 @@ const formatOffset = (offset) => {
 
 // 加载预览内容
 const loadPreviewContent = async () => {
+  // 作废上一次文件遗留在途的分段请求
+  chunkSeq++;
   loading.value = true;
   errorMessage.value = "";
   textContent.value = "";
@@ -439,12 +443,15 @@ const loadDownloadBasedPreview = async () => {
 const loadChunk = async (chunkIndex) => {
   if (chunkIndex < 0 || chunkIndex >= totalChunks.value) return;
 
+  const seq = ++chunkSeq;
   loading.value = true;
   currentChunk.value = chunkIndex;
 
   try {
     const fullPath = props.file.path;
     const result = await FileApi.previewChunk(fullPath, chunkIndex);
+    // 过期分段响应直接丢弃
+    if (seq !== chunkSeq) return;
 
     if (result.success && result.data) {
       const data = result.data;
@@ -459,10 +466,11 @@ const loadChunk = async (chunkIndex) => {
       errorMessage.value = result.message || "加载分段失败";
     }
   } catch (e) {
+    if (seq !== chunkSeq) return;
     console.error("分段加载失败:", e);
     errorMessage.value = "网络错误，请检查连接后重试";
   } finally {
-    loading.value = false;
+    if (seq === chunkSeq) loading.value = false;
   }
 };
 
@@ -482,13 +490,21 @@ const downloadFile = () => {
   }
 };
 
-// 弹窗打开或文件变化时加载内容（关闭状态下不发起请求）
+// 弹窗打开或文件变化时加载内容（关闭状态下不发起请求）。
+// 只 watch 稳定标识原始值，避免备注/下载数变化等整行替换触发重复下载。
+const fileKey = computed(() => {
+  const f = props.file || {};
+  return f.path || f.code || f.name || f.filename || "";
+});
 watch(
-  [() => props.file, visible],
-  ([, open]) => {
-    if (open) loadPreviewContent();
+  [fileKey, visible],
+  ([key, open], oldVal) => {
+    if (!open) return;
+    // immediate 首次调用没有 oldVal
+    const [prevKey, prevOpen] = oldVal || [];
+    if (!prevOpen || key !== prevKey) loadPreviewContent();
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 );
 </script>
 

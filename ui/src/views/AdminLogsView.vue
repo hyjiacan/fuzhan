@@ -178,7 +178,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { AdminApi } from '@/api'
@@ -211,7 +211,9 @@ const loading = ref(false)
 const error = ref(null)
 
 // 已拉取的行缓冲（旧 → 新，最新在下）
-const lines = ref([])
+// 用 shallowRef：高频 SSE 追加时只触发一次依赖更新，避免整数组替换与逐项建立代理；
+// 结构变更后需显式 triggerRef(lines)（增删/清空处均已补齐）
+const lines = shallowRef([])
 // 增量游标（上次响应的 next_offset）
 const cursor = ref(null)
 const hasMoreOlder = ref(true)
@@ -254,21 +256,26 @@ let resizeObserver = null
 let sseCtrl = null
 let sseErrors = 0
 let streamRetryTimer = null
+// 滚动到底部的 rAF 句柄（用于同帧合并与卸载清理）
+let scrollRaf = null
 
 // ============ 计算属性 ============
-const displayLines = computed(() => {
-  const kw = keyword.value
-  return lines.value.filter((line) => {
-    if (!checkedLevels.value.includes(line.level)) return false
-    if (callerFilter.value && line.caller !== callerFilter.value) return false
-    if (kw) {
-      const hay1 = String(line.raw || '').toLowerCase()
-      const hay2 = String(line.message || '').toLowerCase()
-      if (hay1.indexOf(kw) < 0 && hay2.indexOf(kw) < 0) return false
-    }
-    return true
-  })
-})
+// 可见行（lines 的过滤子集，按 pos 升序）。改为 shallowRef 增量维护：
+// 追加/裁头时同步增删，只有过滤器变化时才全量重算，避免每帧对最多 2 万行做全量 filter。
+const displayLines = shallowRef([])
+
+// 全量重算过滤结果（仅在过滤器变化 / 清空等低频时调用）
+function rebuildDisplayLines() {
+  const out = []
+  for (const line of lines.value) {
+    if (passesClientFilter(line)) out.push(line)
+  }
+  displayLines.value = out
+  triggerRef(displayLines)
+}
+
+// 过滤器变化（用户主动操作，频率低）触发一次全量重算
+watch([keyword, checkedLevels, callerFilter], rebuildDisplayLines)
 
 const phantomHeight = computed(() => Math.max(displayLines.value.length, 1) * ROW_HEIGHT)
 
@@ -366,7 +373,18 @@ function errorTitleFor(err) {
 // ============ 缓冲维护 ============
 function trimBuffer() {
   const overflow = lines.value.length - MAX_BUFFER_LINES
-  if (overflow > 0) lines.value.splice(0, overflow)
+  if (overflow <= 0) return
+  // 记录被裁掉的最大 pos，同步剔除 displayLines 中对应项（它是有序过滤子集）
+  const cutPos = lines.value[overflow - 1].pos
+  lines.value.splice(0, overflow)
+  triggerRef(lines)
+  // displayLines 头部所有 pos <= cutPos 的项一并剔除
+  let drop = 0
+  while (drop < displayLines.value.length && displayLines.value[drop].pos <= cutPos) drop += 1
+  if (drop > 0) {
+    displayLines.value.splice(0, drop)
+    triggerRef(displayLines)
+  }
 }
 
 function passesClientFilter(line) {
@@ -394,15 +412,42 @@ function addLines(incoming, isPagedBack) {
     else append.push(line)
   }
   prepend.sort((a, b) => a.pos - b.pos)
-  if (prepend.length) lines.value = prepend.concat(lines.value)
-  if (append.length) lines.value = lines.value.concat(append)
+
+  let visAppend = null
+  if (prepend.length) {
+    // 分页加载是大批量且低频路径：超过 1000 条用整数组替换兜底，避免 unshift 参数上限
+    if (prepend.length > 1000) {
+      lines.value = prepend.concat(lines.value)
+      const vis = prepend.filter(passesClientFilter)
+      if (vis.length) displayLines.value = vis.concat(displayLines.value)
+    } else {
+      lines.value.unshift(...prepend)
+      const vis = prepend.filter(passesClientFilter)
+      if (vis.length) displayLines.value.unshift(...vis)
+    }
+    triggerRef(lines)
+    triggerRef(displayLines)
+  }
+
+  if (append.length) {
+    // 原地追加，避免整数组替换（SSE 高频路径）
+    lines.value.push(...append)
+    triggerRef(lines)
+    visAppend = append.filter(passesClientFilter)
+    if (visAppend.length) {
+      displayLines.value.push(...visAppend)
+      triggerRef(displayLines)
+    }
+  }
+
   trimBuffer()
 
   if (!isPagedBack) {
     if (following.value) {
-      nextTick(() => scrollToBottom())
-    } else if (append.length) {
-      pendingNew.value += append.filter(passesClientFilter).length
+      // rAF 内已延迟到下一帧，DOM 更新完成，无需 nextTick
+      scrollToBottom()
+    } else if (visAppend) {
+      pendingNew.value += visAppend.length
     }
   }
 }
@@ -431,6 +476,9 @@ async function handleMount() {
   loading.value = true
   error.value = null
   lines.value = []
+  displayLines.value = []
+  triggerRef(lines)
+  triggerRef(displayLines)
   cursor.value = null
   hasMoreOlder.value = true
   selectedUid.value = null
@@ -738,9 +786,14 @@ function onScroll() {
   }
 }
 
+// 滚动到底部：用 rAF 合并同一帧内的多次调用，避免每帧多次强制布局
 function scrollToBottom() {
-  const el = viewportRef.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (scrollRaf !== null) return
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = null
+    const el = viewportRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
 }
 
 function resumeFollowing() {
@@ -851,6 +904,10 @@ onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer)
   if (highlightTimer) clearTimeout(highlightTimer)
   if (resizeObserver) resizeObserver.disconnect()
+  if (scrollRaf !== null) {
+    cancelAnimationFrame(scrollRaf)
+    scrollRaf = null
+  }
 })
 </script>
 

@@ -265,6 +265,14 @@ export function setSetupRedirect(value) {
   shouldRedirectToSetup = value
 }
 
+// 首屏挂载后仍在进行的「登录态 + 完整运行时配置」补全任务。
+// 首屏为了尽早出骨架只等 /options 的最小配置就挂载，此时业务开关（私有存储等）
+// 与用户角色尚不可信；依赖它们的导航先 await 该任务，避免误判后误重定向。
+let bootRestorePromise = null
+export function setBootRestorePromise(promise) {
+  bootRestorePromise = promise
+}
+
 // 路由守卫（Vue Router 4 推荐返回式，不依赖 next 回调）
 router.beforeEach(async (to, from) => {
   // 未初始化时重定向到 setup
@@ -287,12 +295,24 @@ router.beforeEach(async (to, from) => {
     }
   }
 
-  const privateStorageEnabled = store?.state?.config?.privateStorageEnabled !== false
+  // 需要依据「完整配置」或「用户角色」做判断的导航，先等待首屏补全任务完成。
+  // 首屏只等 /options 挂载，此时 privateStorageEnabled 等业务开关仍是默认值 false，
+  // 直接判断会把 /user/files 深链误跳到 /files；同理 Cookie-only 登录场景下
+  // userRole 也尚未写入 localStorage，会导致管理员深链被误拦。
+  const isPrivateFilesPath = to.path === '/user/files' || to.path.startsWith('/user/files/')
+  const needRuntimeConfig = isPrivateFilesPath || to.meta.requiresAdmin === true
+  if (bootRestorePromise && needRuntimeConfig) {
+    try {
+      await bootRestorePromise
+    } catch (e) {
+      // 补全任务自身已吞掉异常，这里只是兜底
+    }
+  }
 
-  if (!privateStorageEnabled) {
+  if (store?.state?.config?.privateStorageEnabled === false) {
     // 私有存储未启用时，仅禁止访问「私有文件」子页，个人中心其余功能
     //（信息/存储配额/修改密码）不受私有存储开关影响，仍保持可用
-    if (to.path === '/user/files' || to.path.startsWith('/user/files/')) {
+    if (isPrivateFilesPath) {
       return { name: 'files' }
     }
   }

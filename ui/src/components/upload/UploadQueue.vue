@@ -7,7 +7,7 @@
     <div class="queue-list" style="max-height: 240px; overflow-y: auto;">
       <template v-for="(item, index) in items" :key="item.id">
         <div
-          :ref="el => { if (el) queueItemRefs[item.id] = el }"
+          :ref="getItemRefSetter(item.id)"
           class="queue-item"
         >
           <div class="queue-item-index" :title="'序号 ' + (index + 1)">{{ index + 1 }}</div>
@@ -209,6 +209,25 @@ const props = defineProps({
   }
 })
 const { items, pendingCount, queueItemRefs, handlers } = props
+
+// 按条目 id 缓存 ref 设置函数，避免每次渲染都生成新闭包（新闭包会导致 ref 反复解绑/重绑），
+// 并在元素卸载（el 为 null）时清理映射，防止 queueItemRefs 残留已删除项
+const itemRefSetters = new Map()
+const getItemRefSetter = (id) => {
+  let setter = itemRefSetters.get(id)
+  if (!setter) {
+    setter = (el) => {
+      if (el) {
+        queueItemRefs[id] = el
+      } else {
+        delete queueItemRefs[id]
+        itemRefSetters.delete(id)
+      }
+    }
+    itemRefSetters.set(id, setter)
+  }
+  return setter
+}
 
 // 内联编辑文件名状态（本组件内聚）
 const editingId = ref(null)

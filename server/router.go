@@ -123,8 +123,8 @@ func (rt *runCtx) newRouter() (*gin.Engine, *ftp.FTPHandler) {
 				rt.cliHandlers.HandleCli(c)
 				return
 			}
-			// IE 浏览器自动跳转到 /lite 轻量版页面
-			if redirectIEToLite(c) {
+			// 老旧浏览器自动跳转到 /lite 轻量版页面
+			if redirectLegacyToLite(c) {
 				return
 			}
 			c.File(filepath.Join(webDir, "index.html"))
@@ -144,8 +144,8 @@ func (rt *runCtx) newRouter() (*gin.Engine, *ftp.FTPHandler) {
 				rt.cliHandlers.HandleCli(c)
 				return
 			}
-			// IE 浏览器自动跳转到 /lite 轻量版页面
-			if redirectIEToLite(c) {
+			// 老旧浏览器自动跳转到 /lite 轻量版页面
+			if redirectLegacyToLite(c) {
 				return
 			}
 			data, err := webAssets.ReadFile("web/index.html")
@@ -184,8 +184,8 @@ func (rt *runCtx) newRouter() (*gin.Engine, *ftp.FTPHandler) {
 			return
 		}
 		// 其他路径返回 index.html（SPA fallback）
-		// IE 浏览器自动跳转到 /lite 轻量版页面
-		if redirectIEToLite(c) {
+		// 老旧浏览器自动跳转到 /lite 轻量版页面
+		if redirectLegacyToLite(c) {
 			return
 		}
 		c.File(filepath.Join(webDir, "index.html"))

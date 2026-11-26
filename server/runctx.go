@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"fuzhan/internal/admin"
@@ -113,17 +115,46 @@ func isCLIRequest(c *gin.Context) bool {
 	return strings.HasPrefix(ua, "curl") || strings.HasPrefix(ua, "wget")
 }
 
-// isIEBrowser 判断请求是否来自 IE/Trident 内核浏览器（排除 Edge/Edg）。
-func isIEBrowser(r *http.Request) bool {
+// ucBrowserVerRe / mqqBrowserVerRe 用于提取 UC 浏览器、QQ 浏览器内核的主版本号。
+var (
+	ucBrowserVerRe  = regexp.MustCompile(`ucbrowser/(\d+)`)
+	mqqBrowserVerRe = regexp.MustCompile(`mqqbrowser/(\d+)`)
+)
+
+// isLegacyBrowser 识别 IE/Trident、EdgeHTML、Android 4.x、极旧 UC/QQ 内核等
+// 无法运行现代 SPA 的浏览器，命中后由调用方跳转到 /lite 轻量版页面。
+// 仅作为快速通道，其余浏览器一律放行，交给前端多层能力判定。
+func isLegacyBrowser(r *http.Request) bool {
 	low := strings.ToLower(r.Header.Get("User-Agent"))
 	if low == "" {
 		return false
 	}
-	// 排除 Microsoft Edge（Chromium 内核 UA 含 edg/，旧版含 edge/）
-	if strings.Contains(low, "edg/") || strings.Contains(low, "edge/") {
-		return false
+	// IE/Trident 内核
+	if strings.Contains(low, "msie") || strings.Contains(low, "trident") {
+		return true
 	}
-	return strings.Contains(low, "msie") || strings.Contains(low, "trident")
+	// EdgeHTML 内核（旧 Edge 12~18）：UA 含 edge/，但需排除 Chromium Edge 的 edg/
+	if strings.Contains(low, "edge/") && !strings.Contains(low, "edg/") {
+		return true
+	}
+	// Android 4.x（UA 形如 Android 4.4.2），系统 WebView 过旧无法运行现代 SPA
+	if strings.Contains(low, "android 4.") {
+		return true
+	}
+	// 极旧 UC 浏览器：主版本 ≤ 11 对应 Android 4.x 时代内核，不保证 ES2020 支持；
+	// 提取不到主版本号时保守放行。
+	if m := ucBrowserVerRe.FindStringSubmatch(low); m != nil {
+		if v, err := strconv.Atoi(m[1]); err == nil && v <= 11 {
+			return true
+		}
+	}
+	// 旧 QQ 浏览器内核：主版本 ≤ 6 对应 Android 4.x 时代；提取不到版本号时保守放行。
+	if m := mqqBrowserVerRe.FindStringSubmatch(low); m != nil {
+		if v, err := strconv.Atoi(m[1]); err == nil && v <= 6 {
+			return true
+		}
+	}
+	return false
 }
 
 // cliScriptWhitelsList 判断请求是否为 CLI 安装/升级脚本（/cli/install.sh、/cli/fuzhan.sh）。
@@ -159,14 +190,15 @@ func loginGateWhiteList() []func(*gin.Context) bool {
 	}
 }
 
-// redirectIEToLite 当请求来自 IE 浏览器时 302 跳转到 /lite（老旧浏览器改用轻量版页面）。
+// redirectLegacyToLite 当请求来自老旧浏览器时 302 跳转到轻量版页面。
+// Location 携带 from=spa-compat&reason=ua，让前端与后端的归因口径统一。
 // 仅在 SPA 页面导航处（GET / 与 NoRoute fallback）调用；/lite、/assets、/download、API 等
 // 独立路由不会走到这里，因此不会造成循环重定向。返回是否已跳转。
-func redirectIEToLite(c *gin.Context) bool {
-	if !isIEBrowser(c.Request) {
+func redirectLegacyToLite(c *gin.Context) bool {
+	if !isLegacyBrowser(c.Request) {
 		return false
 	}
-	c.Redirect(http.StatusFound, "/lite")
+	c.Redirect(http.StatusFound, "/lite?from=spa-compat&reason=ua")
 	c.Abort()
 	return true
 }

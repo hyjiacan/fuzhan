@@ -181,7 +181,7 @@ user, utils, webdav, webhook
 
 集中持有：`db`、`cfg`、`validator`、`recordRepo`、`indexService`、`fileService`、`downloadService`、`searchService`、`authService`、`taskService`；全部 handler（file/cli/lite/config/auth/health/setup/upload/private/admin/security/notification/temp/index/dep/apiKey/openapi/suggest/recent/user/monitor/storageAlert/resource/preview/behaviorAnalytics）；`authMiddleware`、`rbacService`；Open API 的 cfg/limiter/IP 控制/统计；`storageAlertService`、`idxSearch`、`resourceCollector`、`ldapService`、`publicStorages map[string]storage.Storage`。
 
-同文件辅助函数：`isCLIRequest`（UA 前缀 curl/wget）、`isIEBrowser`、`cliScriptWhitelist`、`loginGateWhiteList`、`redirectIEToLite`、`webdavRecordingRepo`。
+同文件辅助函数：`isCLIRequest`（UA 前缀 curl/wget）、`isLegacyBrowser`（IE/Trident、EdgeHTML、Android 4.x、极旧 UC/QQ 内核）、`cliScriptWhitelist`、`loginGateWhiteList`、`redirectLegacyToLite`、`webdavRecordingRepo`。
 
 ---
 

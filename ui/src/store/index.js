@@ -251,6 +251,9 @@ const mutations = {
   }
 }
 
+// 搜索请求序号（searchFiles / adminSearchFiles 共用）：过期响应直接丢弃
+let searchSeq = 0
+
 // 异步操作方法
 const actions = {
   // 初始化应用
@@ -330,13 +333,15 @@ const actions = {
     }
 
     const startTime = Date.now()
+    const seq = ++searchSeq
 
     mutations.setLoading(true)
-    mutations.setFileList([])
+    // 新结果到达前保留旧列表，避免闪空白
     mutations.setSearchState(true, false, query)
 
     try {
       const result = await SearchApi.search(query)
+      if (seq !== searchSeq) return
 
       if (result.success && result.data) {
         mutations.setFileList(result.data)
@@ -346,10 +351,11 @@ const actions = {
         mutations.setSearchState(false, false, query)
       }
     } catch (error) {
+      if (seq !== searchSeq) return
       toast.error('搜索失败')
       mutations.setSearchState(false, false, query)
     } finally {
-      mutations.setLoading(false)
+      if (seq === searchSeq) mutations.setLoading(false)
     }
   },
 
@@ -361,13 +367,15 @@ const actions = {
     }
 
     const startTime = Date.now()
+    const seq = ++searchSeq
 
     mutations.setLoading(true)
-    mutations.setFileList([])
+    // 新结果到达前保留旧列表，避免闪空白
     mutations.setSearchState(true, false, query)
 
     try {
       const result = await AdminApi.search(query)
+      if (seq !== searchSeq) return
 
       if (result.success && result.data) {
         mutations.setFileList(result.data)
@@ -377,10 +385,11 @@ const actions = {
         mutations.setSearchState(false, false, query)
       }
     } catch (error) {
+      if (seq !== searchSeq) return
       toast.error('搜索失败')
       mutations.setSearchState(false, false, query)
     } finally {
-      mutations.setLoading(false)
+      if (seq === searchSeq) mutations.setLoading(false)
     }
   }
 }
