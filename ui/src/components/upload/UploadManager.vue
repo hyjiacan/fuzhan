@@ -282,7 +282,7 @@
                 :model-value="clipboardPreview.text"
                 :rows="8"
                 readonly
-                style="font-family: monospace; line-height: 1.6; font-size: 13px;"
+                class="mono-textarea"
               />
             </div>
             <!-- 其它文件预览 -->
@@ -322,7 +322,7 @@
             type="textarea"
             :rows="10"
             placeholder="在此输入文件内容..."
-            style="font-family: monospace; line-height: 1.6; font-size: 13px;"
+            class="mono-textarea"
           />
           <!-- 文本备注/依赖 -->
           <el-form-item label="备注:" style="margin-top: 12px;">
@@ -965,7 +965,7 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
           cursor: pointer;
 
           &:hover {
-            color: @primary-color;
+            color: var(--el-color-primary);
           }
         }
       }
@@ -976,7 +976,7 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
 
       .rename-error {
         font-size: 11px;
-        color: @error-color;
+        color: var(--el-color-danger);
         margin-top: 2px;
       }
 
@@ -1193,7 +1193,7 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
   }
 
   .url-item-error {
-    color: @error-color;
+    color: var(--el-color-danger);
   }
 
   .url-item-checksum {
@@ -1305,7 +1305,7 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
   color: @text-color-secondary;
 
   &:hover {
-    color: @primary-color;
+    color: var(--el-color-primary);
   }
 }
 
@@ -1314,6 +1314,12 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.upload-manager .mono-textarea {
+  font-family: monospace;
+  line-height: 1.6;
+  font-size: 13px;
 }
 
 // 底部提示/错误区：需能容纳超长文本（如含完整 URL 的网络错误），

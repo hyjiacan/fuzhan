@@ -112,12 +112,12 @@ const dbDrivers = [
   transition: border-color @transition-fast, background-color @transition-fast, box-shadow @transition-fast;
 
   &:hover {
-    border-color: @primary-accent;
+    border-color: var(--el-color-primary);
     background-color: var(--el-fill-color-light);
   }
 
   &.active {
-    border-color: @primary-color;
+    border-color: var(--el-color-primary);
     background-color: var(--el-color-primary-light-9);
     box-shadow: @shadow-sm;
   }

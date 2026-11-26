@@ -307,11 +307,11 @@ defineExpose({ validate: () => isValidCron(expression.value) })
 
   .cron-status {
     &.is-valid {
-      color: @success-color;
+      color: var(--el-color-success);
     }
 
     &.is-invalid {
-      color: @error-color;
+      color: var(--el-color-danger);
     }
   }
 }

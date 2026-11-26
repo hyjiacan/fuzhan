@@ -1096,11 +1096,11 @@ onMounted(() => {
       border-radius: 50%;
 
       &.ok {
-        background: @success-color;
+        background: var(--el-color-success);
       }
 
       &.warning {
-        background: @warning-color;
+        background: var(--el-color-warning);
       }
     }
   }

@@ -389,11 +389,11 @@ onUnmounted(() => {
     word-break: keep-all;
 
     &.completed {
-      color: @success-color;
+      color: var(--el-color-success);
     }
 
     &.failed {
-      color: @error-color;
+      color: var(--el-color-danger);
     }
   }
 
@@ -419,7 +419,7 @@ onUnmounted(() => {
   color: @text-color;
 
   &:hover {
-    color: @primary-color;
+    color: var(--el-color-primary);
   }
 }
 
@@ -430,7 +430,7 @@ onUnmounted(() => {
   padding: 8px 12px;
   background: @bg-color-secondary;
   border-radius: 4px;
-  border-left: 3px solid @primary-accent;
+  border-left: 3px solid var(--el-color-primary);
   margin-top: 8px;
 
   p {
@@ -446,7 +446,7 @@ onUnmounted(() => {
     padding: 1px 6px;
     border-radius: 3px;
     font-family: monospace;
-    color: @primary-color;
+    color: var(--el-color-primary);
   }
 }
 

@@ -1,17 +1,17 @@
 <template>
   <el-container class="admin-layout app-layout">
     <!-- Sidebar -->
-    <el-aside :width="collapsed ? '64px' : '200px'" class="layout-sider">
-      <div class="sider-header" @click="collapsed = !collapsed" :title="collapsed ? '展开侧边栏' : '折叠侧边栏'">
-        <span class="sider-brand-dot" :class="{ 'is-collapsed': collapsed }"></span>
+    <el-aside :width="siderWidth" class="layout-sider">
+      <div class="sider-header" @click="toggleCollapse" :title="menuCollapsed ? '展开侧边栏' : '折叠侧边栏'">
+        <span class="sider-brand-dot" :class="{ 'is-collapsed': menuCollapsed }"></span>
         <transition name="fade">
-          <span v-if="!collapsed" class="sider-title">系统管理</span>
+          <span v-if="!menuCollapsed" class="sider-title">系统管理</span>
         </transition>
-        <el-icon v-if="collapsed" :size="20"><Setting /></el-icon>
+        <el-icon v-if="menuCollapsed" :size="20"><Setting /></el-icon>
       </div>
 
       <el-menu
-        :collapse="collapsed"
+        :collapse="menuCollapsed"
         :collapse-transition="false"
         :default-active="activeKey"
         router
@@ -67,7 +67,21 @@ import {
 
 const router = useRouter()
 const route = useRoute()
-const collapsed = ref(false)
+// 用户手动折叠意图（宽屏下生效）
+const userCollapsed = ref(false)
+// 视口是否窄（<1024px 时侧栏强制折叠为图标栏，把宽度让给表格）
+const isNarrow = ref(typeof window !== 'undefined' ? window.innerWidth < 1024 : false)
+const menuCollapsed = computed(() => isNarrow.value || userCollapsed.value)
+const siderWidth = computed(() => (menuCollapsed.value ? '64px' : '200px'))
+
+const syncViewport = () => {
+  isNarrow.value = window.innerWidth < 1024
+}
+
+const toggleCollapse = () => {
+  if (isNarrow.value) return
+  userCollapsed.value = !userCollapsed.value
+}
 
 // 窄屏宽屏提示（可关闭，持久化到本地）
 const WIDE_TIP_KEY = 'admin_wide_tip_closed'
@@ -160,11 +174,14 @@ onMounted(() => {
     securityTimer = setInterval(loadSecurityUnread, 60000)
   }
   window.addEventListener('auth:changed', handleAuthChanged)
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
 })
 
 onUnmounted(() => {
   stopSecurityPolling()
   window.removeEventListener('auth:changed', handleAuthChanged)
+  window.removeEventListener('resize', syncViewport)
 })
 
 // 进入安全事件页或标记已读后刷新，保证红点实时一致
@@ -272,7 +289,7 @@ const handleMenuSelect = (key) => {
     border: 1px solid @border-color-light;
 
     .wide-tip-icon {
-      color: @warning-color;
+      color: var(--el-color-warning);
       flex-shrink: 0;
     }
 
@@ -288,7 +305,8 @@ const handleMenuSelect = (key) => {
     }
   }
 
-  @media (max-width: 768px) {
+  // 窄屏提示：与管理页表格实际挤压点对齐（<1024 侧栏已自动折叠，仍提示横向滚动建议）
+  @media @tablet {
     .wide-tip {
       display: flex;
     }

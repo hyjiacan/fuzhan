@@ -1011,7 +1011,7 @@ onBeforeUnmount(() => {
 
   .log-col--caller {
     width: 170px;
-    color: @info-color;
+    color: var(--el-color-primary);
   }
 
   .log-col--msg {
@@ -1024,25 +1024,25 @@ onBeforeUnmount(() => {
   }
 
   .lvl-DEBUG {
-    color: @success-color;
+    color: var(--el-color-success);
   }
 
   .lvl-INFO {
-    color: @info-color;
+    color: var(--el-color-info);
   }
 
   .lvl-WARN {
-    color: @warning-color;
+    color: var(--el-color-warning);
     font-weight: 700;
   }
 
   .lvl-ERROR {
-    color: @error-color;
+    color: var(--el-color-danger);
     font-weight: 700;
   }
 
   .lvl-CRITICAL {
-    color: #a8071a;
+    color: var(--el-color-danger);
     font-weight: 700;
   }
 

@@ -94,7 +94,7 @@
             <el-form ref="dbFormRef" :model="form" label-position="top">
               <el-form-item label="数据库类型" prop="dbDriver">
                 <el-radio-group v-model="form.dbDriver" size="large">
-                  <div style="display: flex; gap: 24px; flex-wrap: wrap;">
+                  <div class="db-options">
                     <el-radio label="sqlite">
                       <div class="db-option">
                         <div class="db-option-title">SQLite</div>
@@ -224,10 +224,10 @@
                         <el-icon v-if="dir.validating" class="rotate">
                           <component :is="LoadingIcon" />
                         </el-icon>
-                        <el-icon v-else-if="dir.validated === true" :color="'#18a058'" :size="14">
+                        <el-icon v-else-if="dir.validated === true" color="var(--el-color-success)" :size="14">
                           <component :is="CheckIcon" />
                         </el-icon>
-                        <el-icon v-else-if="dir.validated === false" :color="'#d03050'" :size="14">
+                        <el-icon v-else-if="dir.validated === false" color="var(--el-color-danger)" :size="14">
                           <component :is="CloseIcon" />
                         </el-icon>
                       </template>
@@ -689,7 +689,7 @@ onMounted(async () => {
 
 .setup-layout {
   height: 100vh;
-  background: @primary-color;
+  background: var(--el-color-primary);
   overflow-y: auto;
 }
 
@@ -750,6 +750,12 @@ onMounted(async () => {
   }
 }
 
+.db-options {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
 .db-option {
   .db-option-title {
     font-weight: 500;
@@ -807,7 +813,7 @@ onMounted(async () => {
     font-size: 12px;
 
     &.feedback-error {
-      color: #d03050;
+      color: var(--el-color-danger);
     }
   }
 

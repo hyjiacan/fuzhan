@@ -7,14 +7,6 @@
 @import './variables.less';
 
 // ============================================
-// 管理页头部（补齐公共换行行为，具体间距由页面覆盖）
-// ============================================
-.header-section {
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-// ============================================
 // 页面骨架
 // 用法：<div class="xxx page-container page-container--fill page-container--gap">
 // ============================================
@@ -62,7 +54,7 @@
   transition: color @transition-fast;
 
   &:hover {
-    color: @primary-color;
+    color: var(--el-color-primary);
   }
 }
 
@@ -115,7 +107,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.6);
+  // 跟随主题：浅色为半透明白，暗色为半透明黑，避免暗色下白罩刺眼
+  background: var(--app-surface-mask, rgba(255, 255, 255, 0.6));
+  backdrop-filter: blur(1px);
   z-index: 5;
 }
 
@@ -282,32 +276,36 @@
   align-items: center;
   gap: 6px;
   font-size: @font-size-xs;
-  color: @warning-color;
+  color: var(--el-color-warning);
 
   .dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: @warning-color;
+    background: var(--el-color-warning);
   }
 
   .dirty-link {
-    color: @primary-color;
+    color: var(--el-color-primary);
     text-decoration: underline;
   }
 
+  // 提示胶囊：用 Element Plus 警告色阶，暗色模式下自动跟随
   &--chip {
     padding: 6px 12px;
     border-radius: @border-radius-lg;
-    background: #fdf4e3;
+    background: var(--el-color-warning-light-9);
+    border: 1px solid var(--el-color-warning-light-7);
+    color: var(--el-color-warning-dark-2);
     font-size: @font-size-sm;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color @transition-fast;
+    transition: background-color @transition-fast, border-color @transition-fast;
 
     &:hover {
-      background: #fbe9cd;
+      background: var(--el-color-warning-light-8);
+      border-color: var(--el-color-warning-light-5);
     }
   }
 }
@@ -416,8 +414,8 @@
         width: 10px;
         height: 10px;
         border-radius: 50%;
-        background: @primary-accent;
-        box-shadow: 0 0 6px fade(@primary-accent, 60%);
+        background: var(--el-color-primary);
+        box-shadow: 0 0 6px var(--el-color-primary-light-5);
         transition: transform @transition-smooth;
 
         &.is-collapsed {

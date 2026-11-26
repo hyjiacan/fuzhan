@@ -1,18 +1,18 @@
 <template>
   <el-container class="personal-layout app-layout">
     <!-- Sidebar -->
-    <el-aside :width="collapsed ? '64px' : '200px'" class="layout-sider">
+    <el-aside :width="siderWidth" class="layout-sider">
       <!-- User info at top of sidebar -->
-      <div class="sider-header" @click="collapsed = !collapsed" :title="collapsed ? '展开侧边栏' : '折叠侧边栏'">
-        <span class="sider-brand-dot" :class="{ 'is-collapsed': collapsed }"></span>
+      <div class="sider-header" @click="toggleCollapse" :title="menuCollapsed ? '展开侧边栏' : '折叠侧边栏'">
+        <span class="sider-brand-dot" :class="{ 'is-collapsed': menuCollapsed }"></span>
         <transition name="fade">
-          <span v-if="!collapsed" class="sider-title">个人中心</span>
+          <span v-if="!menuCollapsed" class="sider-title">个人中心</span>
         </transition>
-        <el-icon v-if="collapsed" :size="20"><User /></el-icon>
+        <el-icon v-if="menuCollapsed" :size="20"><User /></el-icon>
       </div>
 
       <el-menu
-        :collapse="collapsed"
+        :collapse="menuCollapsed"
         :collapse-transition="false"
         :default-active="activeKey"
         router
@@ -39,14 +39,37 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { User, InfoFilled, Coin, Folder, Clock, List } from '@element-plus/icons-vue'
 import store from '@/store'
 
 const router = useRouter()
 const route = useRoute()
-const collapsed = ref(false)
+// 用户手动折叠意图（宽屏下生效）
+const userCollapsed = ref(false)
+// 视口窄（<1024px）时侧栏强制收起为图标栏
+const isNarrow = ref(typeof window !== 'undefined' ? window.innerWidth < 1024 : false)
+const menuCollapsed = computed(() => isNarrow.value || userCollapsed.value)
+const siderWidth = computed(() => (menuCollapsed.value ? '64px' : '200px'))
+
+const syncViewport = () => {
+  isNarrow.value = window.innerWidth < 1024
+}
+
+const toggleCollapse = () => {
+  if (isNarrow.value) return
+  userCollapsed.value = !userCollapsed.value
+}
+
+onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncViewport)
+})
 
 // 私有存储仅在启用时显示「私有文件」入口
 const privateStorageEnabled = computed(() => store.state.config.privateStorageEnabled !== false)

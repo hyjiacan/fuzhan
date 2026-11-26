@@ -37,7 +37,7 @@ const { isDark, setMode } = useTheme()
   transition: color @transition-fast;
 
   &:hover {
-    color: @primary-accent;
+    color: var(--el-color-primary);
   }
 }
 

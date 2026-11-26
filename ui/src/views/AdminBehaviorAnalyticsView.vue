@@ -769,11 +769,11 @@ onUnmounted(() => {
 .metric-card .metric-value {
   font-size: 24px;
   font-weight: 600;
-  color: #2080f0;
+  color: var(--el-color-primary);
   word-break: break-all;
 }
 .metric-card.danger .metric-value {
-  color: #f56c6c;
+  color: var(--el-color-danger);
 }
 .metric-card .metric-title {
   margin-top: 6px;

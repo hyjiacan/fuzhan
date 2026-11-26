@@ -30,7 +30,7 @@
           <div class="card-head">
             <span>回调地址</span>
             <span class="card-sub">每个地址一条记录，可独立配置、测试</span>
-            <el-button type="primary" size="small" style="margin-left: auto;" @click="addEndpoint">添加回调地址</el-button>
+            <el-button type="primary" size="small" class="ml-auto" @click="addEndpoint">添加回调地址</el-button>
           </div>
         </template>
 
@@ -47,8 +47,8 @@
             shadow="never"
           >
             <div class="endpoint-head">
-              <el-input v-model="ep.name" placeholder="端点名称（可选）" style="width: 220px;" />
-              <el-switch v-model="ep.enabled" active-text="启用" style="margin-left: 12px;" />
+              <el-input v-model="ep.name" placeholder="端点名称（可选）" class="w-220" />
+              <el-switch v-model="ep.enabled" active-text="启用" class="ml-12" />
               <span class="endpoint-url">{{ ep.url }}</span>
               <div class="endpoint-actions">
                 <el-button size="small" :loading="idx === testingIndex" @click="testEndpoint(idx)">测试</el-button>
@@ -56,7 +56,7 @@
               </div>
             </div>
 
-            <el-form-item label="回调 URL" style="margin-top: 8px;">
+            <el-form-item label="回调 URL" class="mt-sm">
               <el-input v-model="ep.url" placeholder="https://example.com/hook/fuzhan" />
             </el-form-item>
 
@@ -106,39 +106,39 @@
 
             <el-form-item label="认证方式">
               <div class="auth-wrapper">
-                <el-select v-model="ep._authPreset" style="width: 220px;" placeholder="选择认证方式">
+                <el-select v-model="ep._authPreset" class="w-220" placeholder="选择认证方式">
                   <el-option label="无认证" value="none" />
                   <el-option label="Bearer Token" value="bearer" />
                   <el-option label="API Key" value="apikey" />
                   <el-option label="URL Token" value="urltoken" />
                   <el-option label="自定义" value="custom" />
                 </el-select>
-                <div class="field-hint" style="margin-left: 12px;">预设仅用于快速填充下方 headers / query 字段，不随配置提交</div>
+                <div class="field-hint ml-12">预设仅用于快速填充下方 headers / query 字段，不随配置提交</div>
               </div>
             </el-form-item>
 
             <el-form-item v-if="ep._authPreset !== 'none' && ep._authPreset !== 'custom'" :label="authPresetLabel(ep)">
               <template v-if="ep._authPreset === 'bearer'">
-                <el-input v-model="ep._token" type="password" show-password placeholder="Bearer Token 值" autocomplete="new-password" style="width: 320px;" />
-                <el-button size="small" style="margin-left: 8px;" @click="applyAuthPreset(ep)">填入 Headers</el-button>
+                <el-input v-model="ep._token" type="password" show-password placeholder="Bearer Token 值" autocomplete="new-password" class="w-320" />
+                <el-button size="small" class="ml-sm" @click="applyAuthPreset(ep)">填入 Headers</el-button>
               </template>
               <template v-else-if="ep._authPreset === 'apikey'">
-                <el-input v-model="ep._token" type="password" show-password placeholder="API Key 值" autocomplete="new-password" style="width: 200px;" />
-                <el-input v-model="ep._keyName" placeholder="Header 名（如 X-API-Key）" style="width: 180px; margin-left: 8px;" />
-                <el-button size="small" style="margin-left: 8px;" @click="applyAuthPreset(ep)">填入 Headers</el-button>
+                <el-input v-model="ep._token" type="password" show-password placeholder="API Key 值" autocomplete="new-password" class="w-200" />
+                <el-input v-model="ep._keyName" placeholder="Header 名（如 X-API-Key）" class="w-180 ml-sm" />
+                <el-button size="small" class="ml-sm" @click="applyAuthPreset(ep)">填入 Headers</el-button>
               </template>
               <template v-else-if="ep._authPreset === 'urltoken'">
-                <el-input v-model="ep._token" type="password" show-password placeholder="Token 值" autocomplete="new-password" style="width: 200px;" />
-                <el-input v-model="ep._keyName" placeholder="Query 参数名（如 token）" style="width: 180px; margin-left: 8px;" />
-                <el-button size="small" style="margin-left: 8px;" @click="applyAuthPreset(ep)">填入 Query</el-button>
+                <el-input v-model="ep._token" type="password" show-password placeholder="Token 值" autocomplete="new-password" class="w-200" />
+                <el-input v-model="ep._keyName" placeholder="Query 参数名（如 token）" class="w-180 ml-sm" />
+                <el-button size="small" class="ml-sm" @click="applyAuthPreset(ep)">填入 Query</el-button>
               </template>
             </el-form-item>
 
             <el-form-item v-if="ep._authPreset === 'custom' || authVisible(ep)" label="Headers">
               <div class="kv-editor">
                 <div v-for="(row, ri) in ep._headersRows" :key="ri" class="kv-row">
-                  <el-input v-model="row.k" placeholder="Header 名" style="width: 200px;" />
-                  <el-input v-model="row.v" type="password" show-password placeholder="值（如 Bearer xxx）" style="width: 260px;" autocomplete="new-password" />
+                  <el-input v-model="row.k" placeholder="Header 名" class="w-200" />
+                  <el-input v-model="row.v" type="password" show-password placeholder="值（如 Bearer xxx）" class="w-260" autocomplete="new-password" />
                   <el-button size="small" text type="danger" @click="removeKv(ep._headersRows, ri)">移除</el-button>
                 </div>
                 <el-button size="small" @click="addKv(ep._headersRows)">+ 添加 Header</el-button>
@@ -149,8 +149,8 @@
             <el-form-item v-if="ep._authPreset === 'custom' || authVisible(ep)" label="Query">
               <div class="kv-editor">
                 <div v-for="(row, qi) in ep._queryRows" :key="qi" class="kv-row">
-                  <el-input v-model="row.k" placeholder="参数名（如 token）" style="width: 200px;" />
-                  <el-input v-model="row.v" type="password" show-password placeholder="值" style="width: 260px;" autocomplete="new-password" />
+                  <el-input v-model="row.k" placeholder="参数名（如 token）" class="w-200" />
+                  <el-input v-model="row.v" type="password" show-password placeholder="值" class="w-260" autocomplete="new-password" />
                   <el-button size="small" text type="danger" @click="removeKv(ep._queryRows, qi)">移除</el-button>
                 </div>
                 <el-button size="small" @click="addKv(ep._queryRows)">+ 添加参数</el-button>
@@ -166,13 +166,13 @@
               </el-col>
               <el-col :span="8" :sm="8" :xs="24">
                 <el-form-item label="超时(秒)">
-                  <el-input-number v-model="ep.timeoutSeconds" :min="0" :max="120" style="width: 100%;" />
+                  <el-input-number v-model="ep.timeoutSeconds" :min="0" :max="120" class="w-full" />
                   <div class="field-hint">0 = 继承默认</div>
                 </el-form-item>
               </el-col>
               <el-col :span="8" :sm="8" :xs="24">
                 <el-form-item label="重试次数">
-                  <el-input-number v-model="ep.maxRetries" :min="0" :max="10" style="width: 100%;" />
+                  <el-input-number v-model="ep.maxRetries" :min="0" :max="10" class="w-full" />
                   <div class="field-hint">0 = 继承默认</div>
                 </el-form-item>
               </el-col>
@@ -187,9 +187,9 @@
           </el-card>
         </div>
 
-        <el-form-item v-if="endpoints.length" label-width="0" style="margin-top: 8px;">
+        <el-form-item v-if="endpoints.length" label-width="0" class="mt-sm">
           <el-button type="warning" :loading="testingAll" @click="testAll">测试全部</el-button>
-          <span class="field-hint" style="margin-left: 12px;">向每个地址发送一条 test 事件（禁用端点与事件过滤不影响测试）</span>
+          <span class="field-hint ml-12">向每个地址发送一条 test 事件（禁用端点与事件过滤不影响测试）</span>
         </el-form-item>
 
         <el-form-item v-if="allTestResults.length" label-width="0">
@@ -208,7 +208,7 @@
       <el-form autocomplete="off" label-width="140px">
         <el-form-item label="启用 Webhook">
           <el-switch v-model="globalDraft.enabled" />
-          <div class="field-hint" style="margin-left: 12px;">启用后将关键事件推送到各回调地址</div>
+          <div class="field-hint ml-12">启用后将关键事件推送到各回调地址</div>
         </el-form-item>
 
         <el-form-item label="默认签名密钥">
@@ -217,15 +217,15 @@
         </el-form-item>
 
         <el-form-item label="默认超时(秒)">
-          <el-input-number v-model="globalDraft.timeoutSeconds" :min="1" :max="120" style="width: 200px;" />
+          <el-input-number v-model="globalDraft.timeoutSeconds" :min="1" :max="120" class="w-200" />
           <div class="field-hint">单次 HTTP 请求超时时间，端点可覆盖</div>
         </el-form-item>
         <el-form-item label="默认失败重试">
-          <el-input-number v-model="globalDraft.maxRetries" :min="0" :max="10" style="width: 200px;" />
+          <el-input-number v-model="globalDraft.maxRetries" :min="0" :max="10" class="w-200" />
           <div class="field-hint">发送失败后按指数退避重试的次数，端点可覆盖</div>
         </el-form-item>
         <el-form-item label="队列容量">
-          <el-input-number v-model="globalDraft.queueSize" :min="1" :max="100000" style="width: 200px;" />
+          <el-input-number v-model="globalDraft.queueSize" :min="1" :max="100000" class="w-200" />
           <div class="field-hint">进程内事件队列上限，超限丢弃以保护服务（重启生效）</div>
         </el-form-item>
       </el-form>
@@ -650,9 +650,20 @@ onMounted(() => {
 
 .field-hint {
   &.is-error {
-    color: @error-color;
+    color: var(--el-color-danger);
   }
 }
+
+// 端点表单里的重复内联尺寸/间距组合
+.w-180 { width: 180px; }
+.w-200 { width: 200px; }
+.w-220 { width: 220px; }
+.w-260 { width: 260px; }
+.w-320 { width: 320px; }
+.w-full { width: 100%; }
+.ml-auto { margin-left: auto; }
+.ml-sm { margin-left: 8px; }
+.ml-12 { margin-left: 12px; }
 
 .event-perm {
   width: 100%;
@@ -730,16 +741,16 @@ onMounted(() => {
   font-size: 12px;
   padding: 6px 10px;
   border-radius: @border-radius-sm;
-  background: rgba(208, 48, 80, 0.08);
-  color: @error-color;
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
 
   &.ok {
-    background: rgba(24, 160, 88, 0.08);
-    color: @success-color;
+    background: var(--el-color-success-light-9);
+    color: var(--el-color-success);
   }
   .test-status { font-weight: 600; }
   .test-url { font-family: @font-family-mono; }
-  .test-error { color: @error-color; }
+  .test-error { color: var(--el-color-danger); }
 }
 
 .test-results {

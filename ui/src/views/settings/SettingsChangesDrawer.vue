@@ -74,7 +74,7 @@ const handleNavigate = (group) => {
 
   .el-icon {
     font-size: 32px;
-    color: @success-color;
+    color: var(--el-color-success);
   }
 }
 
@@ -82,8 +82,8 @@ const handleNavigate = (group) => {
   margin-bottom: @spacing-md;
   padding: 10px 12px;
   border-radius: @border-radius-lg;
-  background: #fdf4e3;
-  color: @warning-color;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
   font-size: @font-size-sm;
 
   strong {
@@ -101,7 +101,7 @@ const handleNavigate = (group) => {
     gap: 8px;
     margin-bottom: @spacing-sm;
     padding: 4px 8px;
-    border-left: 3px solid @primary-color;
+    border-left: 3px solid var(--el-color-primary);
     border-radius: @border-radius-sm;
     font-size: @font-size-sm;
     font-weight: 600;
@@ -128,7 +128,7 @@ const handleNavigate = (group) => {
     flex: 0 0 auto;
     font-size: @font-size-xs;
     font-weight: 400;
-    color: @primary-color;
+    color: var(--el-color-primary);
     opacity: 0.7;
     transition: opacity @transition-fast;
   }
@@ -170,7 +170,7 @@ const handleNavigate = (group) => {
   }
 
   .val-new {
-    color: @success-color;
+    color: var(--el-color-success);
     font-weight: 500;
   }
 }

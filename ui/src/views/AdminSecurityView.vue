@@ -442,10 +442,10 @@ onUnmounted(() => {
         margin-top: 6px;
         font-size: 24px;
         font-weight: 600;
-        &.high { color: @error-color; }
-        &.medium { color: @warning-color; }
-        &.low { color: @info-color; }
-        &.total { color: @primary-color; }
+        &.high { color: var(--el-color-danger); }
+        &.medium { color: var(--el-color-warning); }
+        &.low { color: var(--el-color-info); }
+        &.total { color: var(--el-color-primary); }
       }
       .stat-sub {
         margin-top: 2px;
@@ -507,9 +507,9 @@ onUnmounted(() => {
             flex: 1;
             border-radius: 2px 2px 0 0;
             min-height: 2px;
-            &.high { background: @error-color; }
-            &.medium { background: @warning-color; }
-            &.low { background: ~'var(--el-color-info, #909399)'; }
+            &.high { background: var(--el-color-danger); }
+            &.medium { background: var(--el-color-warning); }
+            &.low { background: var(--el-color-info); }
           }
         }
         .trend-label {

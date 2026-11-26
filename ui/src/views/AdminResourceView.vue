@@ -367,7 +367,7 @@ const fmtGHz = (mhz) => `${(Number(mhz) / 1000).toFixed(2)} GHz`
 const fmtCache = (kb) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`)
 
 // 磁盘占用：用量越高背景色越偏红
-const usageColor = (pct) => pct >= 90 ? '#d03050' : pct >= 70 ? '#e6a23c' : '#18a058'
+const usageColor = (pct) => pct >= 90 ? 'var(--el-color-danger)' : pct >= 70 ? 'var(--el-color-warning)' : 'var(--el-color-success)'
 const fillStyle = (pct) => ({ width: `${pct}%`, background: usageColor(pct) })
 
 function fmtBytes(n) {
@@ -1141,10 +1141,10 @@ onUnmounted(() => {
       }
       .io-scope.info { color: @text-color; }
       .io-val { font-variant-numeric: tabular-nums; color: @text-color; }
-      .io-val b.read { color: #d03050; font-weight: 600; }
-      .io-val b.write { color: #18a058; font-weight: 600; }
-      .io-val b.recv { color: #2080f0; font-weight: 600; }
-      .io-val b.sent { color: #e6a23c; font-weight: 600; }
+      .io-val b.read { color: var(--el-color-danger); font-weight: 600; }
+      .io-val b.write { color: var(--el-color-success); font-weight: 600; }
+      .io-val b.recv { color: var(--el-color-primary); font-weight: 600; }
+      .io-val b.sent { color: var(--el-color-warning); font-weight: 600; }
 
       .net-usage { padding: 10px 2px; display: flex; flex-direction: column; gap: 10px; }
       .net-nics {

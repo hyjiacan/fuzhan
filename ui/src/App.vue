@@ -136,6 +136,39 @@ body {
   --el-color-info-dark-2: #1a66c0;
 }
 
+/* 暗色主题：Element Plus 的 html.dark 规则优先级高于 :root，
+   不在此显式覆盖会导致品牌橙在暗色下退回默认蓝 #409eff */
+html.dark {
+  --el-color-primary: #ffa500;
+  --el-color-primary-light-3: #cc8400;
+  --el-color-primary-light-5: #996300;
+  --el-color-primary-light-7: #664200;
+  --el-color-primary-light-8: #4d3200;
+  --el-color-primary-light-9: #331f00;
+  --el-color-primary-dark-2: #ffb733;
+
+  --el-color-success: #36ad6a;
+  --el-color-warning: #f7b535;
+  --el-color-danger: #de4a64;
+  --el-color-info: #4591f0;
+
+  /* 暗色下的区域遮罩：半透明黑 */
+  --app-surface-mask: rgba(0, 0, 0, 0.55);
+}
+
+/* 暗色主按钮：暗色下改用品牌亮橙底 + 深色文字，避免深棕底在暗背景上发闷 */
+html.dark .el-button--primary {
+  --el-button-bg-color: #ffa500;
+  --el-button-border-color: #ffa500;
+  --el-button-hover-bg-color: #ffb733;
+  --el-button-hover-border-color: #ffb733;
+  --el-button-active-bg-color: #e69500;
+  --el-button-active-border-color: #e69500;
+  --el-button-text-color: #1a1a1a;
+  --el-button-hover-text-color: #1a1a1a;
+  --el-button-active-text-color: #1a1a1a;
+}
+
 /* 主按钮：hover/active 加深而非变浅，保证白色文字在 AA 对比度线上 */
 .el-button--primary {
   --el-button-bg-color: #b25a00;

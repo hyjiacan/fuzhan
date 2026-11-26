@@ -287,7 +287,7 @@ const renderRecentTime = (time) => {
   if (!time) return h('span', { style: 'color:var(--el-text-color-placeholder);' }, '-')
   const text = TimeUtils.formatDateTime(time)
   if (TimeUtils.isRecent24h(time)) {
-    return h('span', { style: 'color: #18a058' }, text)
+    return h('span', { class: 'text-success' }, text)
   }
   return text
 }

@@ -139,7 +139,7 @@
     <el-dialog v-model="notesModalVisible" title="编辑备注" width="500px" :class="notesMaximized ? 'preview-maximized' : ''">
       <el-input v-model="editNotes" type="textarea" :rows="4" maxlength="4096" placeholder="输入备注内容..." />
       <template #footer>
-        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        <div class="dialog-footer">
           <el-button @click="notesMaximized = !notesMaximized">{{ notesMaximized ? '还原' : '最大化' }}</el-button>
           <el-button @click="notesModalVisible = false">取消</el-button>
           <el-button type="primary" :loading="savingNotes" @click="saveNotes">保存</el-button>
@@ -695,7 +695,7 @@ watch(
 .dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
 }
 
 // 移动弹窗的目标路径输入（根目录名 + 子路径）
@@ -744,11 +744,11 @@ watch(
 // 该样式必须放在非 scoped 区块：el-table-v2 的列渲染通过 h() 动态创建节点，
 // 不携带组件的 data-v 属性，scoped 选择器无法命中。
 .file-link.latest-version {
-  color: @success-color;
+  color: var(--el-color-success);
   font-weight: 700;
   // 叠加下划线，避免仅凭绿色加粗传达"最新版本"，方便色弱用户识别
   text-decoration-line: underline;
-  text-decoration-color: @success-color;
+  text-decoration-color: var(--el-color-success);
   text-underline-offset: 2px;
 }
 
@@ -762,12 +762,12 @@ watch(
 
 // 操作下拉菜单中的危险项（弹层挂载到 body，不能依赖 scoped 选择器）
 .row-action-dropdown-item--danger {
-  color: @error-color;
+  color: var(--el-color-danger);
 
   &:not(.is-disabled):focus,
   &:not(.is-disabled):hover {
-    color: @error-color;
-    background-color: fade(@error-color, 10%);
+    color: var(--el-color-danger);
+    background-color: var(--el-color-danger-light-9);
   }
 }
 

@@ -88,7 +88,7 @@ export const useUrlTasks = () => {
       flexShrink: 1,
       cellRenderer: ({ rowData: row }) => {
         return h('div', { class: 'file-name-cell', title: row.url }, [
-          h('span', { class: 'file-link', style: 'color: rgba(0,0,0,0.6); font-size: 12px;' }, row.url || '-')
+          h('span', { class: 'file-link text-muted-xs', title: row.url }, row.url || '-')
         ])
       }
     },
@@ -126,19 +126,19 @@ export const useUrlTasks = () => {
         return h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
           h('div', {
             style: {
-              width: '80px', height: '6px', background: 'rgba(0,0,0,0.1)',
+              width: '80px', height: '6px', background: 'var(--el-fill-color-dark)',
               borderRadius: '3px', overflow: 'hidden'
             }
           }, [
             h('div', {
               style: {
                 width: `${Math.min(pct, 100)}%`, height: '100%',
-                background: row.status === 'failed' ? '#ff4d4f' : '#1890ff',
+                background: row.status === 'failed' ? 'var(--el-color-danger)' : 'var(--el-color-primary)',
                 borderRadius: '3px', transition: 'width 0.3s'
               }
             })
           ]),
-          h('span', { style: { fontSize: '12px', color: 'rgba(0,0,0,0.6)' } },
+          h('span', { class: 'text-muted-xs' },
             `${formatSize(row.downloaded_bytes)} / ${formatSize(row.file_size)}`)
         ])
       }
@@ -149,7 +149,7 @@ export const useUrlTasks = () => {
       width: 180,
       cellRenderer: ({ rowData: row }) => {
         if (!row.error_message) return null
-        return h('span', { style: { color: '#ff4d4f', fontSize: '12px' } }, row.error_message)
+        return h('span', { class: 'text-danger-xs' }, row.error_message)
       }
     },
     {
@@ -159,7 +159,7 @@ export const useUrlTasks = () => {
       cellRenderer: ({ rowData: row }) => {
         const text = TimeUtils.formatDateTime(row.created_at)
         if (TimeUtils.isRecent24h(row.created_at)) {
-          return h('span', { style: 'color: #18a058' }, text)
+          return h('span', { class: 'text-success' }, text)
         }
         return text
       }

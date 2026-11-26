@@ -291,9 +291,9 @@ onMounted(async () => {
     font-size: 42px;
     color: @text-color-secondary;
 
-    &.success { color: @success-color; }
-    &.error { color: @error-color; }
-    &.warning { color: @warning-color; }
+    &.success { color: var(--el-color-success); }
+    &.error { color: var(--el-color-danger); }
+    &.warning { color: var(--el-color-warning); }
     &.spin { animation: oauth2-spin 1s linear infinite; }
   }
 

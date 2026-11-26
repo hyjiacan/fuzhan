@@ -42,15 +42,7 @@
       </div>
 
       <!-- 加载状态 -->
-      <div
-        v-if="loading"
-        style="
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          height: 300px;
-        "
-      >
+      <div v-if="loading" class="preview-centered preview-centered--tall">
         <el-icon class="is-loading" :size="24"><Loading /></el-icon>
         <span v-if="chunked" style="margin-left: 12px"
           >加载分段 {{ currentChunk + 1 }}...</span
@@ -78,17 +70,7 @@
       </div>
 
       <!-- 图片文件预览 -->
-      <div
-        v-else-if="fileType === 'image'"
-        style="
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          flex: 1;
-          min-height: 0;
-          overflow: hidden;
-        "
-      >
+      <div v-else-if="fileType === 'image'" class="preview-media">
         <img
           :src="imageUrl"
           :alt="fileName"
@@ -101,30 +83,11 @@
       </div>
 
       <!-- 音频文件预览 -->
-      <div
-        v-else-if="fileType === 'audio'"
-        style="
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          gap: 16px;
-          flex: 1;
-          min-height: 0;
-          padding: 24px;
-        "
-      >
+      <div v-else-if="fileType === 'audio'" class="preview-audio">
         <el-icon :size="56" style="color: var(--el-color-primary)"
           ><Headset
         /></el-icon>
-        <div
-          style="
-            font-size: 14px;
-            color: var(--el-text-color-regular);
-            word-break: break-all;
-            text-align: center;
-          "
-        >
+        <div class="preview-audio-name">
           {{ fileName }}
         </div>
         <audio
@@ -136,17 +99,7 @@
       </div>
 
       <!-- 视频文件预览 -->
-      <div
-        v-else-if="fileType === 'video'"
-        style="
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          flex: 1;
-          min-height: 0;
-          overflow: hidden;
-        "
-      >
+      <div v-else-if="fileType === 'video'" class="preview-media">
         <video
           controls
           :src="mediaUrl"
@@ -170,26 +123,11 @@
       </div>
 
       <!-- 不支持预览的文件 -->
-      <div
-        v-else
-        style="
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          height: 300px;
-        "
-      >
+      <div v-else class="preview-centered preview-centered--tall preview-centered--column">
         <el-icon :size="64" style="color: var(--el-text-color-placeholder)">
           <component :is="FileIcon" />
         </el-icon>
-        <p
-          style="
-            font-size: 16px;
-            color: var(--el-text-color-regular);
-            margin: 20px 0;
-          "
-        >
+        <p class="preview-empty-text">
           {{ errorMessage || "该文件类型不支持预览" }}
         </p>
         <el-button type="primary" @click="downloadFile">下载文件</el-button>
@@ -203,7 +141,7 @@
     </div>
 
     <template #footer>
-      <div style="display: flex; justify-content: flex-end; gap: 8px">
+      <div class="preview-footer">
         <el-button @click="maximized = !maximized">{{
           maximized ? "还原" : "最大化"
         }}</el-button>
@@ -558,8 +496,10 @@ watch(
 .file-preview {
   .chunk-nav {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     padding: 8px 12px;
     background: var(--el-fill-color-light);
     border-bottom: 1px solid var(--el-border-color-light);
@@ -599,7 +539,7 @@ watch(
 .preview-title {
   font-size: 14px;
   .prefix {
-    background-color: #f0f0f0;
+    background-color: var(--el-fill-color-light);
     border-radius: 3px;
     padding: 0 2px;
     margin-right: 5px;
@@ -616,6 +556,59 @@ watch(
   & > div {
     height: 100%;
   }
+}
+
+.preview-centered {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.preview-container .preview-centered--tall {
+  height: 300px;
+}
+
+.preview-centered--column {
+  flex-direction: column;
+}
+
+.preview-empty-text {
+  font-size: 16px;
+  color: var(--el-text-color-regular);
+  margin: 20px 0;
+}
+
+.preview-media {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.preview-audio {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+}
+
+.preview-audio-name {
+  font-size: 14px;
+  color: var(--el-text-color-regular);
+  word-break: break-all;
+  text-align: center;
+}
+
+.preview-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .preview-notes {

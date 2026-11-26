@@ -15,7 +15,7 @@
           <el-col :span="8">
             <el-card class="stat-card" shadow="never">
               <div class="stat-content">
-                <el-icon :size="32" color="#faad14"><ZombieIcon /></el-icon>
+                <el-icon :size="32" color="var(--el-color-warning)"><ZombieIcon /></el-icon>
                 <div class="stat-info">
                   <div class="stat-value">{{ zombieStatsAvailable ? zombieStats.zombieSessions : '—' }}</div>
                   <div class="stat-label">过期会话</div>
@@ -26,7 +26,7 @@
           <el-col :span="8">
             <el-card class="stat-card" shadow="never">
               <div class="stat-content">
-                <el-icon :size="32" color="#1890ff"><FileIcon /></el-icon>
+                <el-icon :size="32" color="var(--el-color-primary)"><FileIcon /></el-icon>
                 <div class="stat-info">
                   <div class="stat-value">{{ zombieStatsAvailable ? zombieStats.totalSessions : '—' }}</div>
                   <div class="stat-label">总会话</div>
@@ -37,7 +37,7 @@
           <el-col :span="8">
             <el-card class="stat-card" shadow="never">
               <div class="stat-content">
-                <el-icon :size="32" color="#f5222d"><TrashIcon /></el-icon>
+                <el-icon :size="32" color="var(--el-color-danger)"><TrashIcon /></el-icon>
                 <div class="stat-info">
                   <div class="stat-value">{{ zombieStatsAvailable ? formatSize(zombieStats.totalSize) : '—' }}</div>
                   <div class="stat-label">占用空间</div>

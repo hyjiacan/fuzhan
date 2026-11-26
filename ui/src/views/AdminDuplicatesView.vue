@@ -252,7 +252,7 @@ onMounted(() => {
     overflow: hidden;
 
     .path-segment {
-      color: @primary-color;
+      color: var(--el-color-primary);
       cursor: pointer;
       white-space: nowrap;
 

@@ -119,7 +119,7 @@ onMounted(() => {
 
       &.is-spinning {
         animation: index-status-spin 1s linear infinite;
-        color: @primary-accent;
+        color: var(--el-color-primary);
       }
     }
 
@@ -129,17 +129,17 @@ onMounted(() => {
       }
 
       &.warn {
-        color: #e6a23c;
+        color: var(--el-color-warning);
       }
     }
 
     .progress {
-      color: @primary-color;
+      color: var(--el-color-primary);
       font-variant-numeric: tabular-nums;
     }
 
     &.scanning {
-      color: @primary-color;
+      color: var(--el-color-primary);
     }
 
     &.idle {

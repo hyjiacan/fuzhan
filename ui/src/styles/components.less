@@ -15,12 +15,12 @@
 
   &:hover {
     .icon-filetype {
-      color: @primary-accent;
+      color: var(--el-color-warning);
     }
 
     .path-segment,
     .file-link {
-      color: @primary-color;
+      color: var(--el-color-primary);
     }
   }
 
@@ -58,7 +58,7 @@
     min-width: 0;
 
     .path-segment {
-      color: @info-color;
+      color: var(--el-color-primary);
       text-decoration: none;
       cursor: pointer;
       transition: color @transition-fast;
@@ -81,7 +81,7 @@
       transition: color @transition-fast;
 
       &:hover {
-        color: @primary-color;
+        color: var(--el-color-primary);
       }
 
       &.expired {
@@ -108,7 +108,7 @@
 
 // 文件类型按分类着色（图片/视频/音频/文档/代码/表格/压缩包/程序），
 // 未命中的扩展名保留浅灰色兜底。中色调在浅/深主题下均清晰。
-.icon-filetype-folder { color: @primary-accent; }
+.icon-filetype-folder { color: var(--el-color-warning); }
 
 // 图片
 .icon-filetype-png,
@@ -208,7 +208,7 @@
   transition: color @transition-fast;
 
   &:hover {
-    color: @primary-color;
+    color: var(--el-color-primary);
   }
 }
 
@@ -239,7 +239,7 @@
       gap: 12px;
 
       .search-count {
-        color: @primary-color;
+        color: var(--el-color-primary);
         font-weight: 500;
       }
 
@@ -257,7 +257,7 @@
         transition: color @transition-fast;
 
         &:hover {
-          color: @primary-color;
+          color: var(--el-color-primary);
         }
       }
     }
@@ -342,7 +342,7 @@
 // 搜索高亮
 // ============================================
 .search-highlight {
-  background-color: @primary-color;
+  background-color: var(--el-color-primary-light-3);
   color: #fff;
   padding: 0 2px;
   border-radius: 2px;
@@ -376,15 +376,15 @@
   color: @text-color-secondary;
 
   &:hover {
-    border-color: @primary-color;
-    color: @primary-color;
+    border-color: var(--el-color-primary);
+    color: var(--el-color-primary);
   }
 }
 
 .drop-zone-active {
-  border-color: @primary-color;
-  background: fade(@primary-color, 5%);
-  color: @primary-color;
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
 }
 
 .drop-zone-content {
@@ -461,7 +461,7 @@
 
   .queue-item-error {
     font-size: 11px;
-    color: @error-color;
+    color: var(--el-color-danger);
     margin-top: 2px;
   }
 
@@ -580,23 +580,23 @@
 // 下载次数列：可点击时是与纯文本同盒模型的链接，靠颜色/hover/焦点反馈表达可交互
 .download-count-link {
   display: inline-block;
-  color: @primary-color;
+  color: var(--el-color-primary);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
   border-radius: 2px;
   transition: color @transition-fast;
 
   &:hover {
-    color: @primary-color-hover;
+    color: var(--el-color-primary-dark-2);
     text-decoration: underline;
   }
 
   &:active {
-    color: @primary-color-pressed;
+    color: var(--el-color-primary-dark-2);
   }
 
   &:focus-visible {
-    outline: 2px solid @primary-color;
+    outline: 2px solid var(--el-color-primary);
     outline-offset: 1px;
   }
 }
@@ -659,11 +659,13 @@
   }
 }
 
-// 管理页面的 header 布局
+// 管理页面的 header 布局（唯一权威定义，勿在 shared.less 中重复声明）
 .header-section {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 10px;
 
   .header-left {

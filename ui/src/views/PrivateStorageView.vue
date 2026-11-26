@@ -253,10 +253,10 @@ const columns = computed(() => [
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') {
         return h('div', { class: 'file-name-cell', style: 'cursor: pointer;' }, [
-          h(ElIcon, { size: 18, style: 'color: #f0a020; margin-right: 8px;' }, () => h(FolderIcon)),
+          h(ElIcon, { size: 18, style: 'color: var(--el-color-warning); margin-right: 8px;' }, () => h(FolderIcon)),
           h('span', {
             class: 'file-link',
-            style: 'color: #2080f0;',
+            style: 'color: var(--el-color-primary);',
             role: 'link',
             tabindex: '0',
             onKeydown: keyNav(() => navigateToDir(currentDir.value ? currentDir.value + '/' + row.dirName : row.dirName)),
@@ -276,7 +276,7 @@ const columns = computed(() => [
         isPreview
           ? h('span', {
             class: 'file-link',
-            style: 'cursor: pointer; color: #2080f0;',
+            style: 'cursor: pointer; color: var(--el-color-primary);',
             onClick: () => previewFile(row)
           }, row.filename)
           : h('a', {
@@ -307,7 +307,7 @@ const columns = computed(() => [
       if (row._type === 'dir') return null
       const text = TimeUtils.formatDateTime(row.upload_time)
       if (TimeUtils.isRecent24h(row.upload_time)) {
-        return h('span', { style: 'color: #18a058' }, text)
+        return h('span', { class: 'text-success' }, text)
       }
       return text
     }

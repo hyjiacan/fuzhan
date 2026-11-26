@@ -55,7 +55,7 @@
           </el-table-column>
           <el-table-column label="错误信息" width="240" prop="error_message">
             <template #default="{ row }">
-              <span v-if="row.error_message" style="color: #d03050;">{{ row.error_message }}</span>
+              <span v-if="row.error_message" class="text-error">{{ row.error_message }}</span>
               <span v-else>-</span>
             </template>
           </el-table-column>
@@ -134,7 +134,7 @@
           </el-table-column>
           <el-table-column label="错误信息" width="240" prop="error_message">
             <template #default="{ row }">
-              <span v-if="row.error_message" style="color: #d03050;">{{ row.error_message }}</span>
+              <span v-if="row.error_message" class="text-error">{{ row.error_message }}</span>
               <span v-else>-</span>
             </template>
           </el-table-column>

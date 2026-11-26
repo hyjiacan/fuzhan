@@ -230,7 +230,7 @@ const downloadColumns = [
 const renderUploadTime = (time) => {
   const text = TimeUtils.formatDateTime(time)
   if (TimeUtils.isRecent24h(time)) {
-    return h('span', { style: 'color: #18a058' }, text)
+    return h('span', { class: 'text-success' }, text)
   }
   return text
 }

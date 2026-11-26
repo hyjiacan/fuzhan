@@ -55,7 +55,7 @@
             </el-table-column>
             <el-table-column label="上传时间" width="180">
               <template #default="{ row }">
-                <span :style="TimeUtils.isRecent24h(row.created_at) ? 'color: #18a058' : ''">{{ TimeUtils.formatDateTime(row.created_at) }}</span>
+                <span :class="{ 'text-success': TimeUtils.isRecent24h(row.created_at) }">{{ TimeUtils.formatDateTime(row.created_at) }}</span>
               </template>
             </el-table-column>
             <template #empty>
@@ -119,7 +119,7 @@
             <el-table-column label="上传时间" width="180">
               <template #default="{ row }">
                 <span v-if="row.upload_time && !String(row.upload_time).startsWith('0001')"
-                  :style="TimeUtils.isRecent24h(row.upload_time) ? 'color: #18a058' : ''">{{ TimeUtils.formatDateTime(row.upload_time) }}</span>
+                  :class="{ 'text-success': TimeUtils.isRecent24h(row.upload_time) }">{{ TimeUtils.formatDateTime(row.upload_time) }}</span>
                 <span v-else class="note-empty">-</span>
               </template>
             </el-table-column>

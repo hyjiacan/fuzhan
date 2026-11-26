@@ -167,7 +167,7 @@ onUnmounted(() => {
     color: @text-color-secondary;
 
     b {
-      color: @primary-color;
+      color: var(--el-color-primary);
       font-size: 16px;
     }
   }

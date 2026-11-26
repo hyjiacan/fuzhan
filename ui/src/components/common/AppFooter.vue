@@ -296,7 +296,7 @@ const statusClass = computed(() => {
       transition: color 0.2s;
 
       &:hover {
-        color: @primary-color;
+        color: var(--el-color-primary);
       }
     }
   }
@@ -313,7 +313,7 @@ const statusClass = computed(() => {
       transition: color 0.2s;
 
       &:hover {
-        color: @primary-color;
+        color: var(--el-color-primary);
       }
     }
 
@@ -343,7 +343,7 @@ const statusClass = computed(() => {
       p {
         margin: 8px 0 0;
         a {
-          color: @primary-color;
+          color: var(--el-color-primary);
         }
       }
       code {
@@ -448,7 +448,7 @@ const statusClass = computed(() => {
         }
 
         a {
-          color: @primary-color;
+          color: var(--el-color-primary);
         }
 
         .link-sep {
@@ -464,13 +464,13 @@ const statusClass = computed(() => {
             display: inline-block;
 
             &.ok {
-              background: @success-color;
+              background: var(--el-color-success);
             }
             &.warn {
-              background: @warning-color;
+              background: var(--el-color-warning);
             }
             &.bad {
-              background: @error-color;
+              background: var(--el-color-danger);
             }
             &.unknown {
               background: @text-color-placeholder;

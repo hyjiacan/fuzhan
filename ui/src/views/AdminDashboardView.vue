@@ -505,19 +505,19 @@ onMounted(() => {
 
     // 卡片类型语义色：与下方对应状态色统一
     &.stat-storage .el-icon {
-      color: @primary-accent;
+      color: var(--el-color-primary);
     }
 
     &.stat-files .el-icon {
-      color: @info-color;
+      color: var(--el-color-info);
     }
 
     &.stat-dups .el-icon {
-      color: @warning-color;
+      color: var(--el-color-warning);
     }
 
     &.stat-users .el-icon {
-      color: @success-color;
+      color: var(--el-color-success);
     }
   }
 
@@ -570,7 +570,7 @@ onMounted(() => {
       top: 0;
       left: 0;
       height: 100%;
-      background: fade(@primary-accent, 12%);
+      background: var(--el-color-primary-light-9);
       pointer-events: none;
       transition: width @transition-smooth;
       z-index: 0;
@@ -596,7 +596,7 @@ onMounted(() => {
     }
 
     .usage-high {
-      color: @error-color;
+      color: var(--el-color-danger);
       font-weight: 600;
     }
   }
@@ -678,10 +678,10 @@ onMounted(() => {
 
     .rank-icon {
       &.download {
-        color: @info-color;
+        color: var(--el-color-info);
       }
       &.upload {
-        color: @success-color;
+        color: var(--el-color-success);
       }
     }
 

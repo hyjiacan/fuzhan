@@ -12,7 +12,7 @@
       <el-col :span="8">
         <el-card class="stat-card" shadow="never">
           <div class="stat-content">
-            <div class="stat-value" style="color: #1890ff;">{{ stats.active }}</div>
+            <div class="stat-value" style="color: var(--el-color-primary);">{{ stats.active }}</div>
             <div class="stat-label">活跃 Key</div>
           </div>
         </el-card>
@@ -20,7 +20,7 @@
       <el-col :span="8">
         <el-card class="stat-card" shadow="never">
           <div class="stat-content">
-            <div class="stat-value" style="color: #faad14;">{{ stats.total }}</div>
+            <div class="stat-value" style="color: var(--el-color-warning);">{{ stats.total }}</div>
             <div class="stat-label">总计</div>
           </div>
         </el-card>
@@ -28,7 +28,7 @@
       <el-col :span="8">
         <el-card class="stat-card" shadow="never">
           <div class="stat-content">
-            <div class="stat-value" style="color: #f5222d;">{{ stats.expired }}</div>
+            <div class="stat-value" style="color: var(--el-color-danger);">{{ stats.expired }}</div>
             <div class="stat-label">已过期</div>
           </div>
         </el-card>

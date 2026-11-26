@@ -127,7 +127,7 @@
         </el-descriptions-item>
       </el-descriptions>
       <template #footer>
-        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        <div class="dialog-footer">
           <el-button @click="showAccessCodeDialog = false; accessedFile = null; accessCodeInput = ''">关闭</el-button>
           <el-button type="primary" @click="downloadFile(accessedFile.code)">下载</el-button>
         </div>
@@ -138,7 +138,7 @@
       <el-dialog v-model="showDeleteConfirm" title="确认删除" width="400px">
         <p>确定要删除文件「{{ deleteTarget?.filename }}」吗？此操作不可恢复。</p>
         <template #footer>
-          <div style="display: flex; justify-content: flex-end; gap: 8px;">
+          <div class="dialog-footer">
             <el-button @click="showDeleteConfirm = false; deleteTarget = null">取消</el-button>
             <el-button type="danger" :loading="deleting" @click="confirmDelete">删除</el-button>
           </div>
@@ -268,11 +268,11 @@ const formatSize = (bytes) => (bytes == null || bytes === 0) ? '-' : NumberUtils
 
 // 计算配额颜色
 const quotaColor = computed(() => {
-  if (quota.value == null || quota.value <= 0) return '#18a058'
+  if (quota.value == null || quota.value <= 0) return 'var(--el-color-success)'
   const percent = (used.value / quota.value) * 100
-  if (percent >= 90) return '#d03050'
-  if (percent >= 70) return '#f0a020'
-  return '#18a058'
+  if (percent >= 90) return 'var(--el-color-danger)'
+  if (percent >= 70) return 'var(--el-color-warning)'
+  return 'var(--el-color-success)'
 })
 
 // 获取文件图标类名
@@ -336,10 +336,10 @@ const columns = computed(() => [
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') {
         return h('div', { class: 'file-name-cell', style: 'cursor: pointer;' }, [
-          h(ElIcon, { size: 18, style: 'color: #f0a020; margin-right: 8px;' }, () => h(FolderIcon)),
+          h(ElIcon, { size: 18, style: 'color: var(--el-color-warning); margin-right: 8px;' }, () => h(FolderIcon)),
           h('span', {
             class: 'file-link',
-            style: 'color: #2080f0;',
+            style: 'color: var(--el-color-primary);',
             role: 'link',
             tabindex: '0',
             onKeydown: keyNav(() => navigateToDir(currentDir.value ? currentDir.value + '/' + row.dirName : row.dirName)),
@@ -395,7 +395,7 @@ const columns = computed(() => [
       if (row._type === 'dir') return null
       const text = TimeUtils.formatDateTime(row.created_at)
       if (TimeUtils.isRecent24h(row.created_at)) {
-        return h('span', { style: 'color: #18a058' }, text)
+        return h('span', { class: 'text-success' }, text)
       }
       return text
     }
@@ -616,6 +616,12 @@ onUnmounted(() => {
       }
     }
   }
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 @media @tablet {

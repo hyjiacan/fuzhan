@@ -34,19 +34,19 @@ body {
 }
 
 // ============================================
-// 链接样式
+// 链接样式（用 Element Plus 主色变量，暗色下自动切换为亮橙以保证对比度）
 // ============================================
 a {
-  color: @primary-color;
+  color: var(--el-color-primary);
   text-decoration: none;
   transition: color @transition-fast;
 
   &:hover {
-    color: @primary-color-hover;
+    color: var(--el-color-primary-dark-2);
   }
 
   &:active {
-    color: @primary-color-pressed;
+    color: var(--el-color-primary-dark-2);
   }
 }
 
@@ -70,7 +70,7 @@ a {
 // 置于全局层：el-table-v2 的列渲染通过 h() 动态创建节点，scoped 选择器无法命中。
 // ============================================
 .recent-time {
-  color: @success-color;
+  color: var(--el-color-success);
   white-space: nowrap;
 
   &::before {
@@ -258,8 +258,8 @@ a {
 
     &.is-active {
       position: relative;
-      background-color: fade(@primary-accent, 14%);
-      color: @primary-color;
+      background-color: var(--el-color-primary-light-9);
+      color: var(--el-color-primary);
       font-weight: 500;
 
       &::before {
@@ -271,7 +271,7 @@ a {
         width: @menu-active-bar-width;
         height: 60%;
         border-radius: 0 @border-radius-sm @border-radius-sm 0;
-        background-color: @primary-accent;
+        background-color: var(--el-color-primary);
         transition: height @transition-smooth, opacity @transition-smooth;
       }
 
@@ -338,11 +338,22 @@ a {
 .text-left { text-align: left; }
 .text-right { text-align: right; }
 
-.text-primary { color: @primary-color; }
-.text-success { color: @success-color; }
-.text-warning { color: @warning-color; }
-.text-error { color: @error-color; }
+.text-primary { color: var(--el-color-primary); }
+.text-success { color: var(--el-color-success); }
+.text-warning { color: var(--el-color-warning); }
+.text-error { color: var(--el-color-danger); }
 .text-muted { color: @text-color-secondary; }
+
+// 表格单元格内的次要说明 / 错误信息（供 h() 渲染节点复用，随主题切换）
+.text-muted-xs {
+  color: @text-color-secondary;
+  font-size: @font-size-xs;
+}
+
+.text-danger-xs {
+  color: var(--el-color-danger);
+  font-size: @font-size-xs;
+}
 
 .bg-primary { background-color: @primary-color; }
 .bg-secondary { background-color: @bg-color-secondary; }
