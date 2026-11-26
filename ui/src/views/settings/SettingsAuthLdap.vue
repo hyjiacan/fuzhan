@@ -32,12 +32,14 @@
 
       <el-form-item label="Base DN">
         <el-input autocomplete="off" v-model="settings.auth.ldap.baseDN" placeholder="如 dc=example,dc=com" />
+        <div class="field-hint">检索起点。AD 形如 <code>DC=corp,DC=com</code>；可收窄到具体 OU（<code>OU=研发,DC=corp,DC=com</code>）以缩小检索范围</div>
       </el-form-item>
 
       <el-row :gutter="16">
         <el-col :span="12" :sm="12" :xs="24">
           <el-form-item label="绑定 DN">
             <el-input v-model="settings.auth.ldap.bindDN" placeholder="服务账号，仅用于目录查询，可留空" autocomplete="off" />
+            <div class="field-hint">Active Directory 默认禁止匿名检索，必须填写服务账号，如 <code>CN=svc_app,CN=Users,DC=corp,DC=com</code>；仅允许匿名搜索的 OpenLDAP 才可留空</div>
           </el-form-item>
         </el-col>
         <el-col :span="12" :sm="12" :xs="24">
@@ -48,25 +50,50 @@
       </el-row>
 
       <el-form-item label="用户过滤器">
-        <el-input autocomplete="off" v-model="settings.auth.ldap.userFilter" placeholder="如 (uid=%s) 或 AD 的 (sAMAccountName=%s)，%s 为用户名" />
+        <el-input autocomplete="off" v-model="settings.auth.ldap.userFilter" placeholder="如 (uid=%s) 或 AD 的 (&(objectClass=user)(sAMAccountName=%s))，%s 为用户名" />
         <div class="field-hint">%s 会被替换为登录用户名；留空则默认 (uid=%s)</div>
+        <el-alert
+          v-if="filterMissingPlaceholder"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="field-alert"
+          title="过滤器缺少 %s 占位符"
+        >
+          未包含 <code>%s</code> 时会被当作静态过滤器使用，会把 Base DN 下所有匹配条目全部查回。
+          AD 目录下会出现「存在 N 条匹配记录」导致登录失败。请改为形如
+          <code>(&(objectClass=user)(sAMAccountName=%s))</code>。
+        </el-alert>
       </el-form-item>
 
       <el-form-item label="用户名属性">
         <el-input autocomplete="off" v-model="settings.auth.ldap.usernameAttribute" placeholder="如 uid 或 sAMAccountName，留空按用户过滤器推导" />
-        <div class="field-hint">本地账号名取该属性；留空时从用户过滤器推导，回退 uid</div>
+        <div class="field-hint">本地账号名取该属性；留空时仅在过滤器为 <code>(attr=%s)</code> 这类简单形式时自动推导，复合过滤器会回退 <code>uid</code></div>
+        <el-alert
+          v-if="attributeDeriveRisk"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="field-alert"
+          title="建议显式填写用户名属性"
+        >
+          当前过滤器是复合表达式，留空时用户名属性会回退为 <code>uid</code>。
+          Active Directory 没有 <code>uid</code> 属性，请填写 <code>sAMAccountName</code>；
+          OpenLDAP 通常填写 <code>uid</code>。
+        </el-alert>
       </el-form-item>
 
       <el-form-item>
         <el-button type="warning" :loading="testing" @click="testConnection">测试连接</el-button>
         <span class="field-hint" v-if="testResult" style="margin-left: 12px;">{{ testResult }}</span>
+        <div class="field-hint">仅验证连通性、服务账号绑定与 Base DN 可读，不校验过滤器能否唯一定位用户</div>
       </el-form-item>
     </el-form>
   </el-card>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ConfigApi } from '@/api'
 
@@ -76,6 +103,23 @@ const props = defineProps({
 
 const testing = ref(false)
 const testResult = ref('')
+
+// 用户过滤器缺少 %s：会被后端当作静态过滤器整棵检索，AD 下必然报“存在 N 条匹配记录”
+const filterMissingPlaceholder = computed(() => {
+  const f = (props.settings.auth.ldap.userFilter || '').trim()
+  return f !== '' && !f.includes('%s')
+})
+
+// 用户名属性留空且过滤器为复合表达式：后端无法推导，会回退 uid（AD 无该属性）
+const attributeDeriveRisk = computed(() => {
+  const ld = props.settings.auth.ldap
+  if ((ld.usernameAttribute || '').trim() !== '') return false
+  const f = (ld.userFilter || '').trim()
+  if (f === '') return false
+  // 后端 usernameAttribute 只在 (attr=%s) 这类无逻辑符的简单等值过滤器上做推导
+  const inner = f.startsWith('(') ? f.replace(/^\(|\)$/g, '') : f
+  return /[&|!]/.test(inner)
+})
 
 // 切换 LDAPS 时同步默认端口：仅在当前端口是对应协议的默认值时联动，保留自定义端口
 // 关闭 LDAPS 时清除“跳过证书校验”，避免非 TLS 连接下残留无效配置
@@ -122,3 +166,10 @@ const testConnection = async () => {
   }
 }
 </script>
+
+<style scoped>
+.field-alert {
+  width: 100%;
+  margin-top: 6px;
+}
+</style>

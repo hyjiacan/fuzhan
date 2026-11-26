@@ -163,19 +163,24 @@ func (h *Handler) detectDirectoryUsernameConflict(resp *services.AuthResponse, m
 	if h.conflictAlreadyResolved(resp.Username) {
 		return
 	}
-	hit := make(chan struct{}, 1)
+	// 探测结果用带缓冲的 channel 回传：命中/未命中/出错都必须回写，
+	// 否则错误分支会让下面的 select 空等到超时，白白拖慢本地登录。
+	hit := make(chan bool, 1)
 	go func() {
 		if _, _, err := lookup.LookupDirectoryUser(resp.Username); err != nil {
 			utils.Debug("目录同名账号探测未命中，跳过冲突提示",
 				utils.String("username", resp.Username), utils.Err(err))
+			hit <- false
 			return
 		}
-		hit <- struct{}{}
+		hit <- true
 	}()
 	select {
-	case <-hit:
-		resp.IdentityConflictPending = true
-		resp.IdentityConflictProvider = services.LDAPProviderLabel()
+	case found := <-hit:
+		if found {
+			resp.IdentityConflictPending = true
+			resp.IdentityConflictProvider = services.LDAPProviderLabel()
+		}
 	case <-time.After(directoryConflictProbeTimeout):
 		utils.Info("目录同名账号探测超时，跳过冲突提示", utils.String("username", resp.Username))
 	}

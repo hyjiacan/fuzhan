@@ -3,9 +3,11 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/middleware"
@@ -369,6 +371,60 @@ func (f *fakeLDAPVerifier) VerifyCredentials(username, password string) (string,
 		return "", "", f.err
 	}
 	return f.dn, f.name, nil
+}
+
+// fakeLDAPDirectory 额外实现目录同名查询能力，用于覆盖登录后的冲突探测分支。
+type fakeLDAPDirectory struct {
+	fakeLDAPVerifier
+	lookupErr   error
+	lookupCalls int
+}
+
+func (f *fakeLDAPDirectory) LookupDirectoryUser(username string) (string, string, error) {
+	f.lookupCalls++
+	if f.lookupErr != nil {
+		return "", "", f.lookupErr
+	}
+	return "uid=" + username + ",dc=example,dc=com", username, nil
+}
+
+// TestDetectDirectoryUsernameConflict 回归：探测出错时必须立刻返回，
+// 不能因错误分支没有回写 channel 而空等到 directoryConflictProbeTimeout。
+func TestDetectDirectoryUsernameConflict(t *testing.T) {
+	_, h := setupIdentityConfirmTest(t)
+
+	// 目录查询报错（如过滤器配置错误命中多条）→ 视为无冲突且立即返回
+	dir := &fakeLDAPDirectory{fakeLDAPVerifier: fakeLDAPVerifier{enabled: true}, lookupErr: errors.New("目录中存在多条匹配记录")}
+	h.SetLDAPService(dir)
+	resp := &services.AuthResponse{Username: "admin"}
+	start := time.Now()
+	h.detectDirectoryUsernameConflict(resp, services.LoginMethodLocal)
+	if elapsed := time.Since(start); elapsed >= directoryConflictProbeTimeout {
+		t.Errorf("探测出错应立刻返回，实际耗时 %v", elapsed)
+	}
+	if resp.IdentityConflictPending {
+		t.Error("探测出错时不应标记冲突待确认")
+	}
+	if dir.lookupCalls != 1 {
+		t.Errorf("目录查询次数 = %d, want 1", dir.lookupCalls)
+	}
+
+	// 目录命中同名账号 → 标记冲突待确认
+	dir = &fakeLDAPDirectory{fakeLDAPVerifier: fakeLDAPVerifier{enabled: true}}
+	h.SetLDAPService(dir)
+	resp = &services.AuthResponse{Username: "alice"}
+	h.detectDirectoryUsernameConflict(resp, services.LoginMethodLocal)
+	if !resp.IdentityConflictPending || resp.IdentityConflictProvider != services.LDAPProviderLabel() {
+		t.Errorf("命中同名账号应标记冲突，实际 %+v", resp)
+	}
+
+	// 非本地登录方式不探测
+	dir = &fakeLDAPDirectory{fakeLDAPVerifier: fakeLDAPVerifier{enabled: true}}
+	h.SetLDAPService(dir)
+	h.detectDirectoryUsernameConflict(&services.AuthResponse{Username: "bob"}, "ldap")
+	if dir.lookupCalls != 0 {
+		t.Errorf("非本地登录不应触发探测，实际调用 %d 次", dir.lookupCalls)
+	}
 }
 
 // TestBindLDAPIdentity_Cases 覆盖成功、密码错误、非本地账号与未启用场景。
