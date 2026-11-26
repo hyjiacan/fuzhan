@@ -37,6 +37,7 @@
 5. 时间统一 UTC；大小/配额字符串用 `ParseQuotaString`；用户可配置路径走 `${work_dir}` 展开。
 6. 新增热生效的配置项时，确认是否需要在 `server.go` 或 `runScanTimerWorker` 的 `AddOnSaveHook` 中处理资源重启。
 7. 强制登录（`account.require_login`）优先级最高，LoginGate 白名单仅 auth/setup/health/options；`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名。
+8. 性能红线：写锁内不做 IO/fsync/索引调用且不得重复加锁；大文件与导出必须流式；缓存/限流表必须有界淘汰；大结果集列表接口应分页；请求超时按路由分级。前端高频数据用 `shallowRef` + 节流，异步结果带令牌或 `AbortController`，定时器/观察器成对清理，禁止 `deep: true` watch 大对象。细则见 `docs/development/development-guide.md` 的「性能规范」两节。
 
 ## 常用命令
 

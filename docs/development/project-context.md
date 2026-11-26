@@ -563,10 +563,12 @@ cd ui; yarn dev
 8. **前端构建产物不提交语义**：产物写入 `server/web`、`server/scalar`，属于 build 输出；改动前端后必须重新 `yarn build` 才能被后端 embed 到。
 9. **限流分层**：Captcha / Upload（仅控制面：session、finalize、url-tasks）/ Ticket / Download；分片 `/uploads/chunks` 不限流。
 10. **cli 脚本白名单**：`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名可下载。
-11. **IE 兜底**：SPA 导航与 NoRoute 时 302 到 `/lite`。
-12. **config 保存钩子**：`server.go`（JWT/日志/重启信号）与 `runScanTimerWorker`（扫描定时器/监听器重启）两处，新增热配置项时确认是否需要钩子。
-13. **命名不一致是静默失败的最大来源。** `ShouldBindJSON` 对不上 tag 的字段只会留空，不会报错；`c.PostForm("x")` / `c.Query("x")` 写错 key 同样静默返回空串。历史上「无效的会话ID」、验证码校验失效、文件校验值失败都属此类。新增读参一律用手写 snake key，并跑 `go test ./internal/naming/`。
-14. **`appconfig/api/handler.go` 的 `SaveConfig` 用裸字符串判断节点是否提交**（`present("root_dirs")`、`raw["storage_backend"]`、`sbFields["alert"]`）。改 DTO 的 `json` tag 时必须同步改这些字符串，否则配置保存会静默丢字段。
+11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。
+12. **请求超时按路由分级**：用 `middleware.RequestTimeout(d)` 分组挂载，不设全局 `http.Server` 超时（会截断大文件下载）；热点读路径必须透传 `c.Request.Context()`，否则 504 无法中断慢查询。
+13. **config 保存钩子**：`server.go`（JWT/日志/重启信号）与 `runScanTimerWorker`（扫描定时器/监听器重启）两处，新增热配置项时确认是否需要钩子。
+14. **性能红线**：写锁内不做 IO/fsync/Bluge 调用；不得在已持锁函数内重复加锁；大文件与导出必须流式；缓存/限流表必须有界并淘汰；大结果集列表接口应分页。前端高频数据用 `shallowRef` + 节流，异步结果带令牌或 `AbortController`，定时器/观察器必须成对清理，禁止 `deep: true` watch 大对象。细则见 `development-guide.md#性能规范后端-go` 与 `#性能规范前端-vue`。
+15. **命名不一致是静默失败的最大来源。** `ShouldBindJSON` 对不上 tag 的字段只会留空，不会报错；`c.PostForm("x")` / `c.Query("x")` 写错 key 同样静默返回空串。历史上「无效的会话ID」、验证码校验失效、文件校验值失败都属此类。新增读参一律用手写 snake key，并跑 `go test ./internal/naming/`。
+16. **`appconfig/api/handler.go` 的 `SaveConfig` 用裸字符串判断节点是否提交**（`present("root_dirs")`、`raw["storage_backend"]`、`sbFields["alert"]`）。改 DTO 的 `json` tag 时必须同步改这些字符串，否则配置保存会静默丢字段。
 
 ---
 

@@ -518,6 +518,44 @@ yarn test
 - 样式: 使用 Less
 - 遵循 Vue 3 组合式 API
 
+### 性能规范（后端 Go）
+
+> 来源：[服务器卡顿性能修复方案](../design/proposals/服务器卡顿性能修复方案-2026-11-24.md)（批次一~四）与[剩余实施计划](../design/proposals/服务器卡顿性能修复-剩余实施计划-2026-11-24.md)。新增/修改后端代码须按下表自检，违反即按缺陷处理。
+
+| 类别 | 规范 | 反例 / 说明 |
+|---|---|---|
+| 锁 | 写锁窗口内只做内存与 DB 变更；IO、网络、`fsync`、Bluge 调用一律移出锁外 | `lockWrite` 内调 `IndexFile` 会让全站请求串行等一次同步 `fsync` |
+| 锁 | 不得在「调用方已持锁」的函数内部重复加锁 | `collapsePublicRecordDuplicates` 约定调用方持锁，移进锁内会永久自死锁 |
+| 锁 | 计数/统计表用分片锁；`RLock` 内只拷贝快照，超期清理交给周期任务 | 在 `RLock` 内 `delete` 是数据竞争 |
+| 写入 | 索引写入走 `writer.Batch` 批量提交；批量写入器用「入队成功 / 落盘 spill / 丢弃」三态，禁止回退同步写库 | 请求路径上禁止同步 `fsync`；缓冲满时写应急落盘文件并计数 |
+| 队列 | 文件监听、记录器等用有界队列 + 背压，禁止按事件无界起 goroutine | 同一路径的 `MarkHashPending` / `SyncFile` 必须保序 |
+| 并发度 | 哈希/扫描等 worker 并发数走配置（`index.hash_workers`），不得写死；按路径串行，避免竞态 | 并发提速的前提是不抢同一把全局写锁 |
+| 内存 | 大文件、导出、远端合并必须流式（`io.Copy` / `http.ServeContent` + Range）；禁止整文件、整表读入内存 | `Walk` 类扫描要加超时与并发上限 |
+| 查询 | 大结果集列表接口应支持分页（`page` / `page_size`，默认 200、上限 500）；只 `Select` 必要列 | 已有分页接口见 `admin/url-tasks`；文件列表分页按方案 F-16 推进，实施后不传参返回第一页 |
+| 查询 | 聚合下推 SQL 侧；无 `WHERE` 的全表 `Count` 加 60s 缓存；批量写合并为多值 INSERT / 批量 UPDATE，禁止逐条事务 | 改库项需 SQLite / MySQL / PostgreSQL 各验证一次 |
+| 缓存 | 所有缓存、限流表、去重表必须有上限与淘汰（TTL / LRU） | 无界 `map` 一律视为内存泄漏 |
+| 超时 | 用 `middleware.RequestTimeout` 按路由分级挂载，禁止全局统一超时 | 下载/上传/export/finalize 用长超时；慢查询必须透传 `c.Request.Context()`，否则 504 无法中断 |
+| 验收 | 并发/锁改动补 `go test -race`；性能项需给出改动前后 P50/P99、`runtime.NumGoroutine()`、heap 对比 | 验收总则见方案 §0.3 |
+
+### 性能规范（前端 Vue）
+
+> 来源：[前端性能与兼容性优化方案](../design/proposals/前端性能与兼容性优化方案-2026-11-26.md)（P0~P2 + 兼容兜底）。写 Vue 代码前按下表自检。
+
+| 类别 | 规范 | 反例 / 说明 |
+|---|---|---|
+| 高频更新 | 进度、帧级数据放 `shallowRef` + `Map` 或节流 200~500ms，不直接写 deep reactive 队列项 | 每片写 `progress/speed/remaining/elapsed/displayText` 会让整个 `v-for` 全量 patch |
+| 列表 | 大数组 `push` 原地追加 + `triggerRef`；过滤结果增量维护 | 每帧 `arr = arr.concat(...)` + 全量 `filter` |
+| 定时器 | `setInterval` / `setTimeout` / `PerformanceObserver` / `addEventListener` / `ResizeObserver` 必须在 `onUnmounted` 成对清理 | 禁止用轮询「等待」异步循环退出 |
+| 取消 | 可取消的请求/上传用 `AbortController`，取消或卸载时 `abort()` | 100ms 轮询 `status !== 'uploading'` 属于反模式 |
+| 竞态 | 搜索、预览、分页等异步结果必须带自增令牌或 `AbortController`，过期响应直接丢弃 | 先清空列表再请求 → 闪白 + 结果错乱 |
+| 请求 | 输入类请求 200~300ms 防抖；同一数据多处使用收敛到 store 单例 promise；轮询无活跃任务时 `clearInterval` | `/health`、`unreadSummary` 不得多处各自轮询 |
+| watch | 禁止 `deep: true` watch 整行对象或大对象，只 watch 原始值（`path` / `id` / `visible`） | `store.updateFile` 替换整行会触发预览内容整份重下 |
+| 组件 | 重组件用 `defineAsyncComponent`；列表页按需 `keep-alive`；静态数据上提到父层缓存一次 | 设置页 9 个分区静态打包 + `:key` 强制卸载重建 |
+| 资源 | 上传完成的 `File`/`Blob` 置 `null` 并 `revokeObjectURL`；ECharts `dispose()` + resize 解绑 | 否则单会话上传多个大文件即 GB 级内存驻留 |
+| 图表 | 按脏标记 `setOption`，曲线只局部更新（`{ series: [...] }`） | 每帧对全部图表全量重建 |
+| 构建 | element-plus 用 `element-plus/es/components/<name>/index` 按需路径；图片加 `loading="lazy"` / `decoding="async"` 与宽高占位 | 手写 `from 'element-plus'` 桶导入会拖入未用模块 |
+| 兼容兜底 | 只写在 `ui/index.html` 的内联 ES5（不得依赖 Vue / 构建产物）；判定统一走 `ui/src/utils/compat.js`；跳转 `/lite` 带 `reason` | 移除 `legacy` 产物（改 `build.target: es2020`）须先经过运行时兜底观察期 |
+
 ---
 
 ## 常见问题
