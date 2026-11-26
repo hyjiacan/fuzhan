@@ -57,11 +57,6 @@
         <div class="field-hint">本地账号名取该属性；留空时从用户过滤器推导，回退 uid</div>
       </el-form-item>
 
-      <el-form-item label="自动创建本地用户">
-        <el-switch v-model="settings.auth.ldap.autoCreateUser" />
-        <div class="field-hint" style="margin-left: 12px;">用户首次通过 LDAP 登录时自动建立本地账户</div>
-      </el-form-item>
-
       <el-form-item>
         <el-button type="warning" :loading="testing" @click="testConnection">测试连接</el-button>
         <span class="field-hint" v-if="testResult" style="margin-left: 12px;">{{ testResult }}</span>
@@ -110,7 +105,6 @@ const testConnection = async () => {
       bind_password: ld.bindPassword,
       user_filter: ld.userFilter,
       username_attribute: ld.usernameAttribute,
-      auto_create_user: ld.autoCreateUser,
       insecure_skip_verify: ld.insecureSkipVerify
     })
     if (res.success) {

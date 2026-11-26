@@ -170,7 +170,6 @@ const FIELD_LABELS = {
   'auth.ldap.bind_password': '绑定密码',
   'auth.ldap.user_filter': '用户过滤器',
   'auth.ldap.username_attribute': '用户名属性',
-  'auth.ldap.auto_create_user': '自动创建本地用户',
   'auth.ldap.insecure_skip_verify': '跳过证书校验',
   'auth.oauth2': 'OAuth2 / OIDC',
   'auth.oauth2.enabled': '启用外部认证',
@@ -186,7 +185,6 @@ const FIELD_LABELS = {
   'auth.oauth2.username_claim': '用户名取值字段',
   'auth.oauth2.display_name_claim': '显示名取值字段',
   'auth.oauth2.email_claim': '邮箱取值字段',
-  'auth.oauth2.auto_create_user': '自动创建本地用户',
   'auth.oauth2.insecure_skip_verify': '跳过证书校验'
 }
 

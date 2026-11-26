@@ -34,7 +34,6 @@ type LDAPConfig struct {
 	UserFilter   string `yaml:"user_filter"`
 	// UsernameAttribute 本地用户名取值的目录属性；留空时按 user_filter 推导，回退 uid
 	UsernameAttribute  string `yaml:"username_attribute"`
-	AutoCreateUser     bool   `yaml:"auto_create_user"`
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
 }
 
@@ -71,12 +70,6 @@ func (s *LDAPService) GetConfig() *LDAPConfig {
 func (s *LDAPService) IsEnabled() bool {
 	cfg := s.GetConfig()
 	return cfg != nil && cfg.Enabled && cfg.Host != "" && cfg.BaseDN != ""
-}
-
-// AllowsAutoCreate 是否允许目录认证成功后为本地不存在的用户 JIT 建号
-func (s *LDAPService) AllowsAutoCreate() bool {
-	cfg := s.GetConfig()
-	return cfg != nil && cfg.AutoCreateUser
 }
 
 // dial 建立到 LDAP 服务器的连接（LDAPS 时使用 TLS 配置），统一处理超时
@@ -361,7 +354,7 @@ func (s *LDAPService) findOrCreateUser(username string, attrs map[string]string,
 //  1. 按 (auth_type=ldap, provider_name=ldap, external_id=DN) 命中绑定 → 返回绑定用户；
 //     目录用户名变化时尝试同步本地用户名，冲突则拒绝。
 //  2. 未命中绑定 → 按用户名（精确 + 大小写不敏感）查本地用户：
-//     - 不存在：auto_create_user 开启则 JIT 建号并写绑定，否则拒绝；
+//     - 不存在：JIT 建号并写绑定；
 //     - 已存在且 auth_source=ldap、provider 匹配 → 历史用户，补齐绑定后放行；
 //     - 已存在但归属其它认证源或 provider 不匹配 → 拒绝并记录安全事件，不修改任何字段。
 func (s *LDAPService) resolveUser(username string, attrs map[string]string, createdVia string) (*models.User, bool, error) {
@@ -405,10 +398,6 @@ func (s *LDAPService) resolveUser(username string, attrs map[string]string, crea
 		return nil, false, fmt.Errorf("查询用户失败: %w", err)
 	}
 	if user == nil {
-		cfg := s.GetConfig()
-		if cfg == nil || !cfg.AutoCreateUser {
-			return nil, false, services.ErrAccountUnavailable
-		}
 		created, err := s.createUserWithBinding(username, attrs, createdVia)
 		if err != nil {
 			return nil, false, err

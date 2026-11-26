@@ -51,7 +51,6 @@ type OAuth2Config struct {
 	UsernameClaim      string   `yaml:"username_claim,omitempty"`
 	DisplayNameClaim   string   `yaml:"display_name_claim,omitempty"`
 	EmailClaim         string   `yaml:"email_claim,omitempty"`
-	AutoCreateUser     bool     `yaml:"auto_create_user,omitempty"`
 	InsecureSkipVerify bool     `yaml:"insecure_skip_verify,omitempty"`
 }
 
@@ -1027,7 +1026,7 @@ func (s *OAuth2Service) providerName(cfg *OAuth2Config) string {
 // 解析顺序（与方案 §4.4.2 一致）：
 //  1. 按 (oauth2, oauth2:<provider_id>, sub) 命中绑定 → 返回绑定用户。
 //  2. 未命中绑定 → 按用户名查本地用户：
-//     - 不存在：auto_create_user 开启则 JIT 建号并写绑定；
+//     - 不存在：JIT 建号并写绑定；
 //     - 已存在：一律拒绝并记录待处理身份冲突（不再同名即绑定，也不再追加后缀建新账号）。
 func (s *OAuth2Service) findOrCreateUser(info *oauthUserInfo) (*models.User, error) {
 	cfg := s.GetConfig()
@@ -1090,10 +1089,7 @@ func (s *OAuth2Service) findOrCreateUser(info *oauthUserInfo) (*models.User, err
 		}
 	}
 
-	// 3. 本地不存在：按配置决定是否自动创建（用户与绑定同事务写入）
-	if cfg == nil || !cfg.AutoCreateUser {
-		return nil, services.ErrAccountUnavailable
-	}
+	// 3. 本地不存在：直接 JIT 建号（用户与绑定同事务写入）
 	uuid, err := generateOAuthUUID()
 	if err != nil {
 		return nil, err

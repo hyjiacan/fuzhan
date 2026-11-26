@@ -248,7 +248,7 @@ func TestLDAPService_FindOrCreateUser_LocalConflict(t *testing.T) {
 	}
 
 	svc := NewLDAPService(db, &LDAPConfig{
-		Enabled: true, Host: "ldap.example.com", BaseDN: "dc=example,dc=com", AutoCreateUser: true,
+		Enabled: true, Host: "ldap.example.com", BaseDN: "dc=example,dc=com",
 	})
 	_, err := svc.findOrCreateUser("conflict_user", map[string]string{
 		"dn":   "uid=conflict_user,dc=example,dc=com",
@@ -327,10 +327,9 @@ func TestLDAPService_FindOrCreateUser_AutoCreate(t *testing.T) {
 	db := setupLDAPTestDB(t)
 
 	svc := NewLDAPService(db, &LDAPConfig{
-		Enabled:        true,
-		Host:           "ldap.example.com",
-		BaseDN:         "dc=example,dc=com",
-		AutoCreateUser: true,
+		Enabled: true,
+		Host:    "ldap.example.com",
+		BaseDN:  "dc=example,dc=com",
 	})
 
 	user, err := svc.findOrCreateUser("new_ldap_user", map[string]string{
@@ -353,24 +352,6 @@ func TestLDAPService_FindOrCreateUser_AutoCreate(t *testing.T) {
 	var record models.AuthRecord
 	if err := db.Where("user_id = ? AND auth_type = ?", user.ID, "ldap").First(&record).Error; err != nil {
 		t.Errorf("认证记录未创建: %v", err)
-	}
-}
-
-func TestLDAPService_FindOrCreateUser_NoAutoCreate(t *testing.T) {
-	db := setupLDAPTestDB(t)
-
-	svc := NewLDAPService(db, &LDAPConfig{
-		Enabled:        true,
-		Host:           "ldap.example.com",
-		BaseDN:         "dc=example,dc=com",
-		AutoCreateUser: false,
-	})
-
-	_, err := svc.findOrCreateUser("nonexistent_user", map[string]string{
-		"dn": "uid=nonexistent_user,dc=example,dc=com",
-	}, models.CreatedViaLDAPJIT)
-	if !errors.Is(err, services.ErrAccountUnavailable) {
-		t.Fatal("未启用自动创建时应返回账号不可用错误")
 	}
 }
 

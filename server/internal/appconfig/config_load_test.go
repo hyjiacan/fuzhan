@@ -40,7 +40,6 @@ auth:
     bind_password: secret
     user_filter: "(uid=%s)"
     username_attribute: uid
-    auto_create_user: true
     insecure_skip_verify: true
   oauth2:
     enabled: false
@@ -59,7 +58,6 @@ auth:
     username_claim: sub
     display_name_claim: name
     email_claim: email
-    auto_create_user: true
     insecure_skip_verify: true
 mcp:
   enabled: true
@@ -109,8 +107,8 @@ mcp:
 	if ldap.UserFilter != "(uid=%s)" || ldap.UsernameAttribute != "uid" {
 		t.Errorf("Auth.LDAP 用户检索字段未加载: %+v", ldap)
 	}
-	if !ldap.AutoCreateUser || !ldap.InsecureSkipVerify {
-		t.Errorf("Auth.LDAP 自动创建/证书校验字段未加载: %+v", ldap)
+	if !ldap.InsecureSkipVerify {
+		t.Errorf("Auth.LDAP 证书校验字段未加载: %+v", ldap)
 	}
 
 	oauth := GlobalConfig.Auth.OAuth2
@@ -130,8 +128,8 @@ mcp:
 	if oauth.UsernameClaim != "sub" || oauth.DisplayNameClaim != "name" || oauth.EmailClaim != "email" {
 		t.Errorf("Auth.OAuth2 claim 未加载: %+v", oauth)
 	}
-	if !oauth.AutoCreateUser || !oauth.InsecureSkipVerify {
-		t.Errorf("Auth.OAuth2 开关未加载: %+v", oauth)
+	if !oauth.InsecureSkipVerify {
+		t.Errorf("Auth.OAuth2 证书校验开关未加载: %+v", oauth)
 	}
 
 	// MCP 顶层节必须被 readConfig 加载，否则保存后重启开关会丢失

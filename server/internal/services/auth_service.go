@@ -42,8 +42,7 @@ const (
 // 避免 services 和 internal/auth 之间的循环依赖
 type LDAPAuthenticator interface {
 	IsEnabled() bool
-	// AllowsAutoCreate 是否允许在本地无同名账号时 JIT 建号
-	AllowsAutoCreate() bool
+	// Authenticate 校验目录凭据；本地无同名账号时直接 JIT 建号
 	Authenticate(username, password string) (*models.User, error)
 }
 
@@ -242,8 +241,8 @@ func (s *AuthService) loginByPassword(username, password string) (*models.User, 
 		}
 	}
 
-	// 本地不存在：仅在 LDAP 启用且允许自动建号时尝试目录认证（成功后 JIT 建号）
-	if s.ldapService != nil && s.ldapService.IsEnabled() && s.ldapService.AllowsAutoCreate() {
+	// 本地不存在：LDAP 启用时直接走目录认证（成功后 JIT 建号）
+	if s.ldapService != nil && s.ldapService.IsEnabled() {
 		return s.authenticateLDAP(username, password)
 	}
 	return nil, "", ErrInvalidCredentials

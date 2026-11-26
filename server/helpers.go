@@ -61,7 +61,6 @@ func oauth2ConfigFromApp(c appconfig.OAuth2Config) *auth.OAuth2Config {
 		UsernameClaim:      c.UsernameClaim,
 		DisplayNameClaim:   c.DisplayNameClaim,
 		EmailClaim:         c.EmailClaim,
-		AutoCreateUser:     c.AutoCreateUser,
 		InsecureSkipVerify: c.InsecureSkipVerify,
 	}
 }

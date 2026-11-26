@@ -63,7 +63,6 @@ type OAuth2ConfigDTO struct {
 	UsernameClaim      string   `json:"username_claim"`
 	DisplayNameClaim   string   `json:"display_name_claim"`
 	EmailClaim         string   `json:"email_claim"`
-	AutoCreateUser     bool     `json:"auto_create_user"`
 	InsecureSkipVerify bool     `json:"insecure_skip_verify"`
 }
 
@@ -78,7 +77,6 @@ type LDAPConfigDTO struct {
 	BindPassword       string `json:"bind_password"`
 	UserFilter         string `json:"user_filter"`
 	UsernameAttribute  string `json:"username_attribute"`
-	AutoCreateUser     bool   `json:"auto_create_user"`
 	InsecureSkipVerify bool   `json:"insecure_skip_verify"`
 }
 
@@ -666,7 +664,6 @@ func (c *Config) ToDTO() ConfigDTO {
 				BindPassword:       c.Auth.LDAP.BindPassword,
 				UserFilter:         c.Auth.LDAP.UserFilter,
 				UsernameAttribute:  c.Auth.LDAP.UsernameAttribute,
-				AutoCreateUser:     c.Auth.LDAP.AutoCreateUser,
 				InsecureSkipVerify: c.Auth.LDAP.InsecureSkipVerify,
 			},
 			OAuth2: OAuth2ConfigDTO{
@@ -684,7 +681,6 @@ func (c *Config) ToDTO() ConfigDTO {
 				UsernameClaim:      c.Auth.OAuth2.UsernameClaim,
 				DisplayNameClaim:   c.Auth.OAuth2.DisplayNameClaim,
 				EmailClaim:         c.Auth.OAuth2.EmailClaim,
-				AutoCreateUser:     c.Auth.OAuth2.AutoCreateUser,
 				InsecureSkipVerify: c.Auth.OAuth2.InsecureSkipVerify,
 			},
 		},
@@ -903,7 +899,6 @@ func ConfigFromDTO(dto ConfigDTO) Config {
 	cfg.Auth.LDAP.BindPassword = dto.Auth.LDAP.BindPassword
 	cfg.Auth.LDAP.UserFilter = dto.Auth.LDAP.UserFilter
 	cfg.Auth.LDAP.UsernameAttribute = dto.Auth.LDAP.UsernameAttribute
-	cfg.Auth.LDAP.AutoCreateUser = dto.Auth.LDAP.AutoCreateUser
 	cfg.Auth.LDAP.InsecureSkipVerify = dto.Auth.LDAP.InsecureSkipVerify
 
 	// OAuth2/OIDC 认证配置
@@ -921,7 +916,6 @@ func ConfigFromDTO(dto ConfigDTO) Config {
 	cfg.Auth.OAuth2.UsernameClaim = dto.Auth.OAuth2.UsernameClaim
 	cfg.Auth.OAuth2.DisplayNameClaim = dto.Auth.OAuth2.DisplayNameClaim
 	cfg.Auth.OAuth2.EmailClaim = dto.Auth.OAuth2.EmailClaim
-	cfg.Auth.OAuth2.AutoCreateUser = dto.Auth.OAuth2.AutoCreateUser
 	cfg.Auth.OAuth2.InsecureSkipVerify = dto.Auth.OAuth2.InsecureSkipVerify
 
 	return cfg

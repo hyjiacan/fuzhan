@@ -646,8 +646,6 @@ type OAuth2Config struct {
 	DisplayNameClaim string `yaml:"display_name_claim,omitempty"`
 	// EmailClaim 邮箱取值字段，默认 email
 	EmailClaim string `yaml:"email_claim,omitempty"`
-	// AutoCreateUser 认证通过后自动创建本地用户（关闭时仅允许已存在的本地用户登录）
-	AutoCreateUser bool `yaml:"auto_create_user,omitempty"`
 	// InsecureSkipVerify 是否跳过 TLS 证书校验（默认 false，仅测试/自签名环境开启）
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify,omitempty"`
 }
@@ -688,7 +686,6 @@ type LDAPClientConfig struct {
 	UserFilter   string `yaml:"user_filter"`
 	// UsernameAttribute 本地用户名取值的目录属性；留空时按 user_filter 推导，回退 uid
 	UsernameAttribute string `yaml:"username_attribute"`
-	AutoCreateUser    bool   `yaml:"auto_create_user"`
 	// InsecureSkipVerify 是否跳过 LDAPS 证书校验（默认 false，安全）
 	// 仅测试环境或使用自签名证书时可设为 true
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`

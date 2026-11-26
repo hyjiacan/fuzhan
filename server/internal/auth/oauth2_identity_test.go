@@ -57,11 +57,11 @@ func TestOAuth2FindOrCreateUser_BindingHit(t *testing.T) {
 	}
 }
 
-// TestOAuth2FindOrCreateUser_JIT 本地不存在且允许建号时创建 oauth2 用户与绑定。
+// TestOAuth2FindOrCreateUser_JIT 本地不存在时创建 oauth2 用户与绑定。
 func TestOAuth2FindOrCreateUser_JIT(t *testing.T) {
 	db := setupOAuth2TestDB(t)
 	svc := NewOAuth2Service(db, &OAuth2Config{
-		Enabled: true, ProviderID: "keycloak-prod", AutoCreateUser: true,
+		Enabled: true, ProviderID: "keycloak-prod",
 	})
 
 	got, err := svc.findOrCreateUser(&oauthUserInfo{Subject: "sub-2", Username: "new_oauth", DisplayName: "新用户"})
@@ -91,7 +91,7 @@ func TestOAuth2FindOrCreateUser_SameNameRejected(t *testing.T) {
 	}
 
 	svc := NewOAuth2Service(db, &OAuth2Config{
-		Enabled: true, ProviderID: "keycloak-prod", AutoCreateUser: true,
+		Enabled: true, ProviderID: "keycloak-prod",
 	})
 	_, err := svc.findOrCreateUser(&oauthUserInfo{Subject: "sub-3", Username: "same_name", DisplayName: "张三"})
 	if !errors.Is(err, services.ErrAccountUnavailable) {
@@ -115,15 +115,5 @@ func TestOAuth2FindOrCreateUser_SameNameRejected(t *testing.T) {
 	db.Model(&models.AuthRecord{}).Where("user_id = ?", local.ID).Count(&count)
 	if count != 0 {
 		t.Errorf("冲突不得写入绑定，实际 %d 条", count)
-	}
-}
-
-// TestOAuth2FindOrCreateUser_NoAutoCreate 未允许自动建号且本地不存在时拒绝登录。
-func TestOAuth2FindOrCreateUser_NoAutoCreate(t *testing.T) {
-	db := setupOAuth2TestDB(t)
-	svc := NewOAuth2Service(db, &OAuth2Config{Enabled: true, ProviderID: "keycloak-prod"})
-
-	if _, err := svc.findOrCreateUser(&oauthUserInfo{Subject: "sub-4", Username: "unknown_oauth"}); !errors.Is(err, services.ErrAccountUnavailable) {
-		t.Fatalf("未允许自动建号时应拒绝，实际 err=%v", err)
 	}
 }

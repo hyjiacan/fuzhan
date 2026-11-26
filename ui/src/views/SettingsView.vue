@@ -385,7 +385,6 @@ const settings = reactive({
       bindPassword: '',
       userFilter: '',
       usernameAttribute: '',
-      autoCreateUser: false,
       insecureSkipVerify: false
     },
     oauth2: {
@@ -402,7 +401,6 @@ const settings = reactive({
       usernameClaim: '',
       displayNameClaim: '',
       emailClaim: '',
-      autoCreateUser: false,
       insecureSkipVerify: false
     }
   }
@@ -623,7 +621,6 @@ const loadSettings = async () => {
           bindPassword: cfg.auth?.ldap?.bind_password || '',
           userFilter: cfg.auth?.ldap?.user_filter || '',
           usernameAttribute: cfg.auth?.ldap?.username_attribute || '',
-          autoCreateUser: cfg.auth?.ldap?.auto_create_user ?? false,
           insecureSkipVerify: cfg.auth?.ldap?.insecure_skip_verify ?? false
         },
         oauth2: {
@@ -641,7 +638,6 @@ const loadSettings = async () => {
           usernameClaim: cfg.auth?.oauth2?.username_claim || '',
           displayNameClaim: cfg.auth?.oauth2?.display_name_claim || '',
           emailClaim: cfg.auth?.oauth2?.email_claim || '',
-          autoCreateUser: cfg.auth?.oauth2?.auto_create_user ?? false,
           insecureSkipVerify: cfg.auth?.oauth2?.insecure_skip_verify ?? false
         }
       }
@@ -917,7 +913,6 @@ const doSaveSettings = async () => {
           bind_password: settings.auth.ldap.bindPassword,
           user_filter: settings.auth.ldap.userFilter,
           username_attribute: settings.auth.ldap.usernameAttribute,
-          auto_create_user: settings.auth.ldap.autoCreateUser,
           insecure_skip_verify: settings.auth.ldap.insecureSkipVerify
         },
         oauth2: {
@@ -935,7 +930,6 @@ const doSaveSettings = async () => {
           username_claim: settings.auth.oauth2.usernameClaim,
           display_name_claim: settings.auth.oauth2.displayNameClaim,
           email_claim: settings.auth.oauth2.emailClaim,
-          auto_create_user: settings.auth.oauth2.autoCreateUser,
           insecure_skip_verify: settings.auth.oauth2.insecureSkipVerify
         }
       }

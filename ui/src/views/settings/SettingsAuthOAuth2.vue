@@ -90,11 +90,6 @@
         用户名回退链：配置字段 → 邮箱前缀 → sub
       </div>
 
-      <el-form-item label="自动创建本地用户">
-        <el-switch v-model="settings.auth.oauth2.autoCreateUser" />
-        <div class="field-hint" style="margin-left: 12px;">关闭时仅允许已存在的本地用户通过外部认证登录</div>
-      </el-form-item>
-
       <el-form-item label="跳过证书校验">
         <el-switch v-model="settings.auth.oauth2.insecureSkipVerify" />
         <div class="field-hint" style="margin-left: 12px;">仅自签名/测试环境开启（默认关闭，更安全）</div>
@@ -149,7 +144,6 @@ const buildPayload = () => {
     username_claim: o.usernameClaim,
     display_name_claim: o.displayNameClaim,
     email_claim: o.emailClaim,
-    auto_create_user: o.autoCreateUser,
     insecure_skip_verify: o.insecureSkipVerify
   }
 }

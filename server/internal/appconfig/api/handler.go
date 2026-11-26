@@ -862,7 +862,6 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		appconfig.GlobalConfig.Auth.LDAP.BindPassword = ld.BindPassword
 		appconfig.GlobalConfig.Auth.LDAP.UserFilter = ld.UserFilter
 		appconfig.GlobalConfig.Auth.LDAP.UsernameAttribute = ld.UsernameAttribute
-		appconfig.GlobalConfig.Auth.LDAP.AutoCreateUser = ld.AutoCreateUser
 		appconfig.GlobalConfig.Auth.LDAP.InsecureSkipVerify = ld.InsecureSkipVerify
 		updates.Add("auth.ldap.enabled", ld.Enabled)
 		updates.Add("auth.ldap.host", ld.Host)
@@ -873,7 +872,6 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		updates.Add("auth.ldap.bind_password", ld.BindPassword)
 		updates.Add("auth.ldap.user_filter", ld.UserFilter)
 		updates.Add("auth.ldap.username_attribute", ld.UsernameAttribute)
-		updates.Add("auth.ldap.auto_create_user", ld.AutoCreateUser)
 		updates.Add("auth.ldap.insecure_skip_verify", ld.InsecureSkipVerify)
 	}
 
@@ -894,7 +892,6 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		appconfig.GlobalConfig.Auth.OAuth2.UsernameClaim = oauth.UsernameClaim
 		appconfig.GlobalConfig.Auth.OAuth2.DisplayNameClaim = oauth.DisplayNameClaim
 		appconfig.GlobalConfig.Auth.OAuth2.EmailClaim = oauth.EmailClaim
-		appconfig.GlobalConfig.Auth.OAuth2.AutoCreateUser = oauth.AutoCreateUser
 		appconfig.GlobalConfig.Auth.OAuth2.InsecureSkipVerify = oauth.InsecureSkipVerify
 		updates.Add("auth.oauth2.enabled", oauth.Enabled)
 		updates.Add("auth.oauth2.provider_id", oauth.ProviderID)
@@ -914,7 +911,6 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		updates.Add("auth.oauth2.username_claim", oauth.UsernameClaim)
 		updates.Add("auth.oauth2.display_name_claim", oauth.DisplayNameClaim)
 		updates.Add("auth.oauth2.email_claim", oauth.EmailClaim)
-		updates.Add("auth.oauth2.auto_create_user", oauth.AutoCreateUser)
 		updates.Add("auth.oauth2.insecure_skip_verify", oauth.InsecureSkipVerify)
 	}
 
@@ -1071,7 +1067,6 @@ func (h *Handler) TestLDAPConfig(c *gin.Context) {
 			BindPassword:       saved.BindPassword,
 			UserFilter:         saved.UserFilter,
 			UsernameAttribute:  saved.UsernameAttribute,
-			AutoCreateUser:     saved.AutoCreateUser,
 			InsecureSkipVerify: saved.InsecureSkipVerify,
 		}
 	}
@@ -1091,7 +1086,6 @@ func (h *Handler) TestLDAPConfig(c *gin.Context) {
 		BindPassword:       dto.BindPassword,
 		UserFilter:         dto.UserFilter,
 		UsernameAttribute:  dto.UsernameAttribute,
-		AutoCreateUser:     dto.AutoCreateUser,
 		InsecureSkipVerify: dto.InsecureSkipVerify,
 	})
 	if err := svc.TestConnection(); err != nil {
@@ -1132,7 +1126,6 @@ func (h *Handler) TestOAuth2Config(c *gin.Context) {
 		UsernameClaim:      dto.UsernameClaim,
 		DisplayNameClaim:   dto.DisplayNameClaim,
 		EmailClaim:         dto.EmailClaim,
-		AutoCreateUser:     dto.AutoCreateUser,
 		InsecureSkipVerify: dto.InsecureSkipVerify,
 	})
 	if err := svc.TestConnection(); err != nil {

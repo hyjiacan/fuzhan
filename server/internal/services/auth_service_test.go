@@ -13,15 +13,13 @@ import (
 
 // fakeLDAPAuthenticator 记录调用次数，用于断言本地账号登录不会访问目录。
 type fakeLDAPAuthenticator struct {
-	enabled    bool
-	autoCreate bool
-	calls      int
-	user       *models.User
-	err        error
+	enabled bool
+	calls   int
+	user    *models.User
+	err     error
 }
 
-func (f *fakeLDAPAuthenticator) IsEnabled() bool        { return f.enabled }
-func (f *fakeLDAPAuthenticator) AllowsAutoCreate() bool { return f.autoCreate }
+func (f *fakeLDAPAuthenticator) IsEnabled() bool { return f.enabled }
 
 func (f *fakeLDAPAuthenticator) Authenticate(username, password string) (*models.User, error) {
 	f.calls++
@@ -71,7 +69,7 @@ func TestLoginByPassword_LocalUserSkipsLDAP(t *testing.T) {
 	db := setupAuthTestDB(t)
 	createTestUser(t, db, "local_user", "correct-password", models.AuthSourceLocal)
 
-	ldap := &fakeLDAPAuthenticator{enabled: true, autoCreate: true}
+	ldap := &fakeLDAPAuthenticator{enabled: true}
 	svc := NewAuthService(db)
 	svc.SetLDAPService(ldap)
 
@@ -152,7 +150,7 @@ func TestLoginByPassword_OAuth2RejectsPassword(t *testing.T) {
 	db := setupAuthTestDB(t)
 	createTestUser(t, db, "oauth_user", "local-password", models.AuthSourceOAuth2)
 
-	ldap := &fakeLDAPAuthenticator{enabled: true, autoCreate: true}
+	ldap := &fakeLDAPAuthenticator{enabled: true}
 	svc := NewAuthService(db)
 	svc.SetLDAPService(ldap)
 
@@ -164,12 +162,12 @@ func TestLoginByPassword_OAuth2RejectsPassword(t *testing.T) {
 	}
 }
 
-// TestLoginByPassword_UnknownUserJIT 本地不存在时仅在 LDAP 启用且允许建号时走目录认证。
+// TestLoginByPassword_UnknownUserJIT 本地不存在且 LDAP 启用时直接走目录认证并 JIT 建号。
 func TestLoginByPassword_UnknownUserJIT(t *testing.T) {
 	db := setupAuthTestDB(t)
 
 	jitUser := models.User{UUID: "uuid-jit", Username: "jit_user", Role: "user", AuthSource: models.AuthSourceLDAP}
-	ldap := &fakeLDAPAuthenticator{enabled: true, autoCreate: true, user: &jitUser}
+	ldap := &fakeLDAPAuthenticator{enabled: true, user: &jitUser}
 	svc := NewAuthService(db)
 	svc.SetLDAPService(ldap)
 
@@ -182,11 +180,11 @@ func TestLoginByPassword_UnknownUserJIT(t *testing.T) {
 	}
 }
 
-// TestLoginByPassword_UnknownUserNoAutoCreate 未允许自动建号时目录认证不发起，返回通用失败。
-func TestLoginByPassword_UnknownUserNoAutoCreate(t *testing.T) {
+// TestLoginByPassword_UnknownUserLDAPDisabled LDAP 未启用时未知账号不发起目录认证，返回通用失败。
+func TestLoginByPassword_UnknownUserLDAPDisabled(t *testing.T) {
 	db := setupAuthTestDB(t)
 
-	ldap := &fakeLDAPAuthenticator{enabled: true, autoCreate: false}
+	ldap := &fakeLDAPAuthenticator{enabled: false}
 	svc := NewAuthService(db)
 	svc.SetLDAPService(ldap)
 
@@ -194,7 +192,7 @@ func TestLoginByPassword_UnknownUserNoAutoCreate(t *testing.T) {
 		t.Errorf("未知账号应返回通用凭据错误，实际 %v", err)
 	}
 	if ldap.calls != 0 {
-		t.Errorf("未允许自动建号时不应调用 LDAP，实际 %d 次", ldap.calls)
+		t.Errorf("LDAP 未启用时不应调用目录认证，实际 %d 次", ldap.calls)
 	}
 }
 

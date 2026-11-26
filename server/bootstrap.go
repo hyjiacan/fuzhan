@@ -233,7 +233,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		BindPassword:       cfg.Auth.LDAP.BindPassword,
 		UserFilter:         cfg.Auth.LDAP.UserFilter,
 		UsernameAttribute:  cfg.Auth.LDAP.UsernameAttribute,
-		AutoCreateUser:     cfg.Auth.LDAP.AutoCreateUser,
 		InsecureSkipVerify: cfg.Auth.LDAP.InsecureSkipVerify,
 	})
 
@@ -258,7 +257,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 			BindPassword:       cur.BindPassword,
 			UserFilter:         cur.UserFilter,
 			UsernameAttribute:  cur.UsernameAttribute,
-			AutoCreateUser:     cur.AutoCreateUser,
 			InsecureSkipVerify: cur.InsecureSkipVerify,
 		})
 	})
