@@ -84,28 +84,41 @@ function getAnonymousId() {
 // 使 Vue 与 lite 两端共享同一登录状态。
 request.interceptors.request.use(
   config => {
-    beginRequest()
+    // silent：后台轮询等非用户触发请求不驱动顶部全局进度条，
+    // 避免每分钟一次的红点/健康检查打断页面观感
+    if (!config.silent) {
+      beginRequest()
+      config.__counted = true
+    }
     // 所有请求都携带 AnonymousID
     config.headers['X-Anonymous-ID'] = getAnonymousId()
     return config
   },
   error => {
-    endRequest()
+    endCountedRequest(error?.config)
     return Promise.reject(error)
   }
 )
 
+// 仅对登记过计数的请求调用 endRequest，保证 silent 请求不改变进度条计数
+function endCountedRequest(config) {
+  if (config && config.__counted) {
+    config.__counted = false
+    endRequest()
+  }
+}
+
 // 响应拦截器：处理错误
 request.interceptors.response.use(
   response => {
-    endRequest()
+    endCountedRequest(response.config)
     // 令牌刷新由后端直接写回 HttpOnly Cookie，响应体/响应头都不再回传令牌
     // 写入类操作成功时给出反馈
     notifyWriteSuccess(response.config?.method, response.config, response.data)
     return response.data
   },
   error => {
-    endRequest()
+    endCountedRequest(error.config)
     // 区分网络错误和业务错误
     let appError
     if (error.response) {
@@ -852,8 +865,9 @@ export const SystemApi = {
     return request.get('/runtime-config')
   },
 
-  health() {
-    return request.get('/health')
+  // 健康检查。silent 由调用方通过 config 传入，用于跳过顶部全局进度条
+  health(config = {}) {
+    return request.get('/health', config)
   },
 
   // Open API 统计
@@ -953,8 +967,9 @@ export const MessageApi = {
   },
 
   // 未读汇总（导航红点数据源）
-  unreadCount(params = {}) {
-    return request.get('/messages/unread-count', { params: snakeParams(params) })
+  // 未读消息数。后台轮询调用时传 { silent: true } 跳过全局进度条
+  unreadCount(params = {}, config = {}) {
+    return request.get('/messages/unread-count', { params: snakeParams(params), ...config })
   },
 
   // 标记指定消息已读
@@ -1034,8 +1049,9 @@ export const SecurityApi = {
   },
 
   // 未读汇总（管理端入口红点与登录强提醒的数据源）
-  unreadSummary() {
-    return request.get('/admin/security/events/unread-summary')
+  // 未读安全事件汇总。后台轮询调用时传 { silent: true } 跳过全局进度条
+  unreadSummary(config = {}) {
+    return request.get('/admin/security/events/unread-summary', config)
   },
 
   // 标记已读：传入 { ids } 或 { all: true }

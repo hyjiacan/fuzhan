@@ -102,7 +102,8 @@ const loadMessageUnread = async () => {
     return
   }
   try {
-    const res = await MessageApi.unreadCount({ audience: 'user' })
+    // silent：后台轮询不驱动顶部全局进度条
+    const res = await MessageApi.unreadCount({ audience: 'user' }, { silent: true })
     if (res.success && res.data) {
       store.setMessageUnread(res.data.unread || 0)
     }

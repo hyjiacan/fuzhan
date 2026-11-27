@@ -155,13 +155,13 @@ const loadUnreadBadges = async () => {
     return
   }
   try {
-    // 安全事件未读数：统一走 store 的单一入口，页面内直接读取 store 状态
-    await store.actions.loadSecurityUnread()
+    // silent：后台轮询不驱动顶部全局进度条
+    await store.actions.loadSecurityUnread({ silent: true })
   } catch (e) {
     // 拉取失败时保留上次数值，静默处理
   }
   try {
-    const res = await MessageApi.unreadCount({ audience: 'admin' })
+    const res = await MessageApi.unreadCount({ audience: 'admin' }, { silent: true })
     if (res.success && res.data) {
       store.setMessageUnread(res.data.unread || 0)
     }

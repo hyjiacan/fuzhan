@@ -1,6 +1,6 @@
 import { reactive, readonly } from 'vue'
 import { useToast } from '@/composables/useToast'
-import { FileApi, AdminApi, SearchApi, AuthApi, SecurityApi } from '@/api'
+import { FileApi, AdminApi, SearchApi, AuthApi, SecurityApi, SystemApi } from '@/api'
 import { compareFileNames } from '@/utils'
 import { ErrorCode } from '@/utils/error'
 import router from '@/router'
@@ -272,6 +272,9 @@ let searchSeq = 0
 // 未读安全事件汇总的在途请求（并发调用复用之）
 let securityUnreadPending = null
 
+// 健康检查的在途请求（App.vue 与页脚都会兜底拉取，并发时复用同一次请求）
+let healthPending = null
+
 // 异步操作方法
 const actions = {
   // 初始化应用
@@ -296,11 +299,12 @@ const actions = {
   // 拉取未读安全事件汇总（总数/高危数/最近事件）。
   // 全局仅此一处请求入口：AdminLayout 负责轮询，其他页面/组件读取同一份状态。
   // 并发调用（如进入安全事件页时布局与页面同时触发）复用同一个在途请求，避免重复打后端。
-  async loadSecurityUnread() {
+  // options 透传给接口：后台轮询传 { silent: true } 跳过顶部全局进度条。
+  async loadSecurityUnread(options = {}) {
     if (securityUnreadPending) return securityUnreadPending
     const task = (async () => {
       try {
-        const res = await SecurityApi.unreadSummary()
+        const res = await SecurityApi.unreadSummary(options)
         if (res?.success && res.data) {
           mutations.setSecurityUnreadSummary(res.data)
           return res.data
@@ -315,6 +319,25 @@ const actions = {
     securityUnreadPending = task
     task.finally(() => {
       if (securityUnreadPending === task) securityUnreadPending = null
+    })
+    return task
+  },
+
+  // 拉取服务健康状态。全局仅此一处请求入口（App.vue 启动时调用，页脚只在
+  // store 尚无数据时兜底），并发调用复用同一个在途请求，避免 /health 重复请求。
+  async loadHealth(options = {}) {
+    if (healthPending) return healthPending
+    const task = (async () => {
+      const res = await SystemApi.health(options)
+      if (res?.success && res.data) {
+        mutations.setHealth(res.data)
+        return res.data
+      }
+      return null
+    })()
+    healthPending = task
+    task.finally(() => {
+      if (healthPending === task) healthPending = null
     })
     return task
   },

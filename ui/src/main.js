@@ -151,13 +151,13 @@ async function loadConfigAndCheckSetup() {
     initializationComplete = true
     // 兜底：无论走哪条分支都确保应用已挂载（幂等，不会重复 mount）
     ensureMounted()
-    // 登录态变化后重新加载配置：登录成功需补齐完整业务配置；
-    // 强制登录下登出需让 store 退回最小字段集（非强制登录时匿名访客仍需完整配置，
-    // 退出登录后保留即可，无需刷新）。此监听在挂载后注册，避免启动阶段的
+    // 登录态变化后重新加载配置。此监听在挂载后注册，避免启动阶段的
     // 登录态探测触发重复请求。
-    window.addEventListener('auth:changed', () => {
-      if (AuthApi.isLoggedIn() || store.state.config.requireLogin) loadFullConfig()
-    })
+    // 基线取注册时的登录态：只有登录态确实翻转才需要刷新，
+    // 凭证失效时拦截器会先清本地标记再派发事件，无条件刷新会让
+    // 「401 → 派发 → 再请求 → 又 401」形成请求风暴。
+    knownLoggedIn = AuthApi.isLoggedIn()
+    window.addEventListener('auth:changed', handleAuthChanged)
   }
 }
 
@@ -194,6 +194,20 @@ function applyConfig(d) {
   loadPreviewConfig(d)
 }
 
+// 当前已知的登录态基线，用于判断 auth:changed 是否代表登录态真实翻转
+let knownLoggedIn = false
+
+// 处理登录态变化：只有「未登录 → 已登录」这一方向才需要补齐完整配置。
+// 凭证失效时拦截器会先清本地标记再派发事件，若无条件刷新会形成
+// 「401 → 派发 → 再请求 → 又 401」的请求风暴；登出本身也不必刷新：
+// 强制登录下用户随即被送到登录页，非强制登录下保留既有配置即可。
+function handleAuthChanged() {
+  const loggedIn = AuthApi.isLoggedIn()
+  const promoted = loggedIn && !knownLoggedIn
+  knownLoggedIn = loggedIn
+  if (promoted) scheduleLoadFullConfig()
+}
+
 // 加载完整运行时配置（业务配置 + 共享目录）：仅在已登录时调用。
 // 登录前 store 里是最小字段集，登录成功后需补齐私有存储/临时文件/上传/
 // FTP/WebDAV/OpenAPI/预览等配置；强制登录下登出后调用可让 store 退回最小集。
@@ -213,6 +227,24 @@ async function loadFullConfig() {
     }
   })()
   return fullConfigPromise
+}
+
+// 完整配置刷新的 1s 节流：多个组件几乎同时派发 auth:changed 时合并为一次请求
+let lastFullConfigAt = 0
+let fullConfigThrottleTimer = null
+function scheduleLoadFullConfig() {
+  const wait = 1000 - (Date.now() - lastFullConfigAt)
+  if (wait <= 0) {
+    lastFullConfigAt = Date.now()
+    loadFullConfig()
+    return
+  }
+  if (fullConfigThrottleTimer) return
+  fullConfigThrottleTimer = setTimeout(() => {
+    fullConfigThrottleTimer = null
+    lastFullConfigAt = Date.now()
+    loadFullConfig()
+  }, wait)
 }
 
 // 初始化匿名身份标识
@@ -239,6 +271,9 @@ async function validateTokenOnServer() {
       if (userData.role) {
         localStorage.setItem('userRole', userData.role)
       }
+      // 先同步登录态基线再派发事件：本次恢复的完整配置由调用方紧接着加载，
+      // 监听器不应把同一次变化再当成「新的翻转」重复请求
+      knownLoggedIn = true
       window.dispatchEvent(new CustomEvent('auth:changed'))
       // 管理员完成外部身份绑定后，未重新登录的会话在下次进入页面时也提示一次
       promptIdentityNotice(userData.identity_notice_pending, userData.identity_notice_provider)

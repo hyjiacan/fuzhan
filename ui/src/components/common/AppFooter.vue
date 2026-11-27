@@ -198,7 +198,6 @@
 import { ref, computed, onMounted } from 'vue'
 import { UploadFilled } from '@element-plus/icons-vue'
 import store from '@/store'
-import { SystemApi } from '@/api/index.js'
 import IndexStatusBar from './IndexStatusBar.vue'
 import UploadStatusDialog from '@/components/upload/UploadStatusDialog.vue'
 
@@ -237,11 +236,11 @@ const aboutInfo = computed(() => store.state.health || {})
 
 // App.vue 的健康检查延迟到浏览器空闲时执行（最长 8s），在此之前页脚会显示"未知"。
 // 若进入页面时 store 尚无健康数据，由页脚兜底拉取一次，保证状态尽早可见。
+// 统一走 store 的在途请求去重入口，避免与 App.vue 的空闲检查并发各发一次 /health。
 onMounted(async () => {
   if (store.state.health) return
   try {
-    const res = await SystemApi.health()
-    if (res.success && res.data) store.setHealth(res.data)
+    await store.actions.loadHealth({ silent: true })
   } catch (e) {
     // 静默失败：App.vue 的兜底检查会再次尝试并给出提示
   }
