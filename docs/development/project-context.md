@@ -135,7 +135,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `storage.allowed_extensions[]`
 - `upload`：`chunk_size`(10M)、`max_file_size`(16G)、`url_upload{enabled,allowed_ip_ranges,insecure_skip_verify,max_concurrent,max_retries,max_size}`、`rate_limit{window_minutes,max_requests}`
 - `download.rate_limit`：`window_minutes`、`max_requests`、`lock_after`、`lock_minutes`
-- `ddos`：`enabled`、`window_seconds`、`max_requests`（未登录阈值）、`auth_max_requests`（已登录阈值，<=0 沿用 `max_requests`）、`cooldown_minutes`
+- `ddos`：`enabled`、`window_seconds`、`max_requests`（未登录阈值）、`auth_max_requests`（已登录阈值，<=0 沿用 `max_requests`）、`cooldown_minutes`；已在设置页「访问控制 -> DDoS 高频防护」支持界面配置，保存后经 `AddOnSaveHook(security.SyncDDoSDetector)` 热启停、参数即时读取生效
 - `index`：`scan_start_delay_seconds`=10、`scan_cron_expression`="0 1 * * *"、`search_reconcile_cron_expression`="0 5 * * *"、`cleanup_cron_expression`="0 * * * *"、`consistency_check_cron_expression`="0 3 * * *"、`segmenter`（`zh_s` 默认仅简体 / `zh` 简+繁 / `off` 完全不加载 gse 词典与检索索引，省约 130MB 堆内存；`off` 时主搜索退回数据库 `LIKE`（文件名+备注）全量匹配，开启时文件名为 Bluge 片段召回、备注仍走 `LIKE` 两路合并，建议/纠错/相关词不可用；需重启生效，重启自动重建索引）、`hash_workers`=4（哈希计算并发数；≤0 按 4，上限 64；每批任务重新读取，热保存后下一批生效）
 - `resource`：`enabled`、`sampling_interval`=5、`collect_interval`=60、`retention_days`=7
 - `security`：`trust_proxy`、`allowed_origins`

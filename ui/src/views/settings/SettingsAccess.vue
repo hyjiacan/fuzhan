@@ -138,6 +138,37 @@
       </el-card>
     </el-col>
 
+    <el-col :span="12" :sm="12" :xs="24" style="margin-bottom: 16px;">
+      <el-card>
+        <template #header><span>DDoS 高频防护</span></template>
+        <el-form autocomplete="off" label-width="120px">
+          <el-form-item label="高频防护">
+            <el-switch v-model="settings.ddos.enabled" />
+            <div class="field-hint">按 IP 固定窗口统计全量 HTTP 请求，超阈值时返回 429 并记录高危安全事件；保存后即时生效</div>
+          </el-form-item>
+          <template v-if="settings.ddos.enabled">
+            <el-form-item label="统计窗口(秒)">
+              <el-input-number v-model="settings.ddos.windowSeconds" :min="1" :max="3600" />
+              <div class="field-hint">在一个窗口内累计请求数，窗口结束后计数重置</div>
+            </el-form-item>
+            <el-form-item label="匿名请求阈值">
+              <el-input-number v-model="settings.ddos.maxRequests" :min="1" :max="1000000" />
+              <div class="field-hint">未登录请求：窗口内单 IP 请求数超过该值即判定为高频</div>
+            </el-form-item>
+            <el-form-item label="已登录请求阈值">
+              <el-input-number v-model="settings.ddos.authMaxRequests" :min="0" :max="1000000" />
+              <div class="field-hint">已登录请求：窗口内单 IP 请求数阈值；0 表示沿用匿名阈值</div>
+            </el-form-item>
+            <el-form-item label="拦截告警冷却">
+              <el-input-number v-model="settings.ddos.cooldownMinutes" :min="1" :max="1440" />
+              <span style="margin-left: 8px;">分钟</span>
+              <div class="field-hint">冷却期内重复超阈值继续拦截，但安全事件不重复记录</div>
+            </el-form-item>
+          </template>
+        </el-form>
+      </el-card>
+    </el-col>
+
     </el-row>
 </template>
 

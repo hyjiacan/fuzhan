@@ -370,6 +370,13 @@ const settings = reactive({
     trustProxy: false,
     allowedOrigins: []
   },
+  ddos: {
+    enabled: true,
+    windowSeconds: 10,
+    maxRequests: 200,
+    authMaxRequests: 0,
+    cooldownMinutes: 10
+  },
   index: {
     segmenter: 'zh_s'
   },
@@ -609,6 +616,14 @@ const loadSettings = async () => {
         allowedOrigins: cfg.security?.allowed_origins || []
       }
 
+      settings.ddos = {
+        enabled: cfg.ddos?.enabled ?? true,
+        windowSeconds: cfg.ddos?.window_seconds || 10,
+        maxRequests: cfg.ddos?.max_requests || 200,
+        authMaxRequests: cfg.ddos?.auth_max_requests || 0,
+        cooldownMinutes: cfg.ddos?.cooldown_minutes || 10
+      }
+
       settings.auth = {
         identityConflictMode: cfg.auth?.identity_conflict_mode || 'self_service',
         ldap: {
@@ -690,6 +705,7 @@ const SECTION_SOURCES = {
   temp_files: ['tempFiles', 'tempFilesQuotaGlobal', 'tempFilesQuotaPerIP'],
   upload: ['upload'],
   download: ['download'],
+  ddos: ['ddos'],
   preview: ['preview'],
   open_api: ['openApi'],
   index: ['index'],
@@ -883,6 +899,13 @@ const doSaveSettings = async () => {
           lock_after: settings.download.rateLimit.lockAfter,
           lock_minutes: settings.download.rateLimit.lockMinutes
         }
+      },
+      ddos: {
+        enabled: settings.ddos.enabled,
+        window_seconds: settings.ddos.windowSeconds,
+        max_requests: settings.ddos.maxRequests,
+        auth_max_requests: settings.ddos.authMaxRequests,
+        cooldown_minutes: settings.ddos.cooldownMinutes
       },
       preview: buildPreviewPayload(),
       open_api: {

@@ -28,6 +28,7 @@ type ConfigDTO struct {
 	TempFiles         TempFilesConfigDTO `json:"temp_files"`
 	Upload            UploadConfigDTO    `json:"upload"`
 	Download          DownloadConfigDTO  `json:"download"`
+	DDos              DDosConfigDTO      `json:"ddos"`
 	Preview           PreviewConfigDTO   `json:"preview"`
 	MimeTable         map[string]string  `json:"mime_table"`
 	OpenApi           *OpenApiConfigDTO  `json:"open_api"`
@@ -84,6 +85,15 @@ type LDAPConfigDTO struct {
 type SecurityConfigDTO struct {
 	TrustProxy     bool     `json:"trust_proxy"`
 	AllowedOrigins []string `json:"allowed_origins"`
+}
+
+// DDosConfigDTO 高频/DDoS 防护配置 DTO（对应 yaml ddos.*，保存后即时生效）。
+type DDosConfigDTO struct {
+	Enabled         bool `json:"enabled"`
+	WindowSeconds   int  `json:"window_seconds"`
+	MaxRequests     int  `json:"max_requests"`
+	AuthMaxRequests int  `json:"auth_max_requests"`
+	CooldownMinutes int  `json:"cooldown_minutes"`
 }
 
 type OpenApiConfigDTO struct {
@@ -574,6 +584,13 @@ func (c *Config) ToDTO() ConfigDTO {
 				LockAfter:     c.Download.RateLimit.LockAfter,
 				LockMinutes:   c.Download.RateLimit.LockMinutes,
 			},
+		},
+		DDos: DDosConfigDTO{
+			Enabled:         c.DDos.Enabled,
+			WindowSeconds:   c.DDos.WindowSeconds,
+			MaxRequests:     c.DDos.MaxRequests,
+			AuthMaxRequests: c.DDos.AuthMaxRequests,
+			CooldownMinutes: c.DDos.CooldownMinutes,
 		},
 		Preview: PreviewConfigDTO{
 			Enabled: boolPtr(c.Preview.IsEnabled()),

@@ -211,6 +211,7 @@ type SaveConfigRequest struct {
 	TempFiles         appconfig.TempFilesConfigDTO `json:"temp_files"`
 	Upload            appconfig.UploadConfigDTO    `json:"upload"`
 	Download          appconfig.DownloadConfigDTO  `json:"download"`
+	DDos              appconfig.DDosConfigDTO      `json:"ddos"`
 	Preview           appconfig.PreviewConfigDTO   `json:"preview"`
 	MimeTable         map[string]string            `json:"mime_table"`
 	OpenApi           *appconfig.OpenApiConfigDTO  `json:"open_api"`
@@ -673,6 +674,21 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		updates.Add("download.rate_limit.max_requests", req.Download.RateLimit.MaxRequests)
 		updates.Add("download.rate_limit.lock_after", req.Download.RateLimit.LockAfter)
 		updates.Add("download.rate_limit.lock_minutes", req.Download.RateLimit.LockMinutes)
+	}
+
+	// —— 高频/DDoS 防护（保存后由 security.SyncDDoSDetector 钩子热启停，参数实时读取）——
+	if present("ddos") {
+		appconfig.GlobalConfig.DDos.Enabled = req.DDos.Enabled
+		updates.Add("ddos.enabled", req.DDos.Enabled)
+		// 阈值类参数 <=0 视为「未配置」，由检测器回退默认值，这里原样写回即可
+		appconfig.GlobalConfig.DDos.WindowSeconds = req.DDos.WindowSeconds
+		appconfig.GlobalConfig.DDos.MaxRequests = req.DDos.MaxRequests
+		appconfig.GlobalConfig.DDos.AuthMaxRequests = req.DDos.AuthMaxRequests
+		appconfig.GlobalConfig.DDos.CooldownMinutes = req.DDos.CooldownMinutes
+		updates.Add("ddos.window_seconds", req.DDos.WindowSeconds)
+		updates.Add("ddos.max_requests", req.DDos.MaxRequests)
+		updates.Add("ddos.auth_max_requests", req.DDos.AuthMaxRequests)
+		updates.Add("ddos.cooldown_minutes", req.DDos.CooldownMinutes)
 	}
 
 	// —— 预览（分组配置：未提交的指针字段沿用当前生效值，显式提交按提交值生效）——
