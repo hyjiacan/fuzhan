@@ -262,12 +262,37 @@ const data = reactive({
 })
 
 // 脏标记基线
+// 不再对 endpoints 做 deep watch：每次按键都深遍历全部端点重建 headers/query 代价高（P1-12）。
+// 这里在序列化时按当前 UI 行数据推导 headers/query，既能检测 Key/Value 行编辑，也省掉回写。
+const endpointMaps = (ep) => ({
+  headers: mapFromRows(ep._headersRows || []),
+  query: mapFromRows(ep._queryRows || [])
+})
+
+const serialize = (cfg) => JSON.stringify({
+  enabled: cfg.enabled,
+  urls: cfg.urls,
+  secret: cfg.secret,
+  timeoutSeconds: cfg.timeoutSeconds,
+  maxRetries: cfg.maxRetries,
+  queueSize: cfg.queueSize,
+  endpoints: (cfg.endpoints || []).map((ep) => ({
+    name: ep.name,
+    url: ep.url,
+    enabled: ep.enabled,
+    events: Array.isArray(ep.events) ? ep.events : [],
+    secret: ep.secret,
+    timeoutSeconds: ep.timeoutSeconds,
+    maxRetries: ep.maxRetries,
+    ...endpointMaps(ep)
+  }))
+})
+
 const baseline = ref('')
-const serialize = (v) => JSON.stringify(v, (key, value) => (key.startsWith('_') ? undefined : value))
 const isDirty = computed(() => baseline.value !== '' && serialize(data) !== baseline.value)
 const markClean = () => { baseline.value = serialize(data) }
 
-// 端点待保存 DTO（剔除 UI 临时字段）
+// 端点待保存 DTO（剔除 UI 临时字段；headers/query 由 UI 行数据导出）
 const webhookEndpointPayload = (ep) => ({
   name: ep.name,
   url: ep.url,
@@ -276,8 +301,7 @@ const webhookEndpointPayload = (ep) => ({
   secret: ep.secret,
   timeout_seconds: ep.timeoutSeconds,
   max_retries: ep.maxRetries,
-  headers: ep.headers || {},
-  query: ep.query || {}
+  ...endpointMaps(ep)
 })
 
 // 全局参数弹窗：草稿编辑，取消即丢弃；保存时连同当前端点一并提交
@@ -513,21 +537,8 @@ watch(endpoints, (list) => {
   ;(list || []).forEach(syncFromEndpoint)
 }, { immediate: true })
 
-const sameMap = (cur, next) => {
-  const keys = Object.keys(cur || {})
-  if (keys.length !== Object.keys(next).length) return false
-  return keys.every((k) => cur[k] === next[k])
-}
-
-watch(endpoints, (list) => {
-  ;(list || []).forEach((ep) => {
-    if (!ep._initialized) return
-    const headers = mapFromRows(ep._headersRows || [])
-    if (!sameMap(ep.headers, headers)) ep.headers = headers
-    const query = mapFromRows(ep._queryRows || [])
-    if (!sameMap(ep.query, query)) ep.query = query
-  })
-}, { deep: true })
+// 端点 Key/Value 行与 headers/query 的同步不再靠 deep watch（每键全量遍历重建），
+// 改为在序列化/提交时由 endpointMaps 即时导出，见上方 serialize 与 webhookEndpointPayload。
 
 const addEndpoint = () => {
   const ep = newEndpoint()
@@ -578,8 +589,7 @@ const endpointToDTO = (ep) => ({
   secret: ep.secret,
   timeout_seconds: ep.timeoutSeconds,
   max_retries: ep.maxRetries,
-  headers: mapFromRows(ep._headersRows || []),
-  query: mapFromRows(ep._queryRows || [])
+  ...endpointMaps(ep)
 })
 
 const testEndpoint = async (idx) => {

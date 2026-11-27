@@ -5,6 +5,12 @@
         <h2>系统看板</h2>
         <p class="description">系统资源和文件统计概览</p>
       </div>
+      <div class="header-right">
+        <el-button size="small" :loading="refreshing" @click="onRefresh">
+          <el-icon><Refresh /></el-icon>
+          刷新
+        </el-button>
+      </div>
     </div>
 
     <!-- 统计卡片 -->
@@ -190,6 +196,7 @@
 
 <script setup>
 import { ref, h, computed, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { NumberUtils, TimeUtils } from '@/utils'
@@ -313,68 +320,100 @@ const goToRecords = (tab) => {
 
 // ============ 概览数据加载 ============
 
+// 看板数据 30 秒内复用：在设置/其它页面来回切换时不再重复并发 6 个接口。
+// 缓存只保存上一次结果，过期后重新拉取；并发调用共享同一个在途 Promise。
+const STATS_CACHE_MS = 30 * 1000
+let statsCacheAt = 0
+let statsInFlight = null
+
+async function fetchStats() {
+  const [usersData, storageData, accessData, keywordsData, rankingsData, indexStatsData] = await Promise.all([
+    AdminApi.getUsers().catch((e) => { console.error('获取用户数据失败:', e); return { success: false } }),
+    MonitorApi.getStorage().catch((e) => { console.error('获取存储数据失败:', e); return { success: false } }),
+    MonitorApi.getAccess().catch((e) => { console.error('获取访问数据失败:', e); return { success: false } }),
+    MonitorApi.getKeywords(20).catch((e) => { console.error('获取关键词数据失败:', e); return { success: false } }),
+    MonitorApi.getRankings(30).catch((e) => { console.error('获取排行数据失败:', e); return { success: false } }),
+    IndexApi.getStats().catch((e) => { console.error('获取索引统计失败:', e); return { success: false } })
+  ])
+
+  const failedCount = [usersData, storageData, accessData, keywordsData, rankingsData, indexStatsData]
+    .filter(d => !d.success).length
+  if (failedCount > 0) {
+    ElMessage.warning(`部分统计数据加载失败 (${failedCount}/6)，请刷新重试`)
+  }
+
+  // 记录各数据源失败态，失败时显示 "—" 而非假 0
+  storageError.value = !storageData.success
+  indexError.value = !indexStatsData.success
+  accessError.value = !accessData.success
+
+  if (usersData.success) {
+    stats.value.totalUsers = usersData.data?.total ?? (usersData.data || []).length ?? 0
+  }
+
+  if (storageData.success) {
+    storageStats.value = storageData.data || {
+      total_space: 0,
+      used_space: 0,
+      roots: [],
+      temp: { quota_per_ip: 0, used_by_ip: {} },
+      private: { used_by_user: {} }
+    }
+  }
+
+  if (accessData.success) {
+    stats.value.activeUsers = accessData.data?.active_users ?? 0
+    stats.value.onlineIPs = accessData.data?.online_ips ?? 0
+  }
+
+  if (keywordsData.success) {
+    keywords.value = (keywordsData.data || []).slice(0, 20)
+  }
+
+  if (rankingsData.success) {
+    const seen = new Set()
+    const dedup = (records) => (records || []).filter(r => {
+      const key = r.filename || ''
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    rankings.value.recentUploads = dedup(rankingsData.data?.recent_uploads).slice(0, 10)
+    rankings.value.recentDownloads = dedup(rankingsData.data?.recent_downloads).slice(0, 10)
+  }
+
+  if (indexStatsData.success) {
+    indexStats.value = indexStatsData.data || { total_files: 0, total_size: 0, duplicate_groups: 0 }
+  }
+}
+
 const loadStats = async () => {
+  const now = Date.now()
+  if (now - statsCacheAt < STATS_CACHE_MS) return
+  if (statsInFlight) return statsInFlight
+  statsInFlight = (async () => {
+    try {
+      await fetchStats()
+      statsCacheAt = Date.now()
+    } catch (e) {
+      console.error('获取统计数据失败', e)
+    } finally {
+      statsInFlight = null
+    }
+  })()
+  return statsInFlight
+}
+
+// 手动刷新：跳过缓存并重新拉取概览与告警
+const refreshing = ref(false)
+
+async function onRefresh() {
+  refreshing.value = true
   try {
-    const [usersData, storageData, accessData, keywordsData, rankingsData, indexStatsData] = await Promise.all([
-      AdminApi.getUsers().catch((e) => { console.error('获取用户数据失败:', e); return { success: false } }),
-      MonitorApi.getStorage().catch((e) => { console.error('获取存储数据失败:', e); return { success: false } }),
-      MonitorApi.getAccess().catch((e) => { console.error('获取访问数据失败:', e); return { success: false } }),
-      MonitorApi.getKeywords(20).catch((e) => { console.error('获取关键词数据失败:', e); return { success: false } }),
-      MonitorApi.getRankings(30).catch((e) => { console.error('获取排行数据失败:', e); return { success: false } }),
-      IndexApi.getStats().catch((e) => { console.error('获取索引统计失败:', e); return { success: false } })
-    ])
-
-    const failedCount = [usersData, storageData, accessData, keywordsData, rankingsData, indexStatsData]
-      .filter(d => !d.success).length
-    if (failedCount > 0) {
-      ElMessage.warning(`部分统计数据加载失败 (${failedCount}/6)，请刷新重试`)
-    }
-
-    // 记录各数据源失败态，失败时显示 "—" 而非假 0
-    storageError.value = !storageData.success
-    indexError.value = !indexStatsData.success
-    accessError.value = !accessData.success
-
-    if (usersData.success) {
-      stats.value.totalUsers = usersData.data?.total ?? (usersData.data || []).length ?? 0
-    }
-
-    if (storageData.success) {
-      storageStats.value = storageData.data || {
-        total_space: 0,
-        used_space: 0,
-        roots: [],
-        temp: { quota_per_ip: 0, used_by_ip: {} },
-        private: { used_by_user: {} }
-      }
-    }
-
-    if (accessData.success) {
-      stats.value.activeUsers = accessData.data?.active_users ?? 0
-      stats.value.onlineIPs = accessData.data?.online_ips ?? 0
-    }
-
-    if (keywordsData.success) {
-      keywords.value = (keywordsData.data || []).slice(0, 20)
-    }
-
-    if (rankingsData.success) {
-      const seen = new Set()
-      const dedup = (records) => (records || []).filter(r => {
-        const key = r.filename || ''
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      rankings.value.recentUploads = dedup(rankingsData.data?.recent_uploads).slice(0, 10)
-      rankings.value.recentDownloads = dedup(rankingsData.data?.recent_downloads).slice(0, 10)
-    }
-
-    if (indexStatsData.success) {
-      indexStats.value = indexStatsData.data || { total_files: 0, total_size: 0, duplicate_groups: 0 }
-    }
-  } catch (e) {
-    console.error('获取统计数据失败', e)
+    statsCacheAt = 0
+    await Promise.all([loadStats(), loadAlerts()])
+  } finally {
+    refreshing.value = false
   }
 }
 

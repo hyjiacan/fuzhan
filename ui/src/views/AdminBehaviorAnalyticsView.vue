@@ -372,7 +372,7 @@ function renderBehaviorChart(st) {
   const name = 'behavior-' + st.key
   if (!st.el) return
   if (rows.length === 0) {
-    renderChart(name, st.el, emptyHorizBarOption(), true)
+    renderChart(name, st.el, emptyHorizBarOption())
     return
   }
   const c = axisColors()
@@ -383,7 +383,7 @@ function renderBehaviorChart(st) {
     xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
     yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.key), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 140) }, axisLine: { show: false } },
     series: [{ type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.count) }]
-  }, true)
+  })
 }
 
 // ================= 下载 =================
@@ -448,18 +448,23 @@ function emptyHorizBarOption() {
 // ================= 统一图表渲染（修复容器塌陷）=================
 // 若容器尚无尺寸则推迟到下一帧再初始化，避免 echarts.init 在高度为 0 的容器上画出塌陷画布。
 const chartInst = {}
-function renderChart(name, el, option, notMerge) {
+// 记录图表当前是否为空态：空态用 graphic 居中提示，与数据态互切时必须整体重建，
+// 否则旧提示文字会残留在图上；同类更新走 merge，避免每次切档全量重建
+const chartEmpty = {}
+function renderChart(name, el, option) {
   if (!el) return
   // 元素已从 DOM 移除（如弹框已关闭）时不再重试，避免无效的动画帧循环
   if (!el.isConnected) return
   if (!chartInst[name]) {
     if (!el.clientWidth || !el.clientHeight) {
-      requestAnimationFrame(() => renderChart(name, el, option, notMerge))
+      requestAnimationFrame(() => renderChart(name, el, option))
       return
     }
     chartInst[name] = echarts.init(el)
   }
-  chartInst[name].setOption(option, !!notMerge)
+  const isEmpty = !!option.graphic
+  chartInst[name].setOption(option, isEmpty || chartEmpty[name] === true)
+  chartEmpty[name] = isEmpty
 }
 
 async function loadSummary() {
@@ -485,7 +490,7 @@ async function loadTrend() {
       { name: '成功', type: 'line', smooth: true, areaStyle: { opacity: 0.15 }, showSymbol: false, data: data.map((p) => p.count) },
       { name: '失败', type: 'line', smooth: true, showSymbol: false, data: data.map((p) => p.failed) }
     ]
-  }, true)
+  })
 }
 
 async function loadTopFiles() {
@@ -494,7 +499,7 @@ async function loadTopFiles() {
   topFiles.value = res.data || []
   const rows = topFiles.value.slice(0, 10)
   if (rows.length === 0) {
-    renderChart('topFiles', topFilesEl.value, emptyHorizBarOption(), true)
+    renderChart('topFiles', topFilesEl.value, emptyHorizBarOption())
     return
   }
   const c = axisColors()
@@ -514,7 +519,7 @@ async function loadTopFiles() {
       type: 'bar', barMaxWidth: 18,
       data: rows.map((r) => (topSort.value === 'spread' ? r.spread : r.count))
     }]
-  }, true)
+  })
 }
 
 async function loadSources() {
@@ -523,7 +528,7 @@ async function loadSources() {
   sourcesRows.value = res.data || []
   const rows = sourcesRows.value.slice(0, 10)
   if (rows.length === 0) {
-    renderChart('sources', sourcesEl.value, emptyHorizBarOption(), true)
+    renderChart('sources', sourcesEl.value, emptyHorizBarOption())
     return
   }
   const c = axisColors()
@@ -534,7 +539,7 @@ async function loadSources() {
     xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
     yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.key), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 120) }, axisLine: { show: false } },
     series: [{ type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.count) }]
-  }, true)
+  })
 }
 
 async function loadFailures() {
@@ -543,7 +548,7 @@ async function loadFailures() {
   failures.value = res.data || []
   const rows = failures.value.slice(0, 8)
   if (rows.length === 0) {
-    renderChart('fail', failEl.value, emptyHorizBarOption(), true)
+    renderChart('fail', failEl.value, emptyHorizBarOption())
     return
   }
   const c = axisColors()
@@ -554,7 +559,7 @@ async function loadFailures() {
     xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
     yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.reason), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 130) }, axisLine: { show: false } },
     series: [{ type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.count) }]
-  }, true)
+  })
 }
 
 async function loadHeatmap() {
@@ -592,7 +597,7 @@ async function loadHeatmap() {
       inRange: { color: ['#ebf4ff', '#2080f0', '#f5222d'] }
     },
     series: [{ type: 'heatmap', data: cells, label: { show: false }, itemStyle: { borderColor: '#fff', borderWidth: 1 } }]
-  }, true)
+  })
 }
 
 async function loadLifecycle() {
@@ -616,7 +621,7 @@ async function loadLifecycle() {
       { name: '下载量', type: 'line', smooth: true, areaStyle: { opacity: 0.15 }, showSymbol: false, data: points.map((p) => p.downloads) },
       { name: '涉文件数', type: 'line', smooth: true, yAxisIndex: 1, showSymbol: false, data: points.map((p) => p.files) }
     ]
-  }, true)
+  })
 }
 
 async function loadAggregate() {
@@ -625,7 +630,7 @@ async function loadAggregate() {
   aggregate.value = res.data || []
   const rows = aggregate.value.slice(0, 12)
   if (rows.length === 0) {
-    renderChart('aggregate', aggregateEl.value, emptyHorizBarOption(), true)
+    renderChart('aggregate', aggregateEl.value, emptyHorizBarOption())
     return
   }
   const c = axisColors()
@@ -637,7 +642,7 @@ async function loadAggregate() {
     xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
     yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.key), axisLabel: { color: c.text, formatter: (v) => truncateLabel(aggDim.value === 'type' ? '.' + v : v, 180) }, axisLine: { show: false } },
     series: [{ name: label, type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.count) }]
-  }, true)
+  })
 }
 
 // 打开单文件详情弹框；详情数据独立请求，不触发主页面图表刷新
@@ -675,7 +680,7 @@ function renderFileDetailChart() {
       { name: '成功', type: 'line', smooth: true, areaStyle: { opacity: 0.15 }, showSymbol: false, data: points.map((p) => p.count) },
       { name: '失败', type: 'line', smooth: true, showSymbol: false, data: points.map((p) => p.failed) }
     ]
-  }, true)
+  })
 }
 
 // 关闭弹框时销毁实例，避免下次打开沿用旧尺寸
@@ -687,6 +692,84 @@ function disposeFileDetailChart() {
   }
 }
 
+// ================= 分块加载（首屏只拉概览，其余图表滚动可见后再拉） =================
+// 进页一次性并发 10 个接口会让首屏等待最长的一个请求；改为按图表所在卡片进入视口再加载，
+// 既减少首屏请求数，也避免为尚未看到的图表做 ECharts 渲染。
+const chartLoaders = {
+  trend: () => loadTrend(),
+  heatmap: () => loadHeatmap(),
+  lifecycle: () => loadLifecycle(),
+  topFiles: () => loadTopFiles(),
+  sources: () => loadSources(),
+  aggregate: () => loadAggregate(),
+  failures: () => loadFailures()
+}
+const lazyJob = {}
+// 已成功加载过的分块：滚动回到该卡片时不再重复请求
+const lazyLoaded = new Set()
+let lazyObserver = null
+
+// 加载单个分块；已加载过的不重复请求
+function loadLazy(key) {
+  if (lazyLoaded.has(key)) return Promise.resolve()
+  if (lazyJob[key]) return lazyJob[key]
+  lazyJob[key] = chartLoaders[key]().then(() => {
+    lazyLoaded.add(key)
+  }).catch((e) => {
+    console.error('加载行为分析分块失败', key, e)
+  }).finally(() => {
+    delete lazyJob[key]
+  })
+  return lazyJob[key]
+}
+
+function setupLazyObserver() {
+  if (typeof IntersectionObserver === 'undefined') {
+    // 老浏览器无 IntersectionObserver：直接全量加载，保证功能可用
+    Object.keys(chartLoaders).forEach(loadLazy)
+    return
+  }
+  lazyObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      const key = entry.target.__lazyKey
+      if (!key) continue
+      lazyObserver.unobserve(entry.target)
+      loadLazy(key)
+    }
+  }, { rootMargin: '200px 0px' })
+
+  const map = [
+    [trendEl.value, 'trend'],
+    [heatmapEl.value, 'heatmap'],
+    [lifecycleEl.value, 'lifecycle'],
+    [topFilesEl.value, 'topFiles'],
+    [sourcesEl.value, 'sources'],
+    [aggregateEl.value, 'aggregate'],
+    [failEl.value, 'failures']
+  ]
+  for (const [el, key] of map) {
+    if (!el) continue
+    el.__lazyKey = key
+    lazyObserver.observe(el)
+  }
+}
+
+// 概览 + 行为卡：首屏必需的数据
+async function loadInitial() {
+  loading.value = true
+  try {
+    await Promise.all([
+      loadSummary(),
+      ...behaviorDefs.map((def) => loadBehavior(behavior[def.key]))
+    ])
+  } finally {
+    loading.value = false
+    nextTick(resizeCharts)
+  }
+}
+
+// 全量加载：时间范围/粒度切换与手动刷新时使用
 async function loadAll() {
   loading.value = true
   try {
@@ -695,6 +778,7 @@ async function loadAll() {
     ])
     // 预览 / 上传行为（复用最近记录，前端聚合）
     behaviorDefs.forEach((def) => loadBehavior(behavior[def.key]))
+    Object.keys(chartLoaders).forEach((k) => lazyLoaded.add(k))
   } finally {
     loading.value = false
     nextTick(resizeCharts)
@@ -706,12 +790,17 @@ function resizeCharts() {
 }
 
 onMounted(async () => {
-  await loadAll()
+  await loadInitial()
+  nextTick(setupLazyObserver)
   window.addEventListener('resize', resizeCharts)
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', resizeCharts)
+  if (lazyObserver) {
+    lazyObserver.disconnect()
+    lazyObserver = null
+  }
   Object.values(chartInst).forEach((ch) => {
     if (ch) ch.dispose()
   })

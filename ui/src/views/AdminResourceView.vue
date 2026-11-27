@@ -467,33 +467,47 @@ function initGauges() {
   gaugeMem.value?.setOption(gaugeBaseOption())
 }
 
-function renderGauges() {
-  const cpuData = [
-    { value: +Number(server.cpu || 0).toFixed(1), name: '服务器', itemStyle: { color: ORANGE } },
-    { value: +Number(program.cpu || 0).toFixed(1), name: '本程序', itemStyle: { color: BLUE } }
-  ]
-  // 仪表盘每帧刷新，使用 merge 更新（不传 notMerge）只改数据与文本，避免整图重建
-  gaugeCpu.value?.setOption({
-    series: [{
-      detail: {
-        formatter: () => `{n|服务器} {sv|${fmtPercent(server.cpu)}}\n{n|本程序} {pv|${fmtPercent(program.cpu)}}`
-      },
-      data: cpuData
-    }]
-  })
+// 上一帧仪表盘数值：值未变化时跳过 setOption（空帧、重复帧不做无谓重绘）
+let lastGauge = { cpuS: NaN, cpuP: NaN, memS: NaN, memP: NaN }
 
-  const memData = [
-    { value: memPercent(server), name: '服务器', itemStyle: { color: ORANGE } },
-    { value: memPercent(program), name: '本程序', itemStyle: { color: BLUE } }
-  ]
-  gaugeMem.value?.setOption({
-    series: [{
-      detail: {
-        formatter: () => `{n|服务器} {sv|${fmtPercent(memPercent(server))}}\n{n|本程序} {pv|${fmtPercent(memPercent(program))}}`
-      },
-      data: memData
-    }]
-  })
+function renderGauges() {
+  const cpuS = +Number(server.cpu || 0).toFixed(1)
+  const cpuP = +Number(program.cpu || 0).toFixed(1)
+  const memS = memPercent(server)
+  const memP = memPercent(program)
+
+  // 仪表盘每帧刷新，使用 merge 更新（不传 notMerge）只改数据与文本，避免整图重建
+  if (cpuS !== lastGauge.cpuS || cpuP !== lastGauge.cpuP) {
+    lastGauge.cpuS = cpuS
+    lastGauge.cpuP = cpuP
+    gaugeCpu.value?.setOption({
+      series: [{
+        detail: {
+          formatter: () => `{n|服务器} {sv|${fmtPercent(server.cpu)}}\n{n|本程序} {pv|${fmtPercent(program.cpu)}}`
+        },
+        data: [
+          { value: cpuS, name: '服务器', itemStyle: { color: ORANGE } },
+          { value: cpuP, name: '本程序', itemStyle: { color: BLUE } }
+        ]
+      }]
+    })
+  }
+
+  if (memS !== lastGauge.memS || memP !== lastGauge.memP) {
+    lastGauge.memS = memS
+    lastGauge.memP = memP
+    gaugeMem.value?.setOption({
+      series: [{
+        detail: {
+          formatter: () => `{n|服务器} {sv|${fmtPercent(memPercent(server))}}\n{n|本程序} {pv|${fmtPercent(memPercent(program))}}`
+        },
+        data: [
+          { value: memS, name: '服务器', itemStyle: { color: ORANGE } },
+          { value: memP, name: '本程序', itemStyle: { color: BLUE } }
+        ]
+      }]
+    })
+  }
 }
 
 // ============ 曲线（实时+历史整合，服务器与程序同图，动态追加刷新） ============
@@ -709,11 +723,21 @@ function lastTs(arr) {
   return m
 }
 
-// 追加式刷新：把新到达的实时点 push 进 seriesData，再 merge setOption（不整图重建）
+// 各图表包含的序列 key（顺序需与 buildChartOpt 中 series 顺序一致，供局部 merge 按索引更新）
+const chartSeriesKeys = {
+  cpu: ['cpu-s', 'cpu-p'],
+  mem: ['mem-s', 'mem-p'],
+  disk: ['disk-s', 'disk-p'],
+  io: ['ioR-s', 'ioW-s', 'ioR-p', 'ioW-p'],
+  net: ['netR-s', 'netS-s']
+}
+
+// 追加式刷新：把新到达的实时点 push 进 seriesData，再对「有新点」的图表做局部 merge。
+// 只传 series/title 的增量，不重建整份 option（含 tooltip/formatter/坐标轴配置）。
 function liveRefresh() {
   if (!chartOpt.cpu) return
   const from = Date.now() - rangeMs(hiRange.value)
-  let appended = false
+  const changed = new Set()
   for (const scope of ['s', 'p']) {
     const recent = scope === 's' ? rtRealtime.server : rtRealtime.program
     let anchor = -Infinity
@@ -726,24 +750,29 @@ function liveRefresh() {
       const val = seriesVal[key]
       const arr = seriesData[key]
       for (const pt of tail) arr.push([pt.timestamp, ...val(pt)])
+      changed.add(key)
     }
-    appended = true
   }
 
-  // 本帧没有新点（数据未变化）：跳过重绘。图表标题上的最新值也只随新点变化，
-  // 因此无需 setOption。
-  if (!appended) return
+  // 本帧没有新点（数据未变化）：所有图表都跳过重绘
+  if (!changed.size) return
 
-  syncChartLabels()
   // 裁剪窗口外旧点，控制数据量（同一数组引用，merge 会重新读取）
   for (const key of seriesKeys) {
     const arr = seriesData[key]
     while (arr.length && arr[0][0] < from) arr.shift()
   }
 
-  // 平滑滚动窗口，按需更新所有图
+  syncChartLabels()
   for (const name of chartNames) {
-    chartRefs[name].value?.setOption(chartOpt[name])
+    const keys = chartSeriesKeys[name]
+    if (!keys.some((k) => changed.has(k))) continue
+    const partial = { series: keys.map((k) => ({ data: seriesData[k] })) }
+    // CPU/内存图标题上带最新占用率，随数据一起更新
+    if (name === 'cpu' || name === 'mem') {
+      partial.title = { subtext: chartOpt[name].title.subtext }
+    }
+    chartRefs[name].value?.setOption(partial)
   }
 }
 
@@ -760,6 +789,25 @@ function applyPoint(target, p) {
   target.net_sent = p?.net_sent ?? 0
 }
 
+// 浅层对象比较：硬件信息字段均为标量，无需 JSON 序列化（每帧都做，序列化成本高）
+function shallowEqual(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  const ka = Object.keys(a)
+  if (ka.length !== Object.keys(b).length) return false
+  return ka.every((k) => a[k] === b[k])
+}
+
+// 数组内每项都是标量字段对象时逐项浅比较
+function sameRows(a, b) {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!shallowEqual(a[i], b[i])) return false
+  }
+  return true
+}
+
 function applyHardware(hw) {
   if (!hw) return
   // 硬件配置变化极少（服务端 10 分钟才刷新一次），逐字段比较后再赋值，
@@ -769,10 +817,10 @@ function applyHardware(hw) {
   if (hardware.arch !== (hw.arch || '')) hardware.arch = hw.arch || ''
   if (hardware.kernel !== (hw.kernel || '')) hardware.kernel = hw.kernel || ''
   if (hardware.disk_total !== (hw.disk_total || 0)) hardware.disk_total = hw.disk_total || 0
-  if (JSON.stringify(hardware.cpu) !== JSON.stringify(hw.cpu || {})) hardware.cpu = hw.cpu || {}
-  if (JSON.stringify(hardware.memory) !== JSON.stringify(hw.memory || {})) hardware.memory = hw.memory || {}
-  if (JSON.stringify(hardware.disks) !== JSON.stringify(hw.disks || [])) hardware.disks = hw.disks || []
-  if (JSON.stringify(hardware.nics) !== JSON.stringify(hw.nics || [])) hardware.nics = hw.nics || []
+  if (!shallowEqual(hardware.cpu, hw.cpu || {})) hardware.cpu = hw.cpu || {}
+  if (!shallowEqual(hardware.memory, hw.memory || {})) hardware.memory = hw.memory || {}
+  if (!sameRows(hardware.disks, hw.disks || [])) hardware.disks = hw.disks || []
+  if (!sameRows(hardware.nics, hw.nics || [])) hardware.nics = hw.nics || []
 }
 
 // 合并实时点：SSE 帧只携带最近若干个点（增量），按时间戳去重后按升序保存在内存里。
@@ -806,7 +854,7 @@ function applyRealtime(d) {
   applyPoint(server, d.server)
   applyPoint(program, d.program)
   const nics = Array.isArray(d.net_nics) ? d.net_nics : []
-  if (JSON.stringify(netNICs.value) !== JSON.stringify(nics)) netNICs.value = nics
+  if (!sameRows(netNICs.value, nics)) netNICs.value = nics
   rtRealtime.server = mergeRecent(rtRealtime.server, d.server_recent)
   rtRealtime.program = mergeRecent(rtRealtime.program, d.program_recent)
   renderGauges()

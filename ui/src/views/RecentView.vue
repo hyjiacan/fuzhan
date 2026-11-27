@@ -29,10 +29,10 @@
                     <span :class="['icon-filetype', getFileIconClass(row)]"></span>
                   </div>
                   <span class="file-path-content">
-                    <template v-for="(seg, idx) in parentSegments(row)" :key="idx">
+                    <template v-for="(seg, idx) in row._parentSegments" :key="idx">
                       <a class="path-segment" tabindex="0"
-                        @keydown="keyNav(navigateToDir, segmentPath(parentSegments(row), idx))"
-                        @click.prevent.stop="navigateToDir(segmentPath(parentSegments(row), idx))">{{ seg }}</a>
+                        @keydown="keyNav(navigateToDir, row._segPaths[idx])"
+                        @click.prevent.stop="navigateToDir(row._segPaths[idx])">{{ seg }}</a>
                       <span>/</span>
                     </template>
                     <a v-if="isDir(row)" class="file-link" tabindex="0"
@@ -89,10 +89,10 @@
                     <span :class="['icon-filetype', getFileIconClass(row)]"></span>
                   </div>
                   <span class="file-path-content">
-                    <template v-for="(seg, idx) in parentSegments(row)" :key="idx">
+                    <template v-for="(seg, idx) in row._parentSegments" :key="idx">
                       <a class="path-segment" tabindex="0"
-                        @keydown="keyNav(navigateToDir, segmentPath(parentSegments(row), idx))"
-                        @click.prevent.stop="navigateToDir(segmentPath(parentSegments(row), idx))">{{ seg }}</a>
+                        @keydown="keyNav(navigateToDir, row._segPaths[idx])"
+                        @click.prevent.stop="navigateToDir(row._segPaths[idx])">{{ seg }}</a>
                       <span>/</span>
                     </template>
                     <a v-if="isDir(row)" class="file-link" tabindex="0"
@@ -209,12 +209,18 @@ const getFileIconClass = (row) => {
 // 完整路径与路径分段
 const fullPathOf = (row) => row.full_path || row.path || ''
 const pathSegmentsOf = (row) => fullPathOf(row).split('/').filter(Boolean)
-const parentSegments = (row) => pathSegmentsOf(row).slice(0, -1)
+// 模板内每行会多次用到父级分段与各段跳转路径，加载时一次性预算好挂在行上，
+// 避免 v-for 中反复 split/filter/slice 产生临时数组
+const decorateRow = (row) => {
+  const parent = pathSegmentsOf(row).slice(0, -1)
+  row._parentSegments = parent
+  row._segPaths = parent.map((_, i) => '/' + parent.slice(0, i + 1).join('/'))
+  return row
+}
 const fileNameOf = (row) => {
   const segments = pathSegmentsOf(row)
   return segments[segments.length - 1] || row.file_name || '未知文件'
 }
-const segmentPath = (segments, idx) => '/' + segments.slice(0, idx + 1).join('/')
 
 // 下载
 const downloadHref = (row) => `/download/${PathUtils.encodeFilePath(fullPathOf(row))}`
@@ -261,7 +267,7 @@ const loadUploads = async () => {
   try {
     const data = await FileApi.recent(uploadPage.value, uploadPageSize.value, 'upload')
     if (data.success && data.data) {
-      uploads.value = data.data.records || []
+      uploads.value = (data.data.records || []).map(decorateRow)
       uploadTotal.value = data.data.total || 0
     }
   } catch (error) {
@@ -278,7 +284,7 @@ const loadDownloads = async () => {
   try {
     const data = await FileApi.recent(downloadPage.value, downloadPageSize.value, 'download')
     if (data.success && data.data) {
-      downloads.value = data.data.records || []
+      downloads.value = (data.data.records || []).map(decorateRow)
       downloadTotal.value = data.data.total || 0
     }
   } catch (error) {
