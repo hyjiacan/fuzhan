@@ -193,7 +193,7 @@ import { ref, h, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { NumberUtils, TimeUtils } from '@/utils'
-import { AdminApi, MonitorApi, IndexApi, AlertApi } from '@/api'
+import { AdminApi, MonitorApi, IndexApi, MessageApi } from '@/api'
 import store from '@/store'
 
 const router = useRouter()
@@ -252,7 +252,7 @@ const alertUnread = ref(0)
 
 const loadAlerts = async () => {
   try {
-    const res = await AlertApi.listMessages({ page: 1, pageSize: 5 })
+    const res = await MessageApi.list({ page: 1, page_size: 5, category: 'storage_alert', audience: 'admin' })
     if (res.success) {
       alertMessages.value = res.data?.list || []
       alertUnread.value = res.data?.unread || 0
@@ -263,7 +263,7 @@ const loadAlerts = async () => {
 }
 
 const markAllAlertsRead = async () => {
-  await AlertApi.markAllRead()
+  await MessageApi.markAllRead({ category: 'storage_alert', audience: 'admin' })
   await loadAlerts()
 }
 

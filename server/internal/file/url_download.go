@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/message"
 	"fuzhan/internal/models"
+	"fuzhan/internal/repositories"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
 	"fuzhan/pkg/pathutils"
@@ -343,6 +345,52 @@ func (h *UploadSessionHandler) executeURLDownloadTask(task *models.URLDownloadTa
 
 	h.downloadFromURL(ctx, task.ID, task.URL, task.FileSize, task.FileName, task.ClientIP,
 		task.TempFilePath, task.TargetPath, task.SessionDir, sessionTargetRoot, sessionTargetType)
+
+	// 任务结束后向消息中心投递用户侧结果消息（匿名任务用匿名标识占位，登录后由 merge 归属到账号）
+	publishURLTaskMessage(h.urlTaskRepo, task.ID, task.UserID, task.AnonymousID)
+}
+
+// publishURLTaskMessage 把 URL 下载任务的最终结果写入消息中心（仅成功/失败，用户主动取消不打扰）。
+func publishURLTaskMessage(repo *repositories.URLDownloadTaskRepository, taskID string, userID, anonymousID *string) {
+	owner := ""
+	if userID != nil {
+		owner = *userID
+	} else if anonymousID != nil {
+		owner = *anonymousID
+	}
+	if owner == "" {
+		return
+	}
+	task, err := repo.GetByID(taskID)
+	if err != nil || task == nil {
+		return
+	}
+
+	var level, title string
+	switch task.Status {
+	case models.URLDownloadStatusCompleted:
+		level = models.MessageLevelInfo
+		title = "URL 下载完成：" + task.FileName
+	case models.URLDownloadStatusFailed:
+		level = models.MessageLevelWarning
+		title = "URL 下载失败：" + task.FileName
+	default:
+		return
+	}
+
+	content := "来源：" + task.URL
+	if task.Status == models.URLDownloadStatusFailed && task.ErrorMessage != "" {
+		content += "\n失败原因：" + task.ErrorMessage
+	}
+	message.PublishDefault(&models.Message{
+		Category: models.MessageCategoryURLDownload,
+		Level:    level,
+		Audience: models.MessageAudienceUser,
+		UserID:   owner,
+		Title:    title,
+		Content:  content,
+		DedupKey: "url_download:" + task.ID,
+	})
 }
 
 // downloadFromURL 后台下载文件并记录进度。parentCtx 由调度器注入，用于取消/删除时中断下载。

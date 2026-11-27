@@ -69,7 +69,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, CircleCheckFilled, CircleCloseFilled, WarningFilled } from '@element-plus/icons-vue'
-import { AuthApi, NotificationApi } from '@/api'
+import { AuthApi, MessageApi } from '@/api'
 import { UserUtils } from '@/utils'
 import { executeLoginDownload, isPageRedirect } from '@/utils/download'
 import { promptIdentityNotice } from '@/utils/identityNotice'
@@ -124,7 +124,7 @@ const finishLogin = async (userData, successDesc) => {
   localStorage.setItem('userRole', userData.role || 'user')
 
   try {
-    await NotificationApi.merge()
+    await MessageApi.merge()
   } catch (e) {
     // 通知合并失败不影响登录
   }

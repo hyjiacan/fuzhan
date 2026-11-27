@@ -33,7 +33,8 @@ func isNonActivityRequest(method, path string) bool {
 		strings.HasSuffix(path, "/resource/snapshot"),
 		strings.HasSuffix(path, "/resource/history"),
 		strings.HasSuffix(path, "/resource/stream"),
-		strings.HasSuffix(path, "/security/events/unread-summary"):
+		strings.HasSuffix(path, "/security/events/unread-summary"),
+		strings.HasSuffix(path, "/messages/unread-count"):
 		return true
 	}
 	return false

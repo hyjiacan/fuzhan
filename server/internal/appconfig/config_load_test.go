@@ -61,6 +61,9 @@ auth:
     insecure_skip_verify: true
 mcp:
   enabled: true
+message:
+  dedup_window_minutes: 15
+  retention_days: 30
 `
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, ConfigFileName)
@@ -135,6 +138,14 @@ mcp:
 	// MCP 顶层节必须被 readConfig 加载，否则保存后重启开关会丢失
 	if !GlobalConfig.MCP.Enabled {
 		t.Errorf("MCP.Enabled = false, want true")
+	}
+
+	// message 顶层节必须被 readConfig 加载，否则消息去重/保留期配置静默失效
+	if got := GlobalConfig.Message.EffectiveDedupWindowMinutes(); got != 15 {
+		t.Errorf("Message.DedupWindowMinutes = %d, want 15", got)
+	}
+	if got := GlobalConfig.Message.EffectiveRetentionDays(); got != 30 {
+		t.Errorf("Message.RetentionDays = %d, want 30", got)
 	}
 }
 

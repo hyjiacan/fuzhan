@@ -20,7 +20,15 @@
       >
         <el-menu-item v-for="opt in menuOptions" :key="opt.key" :index="opt.key">
           <el-icon><component :is="opt.icon" /></el-icon>
-          <template #title>{{ opt.label }}</template>
+          <template #title>
+            <span class="menu-item-label">{{ opt.label }}</span>
+            <el-badge
+              v-if="opt.key === MESSAGE_KEY && messageUnread > 0"
+              :value="messageUnread > 99 ? '99+' : messageUnread"
+              type="danger"
+              class="menu-badge"
+            />
+          </template>
         </el-menu-item>
       </el-menu>
     </el-aside>
@@ -39,9 +47,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { User, InfoFilled, Coin, Folder, Clock, List } from '@element-plus/icons-vue'
+import { User, InfoFilled, Coin, Folder, Clock, List, ChatDotRound } from '@element-plus/icons-vue'
+import { AuthApi, MessageApi } from '@/api'
 import store from '@/store'
 
 const router = useRouter()
@@ -65,11 +74,50 @@ const toggleCollapse = () => {
 onMounted(() => {
   syncViewport()
   window.addEventListener('resize', syncViewport)
+  if (AuthApi.isLoggedIn()) {
+    loadMessageUnread()
+    unreadTimer = setInterval(loadMessageUnread, 60000)
+  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', syncViewport)
+  if (unreadTimer) {
+    clearInterval(unreadTimer)
+    unreadTimer = null
+  }
 })
+
+// 消息中心未读数（个人消息，登录用户视角）
+const MESSAGE_KEY = '/user/messages'
+const messageUnread = computed(() => store.state.messageUnread)
+let unreadTimer = null
+
+const loadMessageUnread = async () => {
+  if (!AuthApi.isLoggedIn()) {
+    if (unreadTimer) {
+      clearInterval(unreadTimer)
+      unreadTimer = null
+    }
+    return
+  }
+  try {
+    const res = await MessageApi.unreadCount({ audience: 'user' })
+    if (res.success && res.data) {
+      store.setMessageUnread(res.data.unread || 0)
+    }
+  } catch (e) {
+    // 静默处理，保留上次数值
+  }
+}
+
+// 进入消息页后刷新角标，保证已读后立即同步
+watch(
+  () => route.path,
+  (p) => {
+    if (p === MESSAGE_KEY) loadMessageUnread()
+  }
+)
 
 // 私有存储仅在启用时显示「私有文件」入口
 const privateStorageEnabled = computed(() => store.state.config.privateStorageEnabled !== false)
@@ -77,12 +125,13 @@ const privateStorageEnabled = computed(() => store.state.config.privateStorageEn
 const menuOptions = computed(() => {
   const options = [
     { label: '信息', key: '/user/info', icon: InfoFilled },
+    { label: '消息', key: '/user/messages', icon: ChatDotRound },
     { label: '存储', key: '/user/storage', icon: Coin },
     { label: '登录记录', key: '/user/login-logs', icon: Clock },
     { label: '操作记录', key: '/user/records', icon: List }
   ]
   if (privateStorageEnabled.value) {
-    options.splice(2, 0, { label: '私有文件', key: '/user/files', icon: Folder })
+    options.splice(3, 0, { label: '私有文件', key: '/user/files', icon: Folder })
   }
   return options
 })

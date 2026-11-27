@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/message"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/webhook"
@@ -246,8 +247,31 @@ func Record(ev *models.SecurityEvent) bool {
 			"path":        ev.Path,
 			"status_code": ev.StatusCode,
 		})
+		// 仅高危事件进入消息中心，中低危只留在安全事件列表，避免消息被动刷屏
+		if ev.Severity == models.SeverityHigh {
+			publishSecurityMessage(ev)
+		}
 	}
 	return ok
+}
+
+// publishSecurityMessage 把高危安全事件投递到消息中心（管理员可见）。
+// 同一事件类型 + 源 IP 在去重窗口内聚合为一条，避免持续攻击刷爆消息列表。
+func publishSecurityMessage(ev *models.SecurityEvent) {
+	title := "高危安全事件：" + ev.EventType
+	content := ev.Reason
+	if content == "" {
+		content = "来源 IP " + ev.ClientIP + "，操作 " + ev.Operation
+	}
+	message.PublishDefault(&models.Message{
+		Category: models.MessageCategorySecurity,
+		Level:    models.MessageLevelCritical,
+		Audience: models.MessageAudienceAdmin,
+		Title:    title,
+		Content:  content,
+		Link:     "/admin/security",
+		DedupKey: "security:" + ev.EventType + ":" + ev.ClientIP,
+	}, message.WithoutWebhook())
 }
 
 // StopWriter 停止全局安全事件写入器

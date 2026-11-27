@@ -524,6 +524,33 @@ type Config struct {
 	Index     IndexConfig       `yaml:"index"`    // 文件索引配置
 	Resource  ResourceConfig    `yaml:"resource"` // 服务器资源监控配置
 	Webhook   WebhookConfig     `yaml:"webhook"`  // Webhook 通知配置
+	Message   MessageConfig     `yaml:"message"`  // 消息中心配置
+}
+
+// MessageConfig 消息中心配置。
+// 未配置时全部使用默认值：去重窗口 5 分钟、消息保留 90 天。
+type MessageConfig struct {
+	// DedupWindowMinutes 同类消息聚合去重窗口（分钟），默认 5。
+	// 窗口期内同 DedupKey 的消息合并为一条并累加次数，避免告警风暴刷屏。
+	DedupWindowMinutes int `yaml:"dedup_window_minutes,omitempty"`
+	// RetentionDays 消息保留天数，默认 90，超出部分每日定时清理。
+	RetentionDays int `yaml:"retention_days,omitempty"`
+}
+
+// EffectiveDedupWindowMinutes 返回去重窗口分钟数（<=0 时取默认 5）。
+func (c MessageConfig) EffectiveDedupWindowMinutes() int {
+	if c.DedupWindowMinutes <= 0 {
+		return 5
+	}
+	return c.DedupWindowMinutes
+}
+
+// EffectiveRetentionDays 返回消息保留天数（<=0 时取默认 90）。
+func (c MessageConfig) EffectiveRetentionDays() int {
+	if c.RetentionDays <= 0 {
+		return 90
+	}
+	return c.RetentionDays
 }
 
 // ResourceConfig 服务器资源监控配置

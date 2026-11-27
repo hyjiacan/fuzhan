@@ -35,6 +35,7 @@ const AdminOnlineView = () => import(/* webpackChunkName: "views-admin-online" *
 const AdminResourceView = () => import(/* webpackChunkName: "views-admin-resource" */ '../views/AdminResourceView.vue')
 const AdminBehaviorAnalyticsView = () => import(/* webpackChunkName: "views-admin-behavior-analytics" */ '../views/AdminBehaviorAnalyticsView.vue')
 const AdminSecurityView = () => import(/* webpackChunkName: "views-admin-security" */ '../views/AdminSecurityView.vue')
+const MessageCenterView = () => import(/* webpackChunkName: "views-message-center" */ '../views/MessageCenterView.vue')
 const AdminLogsView = () => import(/* webpackChunkName: "views-admin-logs" */ '../views/AdminLogsView.vue')
 const AdminWebhookView = () => import(/* webpackChunkName: "views-admin-webhook" */ '../views/AdminWebhookView.vue')
 const AdminMimeView = () => import(/* webpackChunkName: "views-admin-mime" */ '../views/AdminMimeView.vue')
@@ -129,6 +130,12 @@ const router = createRouter({
           path: 'records',
           name: 'user-records',
           component: UserRecordsSection
+        },
+        {
+          path: 'messages',
+          name: 'user-messages',
+          component: MessageCenterView,
+          meta: { title: '消息', messageAudience: 'user' }
         }
       ]
     },
@@ -208,6 +215,12 @@ const router = createRouter({
           path: 'users',
           name: 'admin-users',
           component: AdminUsersView
+        },
+        {
+          path: 'messages',
+          name: 'admin-messages',
+          component: MessageCenterView,
+          meta: { title: '消息中心', messageAudience: 'admin' }
         },
         {
           path: 'security',

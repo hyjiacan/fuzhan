@@ -3,7 +3,7 @@ import App from './App.vue'
 import router, { setSetupRedirect, setBootRestorePromise } from './router'
 import { loadPreviewConfig } from '@/config/preview'
 import store from '@/store'
-import { SetupApi, SystemApi, AuthApi, NotificationApi } from '@/api'
+import { SetupApi, SystemApi, AuthApi } from '@/api'
 import { promptIdentityNotice } from '@/utils/identityNotice'
 import { AppError, ErrorCategory } from '@/utils/error'
 import { isCompatError, fallbackToLite } from '@/utils/compat'
@@ -47,10 +47,6 @@ function ensureMounted() {
     fallbackToLite('runtime')
   }
 }
-
-// 通知轮询定时器（模块级声明，供 startNotificationPolling / cleanupNotificationPolling 使用）
-let notificationPollInitTimer = null
-let notificationPollTimer = null
 
 // 初始化 AnonymousID（首次访问页面时生成）
 initAnonymousId()
@@ -105,8 +101,6 @@ async function loadConfigAndCheckSetup() {
       setSetupRedirect(true)
     } else {
       isAppInitialized = true
-      // 配置加载成功后才启动通知轮询（后端不可用时轮询无意义）
-      startNotificationPolling()
     }
 
     // 挂载后异步补全登录态与业务配置。此段失败不应被视为启动错误
@@ -229,55 +223,6 @@ function initAnonymousId() {
       return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
     })
     localStorage.setItem('anonymous_id', id)
-  }
-}
-
-function startNotificationPolling() {
-  // 首次轮询在 3 秒后
-  notificationPollInitTimer = setTimeout(() => {
-    pollNotifications()
-    // 之后每 10 秒轮询
-    notificationPollTimer = setInterval(pollNotifications, 10000)
-  }, 3000)
-
-  // 页面卸载时清理所有定时器
-  window.addEventListener('beforeunload', cleanupNotificationPolling)
-}
-
-function cleanupNotificationPolling() {
-  if (notificationPollInitTimer) {
-    clearTimeout(notificationPollInitTimer)
-    notificationPollInitTimer = null
-  }
-  if (notificationPollTimer) {
-    clearInterval(notificationPollTimer)
-    notificationPollTimer = null
-  }
-}
-
-async function pollNotifications() {
-  // 未登录时通知接口必然 401，本轮直接跳过（保留定时器，登录后可继续轮询）
-  if (!AuthApi.isLoggedIn()) return
-  // 没有活跃上传任务时不轮询
-  if (!store.state.activeUrlTasks) return
-
-  try {
-    const res = await NotificationApi.getNotifications()
-    if (res.success && res.data && res.data.length > 0) {
-      store.setNotifications(res.data)
-      // 检查是否还有活跃任务（pending/downloading），没有则停止轮询
-      const hasActive = res.data.some(item =>
-        item.status === 'pending' || item.status === 'downloading'
-      )
-      if (!hasActive) {
-        store.setActiveUrlTasks(false)
-      }
-    } else {
-      // 没有待通知的任务，停止轮询
-      store.setActiveUrlTasks(false)
-    }
-  } catch (e) {
-    // 轮询失败静默处理，不打扰用户
   }
 }
 

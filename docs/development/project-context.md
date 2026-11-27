@@ -121,7 +121,7 @@ lightshare/
 
 ```
 work_dir, app, account, server, database, storage, upload, download,
-ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, webhook
+ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, webhook, message
 ```
 
 常用子项（`fuzhan.sample.yaml` 为准）：
@@ -143,6 +143,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `account`：含 `require_login`（强制登录，驱动 LoginGate）
 - `open_api`：`enabled`、`ip_access_mode`、`ip_whitelist`、`ip_blacklist`、`domain_whitelist`、`rate_limit_enabled`、`requests_per_minute`、`burst_size`、`auth_mode`（`none` / `api_key`）
 - `mcp`：仅 `enabled`。MCP（`/api/v1/mcp`）拥有独立功能开关，但**身份与授权完全复用 `open_api`**（`auth_mode`、IP 访问控制、频率限制、API Key scope 与路径授权），不单独维护第二套鉴权配置
+- `message`：`dedup_window_minutes`（同类消息聚合去重窗口，默认 5）、`retention_days`（消息保留天数，默认 90，每日 04:00 清理）。需在 `config_load.go` 的匿名 struct 与 `GlobalConfig` 赋值处同时登记，否则静默失效
 - 大小字段支持 `B/K/M/G/T`（含 `KB/MB/GB/TB`），无单位=字节；`ParseQuotaString` 解析。
 
 ---
@@ -152,10 +153,10 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 ### 5.1 `server/internal` 包清单
 
 ```
-access, accessguard, admin, alert, appconfig, appconfig/api, auth,
+access, accessguard, admin, appconfig, appconfig/api, auth,
 behavioranalytics, captcha, cli, constants, downloadticket, file, filedir,
-ftp, githubReleaseGetter, health, index, lite, mailer, mcp, middleware, models,
-monitor, notification, online, openapi, repositories, resource, resources,
+ftp, githubReleaseGetter, health, index, lite, mailer, mcp, message, middleware, models,
+monitor, online, openapi, repositories, resource, resources,
 response, search, security, services, setup, storage, temp, uploadutil,
 user, utils, webdav, webhook
 ```
@@ -175,11 +176,11 @@ user, utils, webdav, webhook
 
 ### 5.2 服务装配（`bootstrap.go` 阶段3，按顺序）
 
-`buildPublicStorages` → `indexService` / `fileService` / `downloadService` / `searchService` / `authService`（含 `LDAPService`、`OAuth2Service`）→ handler 批量构造（`file.NewBaseHandler`、`FileHandlers`、`DownloadHandlers`、`SearchHandlers`、`cli`、`lite`、`auth`、`health`、`setup`、`config api`）→ `services.NewUploadSessionService(...).WithPublicStorages(...)`、`NewTaskService` → `file.NewUploadSessionHandler` → `file.NewURLDownloadDispatcher`（`upload.url_upload.max_concurrent`）→ `PrivateUploadHandler`、`PrivateStorageHandlers`、`adminService`、`behaviorAnalyticsService`、`notification`、`security`、`admin.URLDownloadHandler`、`TaskHandler`、`LogHandler` → `search.NewHandler(idxSearch)`、`lite`、`TempFileService`、`temp.Handler` → `index.Handler`、`DependencyService/Handler` → `ApiKeyService/Handler`、`RBACService` → `openapi.Handler`（OpenAPI 文档 + 统计）→ `RecentHandler`、`user.Handler`、`MonitorService/Handler`、`StorageAlertService`、`behavioranalytics.Handler`、`resource.Handler`、`file.PreviewHandler`。
+`buildPublicStorages` → `indexService` / `fileService` / `downloadService` / `searchService` / `authService`（含 `LDAPService`、`OAuth2Service`）→ handler 批量构造（`file.NewBaseHandler`、`FileHandlers`、`DownloadHandlers`、`SearchHandlers`、`cli`、`lite`、`auth`、`health`、`setup`、`config api`）→ `services.NewUploadSessionService(...).WithPublicStorages(...)`、`NewTaskService` → `file.NewUploadSessionHandler` → `file.NewURLDownloadDispatcher`（`upload.url_upload.max_concurrent`）→ `PrivateUploadHandler`、`PrivateStorageHandlers`、`adminService`、`behaviorAnalyticsService`、`message`、`security`、`admin.URLDownloadHandler`、`TaskHandler`、`LogHandler` → `search.NewHandler(idxSearch)`、`lite`、`TempFileService`、`temp.Handler` → `index.Handler`、`DependencyService/Handler` → `ApiKeyService/Handler`、`RBACService` → `openapi.Handler`（OpenAPI 文档 + 统计）→ `RecentHandler`、`user.Handler`、`MonitorService/Handler`、`StorageAlertService`（内部经 `message.PublishDefault` 投递）、`behavioranalytics.Handler`、`resource.Handler`、`file.PreviewHandler`。
 
 ### 5.3 `runCtx`（`runctx.go:39`）
 
-集中持有：`db`、`cfg`、`validator`、`recordRepo`、`indexService`、`fileService`、`downloadService`、`searchService`、`authService`、`taskService`；全部 handler（file/cli/lite/config/auth/health/setup/upload/private/admin/security/notification/temp/index/dep/apiKey/openapi/suggest/recent/user/monitor/storageAlert/resource/preview/behaviorAnalytics）；`authMiddleware`、`rbacService`；Open API 的 cfg/limiter/IP 控制/统计；`storageAlertService`、`idxSearch`、`resourceCollector`、`ldapService`、`publicStorages map[string]storage.Storage`。
+集中持有：`db`、`cfg`、`validator`、`recordRepo`、`indexService`、`fileService`、`downloadService`、`searchService`、`authService`、`taskService`；全部 handler（file/cli/lite/config/auth/health/setup/upload/private/admin/security/message/temp/index/dep/apiKey/openapi/suggest/recent/user/monitor/storageAlert/resource/preview/behaviorAnalytics）；`authMiddleware`、`rbacService`；Open API 的 cfg/limiter/IP 控制/统计；`storageAlertService`、`messageService`、`idxSearch`、`resourceCollector`、`ldapService`、`publicStorages map[string]storage.Storage`。
 
 同文件辅助函数：`isCLIRequest`（UA 前缀 curl/wget）、`isLegacyBrowser`（IE/Trident、EdgeHTML、Android 4.x、极旧 UC/QQ 内核）、`cliScriptWhitelist`、`loginGateWhiteList`、`redirectLegacyToLite`、`webdavRecordingRepo`。
 
@@ -187,7 +188,7 @@ user, utils, webdav, webhook
 
 ## 6. 数据模型（`server/internal/models`）
 
-文件：`alert_message`、`api_key`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`login_log`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
+文件：`api_key`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`login_log`、`message`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
 
 **AutoMigrate 清单**（`bootstrap.go:85`，改模型时同步此处）：
 
@@ -195,8 +196,26 @@ user, utils, webdav, webhook
 UploadSession, UploadedChunk, OperationRecord, User, TempFile, URLDownloadTask,
 FileRecordPublic, FileRecordTemp, FileRecordPrivate, FileDependency, ApiKey,
 OAuthClient, AuthRecord, ScanRecord, TaskRecord, ResourceMetric, SecurityEvent,
-LoginLog, AlertMessage, IdentityConflict, AppMeta
+LoginLog, Message, IdentityConflict, AppMeta
 ```
+
+### 6.0 消息中心（`message.go`，表 `messages`）
+
+统一收纳系统类与用户侧消息，`audience` 决定可见范围：
+
+| 字段 | 说明 |
+|---|---|
+| `Category`(32) | `storage_alert` / `security` / `url_download` / `quota` / `account` |
+| `Level`(16) | `info` / `warning` / `critical` |
+| `Audience`(16) | `admin`（管理员共享同一条已读状态）/ `user`（按 `UserID` 隔离，仅本人可见） |
+| `UserID`(36) | `audience=user` 时的归属者，可为匿名标识（登录后由 `POST /messages/merge` 合并） |
+| `Title`(255) / `Content`(text) / `Link`(512) | 展示内容与前台跳转地址 |
+| `DedupKey`(255) / `Count` / `LastSeenAt` | 聚合去重：窗口期内同键消息合并为一条并累加次数、刷新时间并重新置为未读 |
+| `Read`(`is_read`) / `CreatedAt` / `UpdatedAt` | 已读状态与时间 |
+
+索引：`idx__messages__audience_user_read_created_at`（列表/未读过滤）、`idx__messages__category_created_at`（分类筛选）、`idx__messages__dedup_key_last_seen_at`（聚合窗口查找）。
+
+旧 `alert_messages` 表与 `internal/alert` 包已下线：启动时由 `message.MigrateAlertMessages`（`internal/message/migrate.go`，`appmeta.RunOnce` 门控 token `v1`）把存量存储告警导入 `messages`（`category=storage_alert`、`audience=admin`），旧表保留作回滚兜底但不再读写。
 
 `AppMeta`（`internal/appmeta`，表 `app_meta`）是一次性启动任务的执行记录键值表：索引创建、历史回填等幂等但昂贵的操作通过 `appmeta.RunOnce(db, key, token, fn)` 门控，token 不变则跳过，避免每次启动全表扫描。
 
@@ -303,9 +322,12 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 - `GET /status`；仅未初始化可用的：`POST /save`、`POST /validate-dir`、`GET /network/interfaces`、`GET /default-config`
 
-通知 `/notifications`
+消息中心 `/messages`（`AuthOptional` + `ResponseWrapper` + `RequestTimeout`，scope 由 handler 依角色与 `?audience=` 解析）
 
-- `GET ""`、`POST /read`、`POST /merge`
+- `GET ""`（`page`/`page_size`/`category`/`unread_only`/`audience`，返回 `list/total/unread/by_category`）
+- `GET /unread-count`（侧边栏角标数据源；匿名返回 0）
+- `POST /read`（body `{ids, all, category}`，越权 id 不命中任何行）
+- `POST /merge`（匿名期间个人消息归属当前登录用户，读 `X-Anonymous-ID` 头）
 
 配置 `/config`
 
@@ -370,7 +392,7 @@ WebDAV / CLI
 安全/告警/行为分析
 
 - `GET /admin/security/events`、`GET /admin/security/events/unread-summary`、`POST /admin/security/events/read`、`GET /admin/security/events/stats`
-- `GET /admin/alert-messages`、`GET /admin/alert-messages/unread-count`、`POST /admin/alert-messages/read`
+- 存储告警已并入消息中心：管理端读 `GET /api/v1/web/messages?audience=admin&category=storage_alert`，原 `/admin/alert-messages*` 三条路由已删除
 - `GET /admin/behavior-analytics/{summary,trend,top-files,sources,failures,file,heatmap,aggregate,lifecycle}`
 
 证书/网络/文件
@@ -432,6 +454,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runScanTimerWorker` | 轮询（5s）等初始扫描结束 → `StartScanTimer` + `StartWatcher`，并注册配置保存钩子重启 | — |
 | `runConsistencyCheckWorker` | 等扫描结束 → 全量扫描进行中则跳过 → `RunConsistencyCheck` | `0 3 * * *` |
 | `runSearchReconcileWorker` | 等扫描结束 → `idxSearch` 为 nil 则不启动 → `ReconcileIndex` 并记录任务进度/详情 | `0 5 * * *` |
+| `runMessageRetentionWorker` | 启动立即清理一次，之后每日删除 `last_seen_at` 超过 `message.retention_days`（默认 90 天）的消息 | `0 4 * * *` |
 | `runFTPWorker` | 启动 FTP，ctx 取消时 Stop | — |
 
 ---
@@ -502,8 +525,8 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `/temp` | TempView | 临时分享 |
 | `/recent` / `/hot` | RecentView / HotView | 最近 / 热门 |
 | `/oauth2/callback` | OAuth2CallbackView | OAuth2 回调 |
-| `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records` |
-| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`security`、`logs`、`api-keys`、`webhook`、`mime`、`settings` |
+| `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records`、`messages`→MessageCenterView（`meta.messageAudience='user'`） |
+| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`api-keys`、`webhook`、`mime`、`settings` |
 
 重定向：`/private → /user/files`、`/settings → /admin/settings`、`/admin/api-keys → /admin/openapi`；末尾 catch-all。
 
@@ -513,7 +536,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 
 - axios 实例 `baseURL='/api/v1/web'`、`withCredentials:true`（HttpOnly Cookie 承载登录态，前端不存真实 token，`localStorage.token` 仅作已登录哨兵 `__cookie__`）。
 - 请求头带 `X-Anonymous-ID`；`skipSuccessToast` 可用；写操作统一成功提示（去重 1.6s）；401 清本地态并派发 `auth:changed`，403 回 `#/files`。
-- 导出 API 对象：`AuthApi`、`ConfigApi`、`ResourceApi`、`FileApi`、`UploadApi`、`IndexApi`、`DependencyApi`、`SearchApi`、`FileRecordApi`、`AdminApi`、`PrivateApi`、`TempApi`、`SetupApi`、`SystemApi`、`MonitorApi`、`BehaviorAnalyticsApi`、`NotificationApi`、`ApiKeyApi`、`PersonalApi`、`SecurityApi`、`AlertApi`。
+- 导出 API 对象：`AuthApi`、`ConfigApi`、`ResourceApi`、`FileApi`、`UploadApi`、`IndexApi`、`DependencyApi`、`SearchApi`、`FileRecordApi`、`AdminApi`、`PrivateApi`、`TempApi`、`SetupApi`、`SystemApi`、`MonitorApi`、`BehaviorAnalyticsApi`、`MessageApi`、`ApiKeyApi`、`PersonalApi`、`SecurityApi`。
 
 ---
 

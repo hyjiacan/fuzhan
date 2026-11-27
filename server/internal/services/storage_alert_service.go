@@ -11,6 +11,7 @@ import (
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/mailer"
+	"fuzhan/internal/message"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/webhook"
@@ -239,17 +240,16 @@ func (s *StorageAlertService) notify(cfg appconfig.StorageAlertConfig, evaluatio
 		if len(evaluation.Roots) > 0 {
 			rootName = evaluation.Roots[0].Name
 		}
-		message := models.AlertMessage{
-			Level:        evaluation.Level,
-			Title:        title,
-			Content:      content,
-			UsagePercent: evaluation.MaxUsagePercent,
-			RootName:     rootName,
-			CreatedAt:    evaluation.OccurredAt,
-		}
-		if err := s.db.Create(&message).Error; err != nil {
-			utils.Warn("写入存储告警消息失败", utils.Err(err))
-		}
+		message.PublishDefault(&models.Message{
+			Category: models.MessageCategoryStorageAlert,
+			Level:    evaluation.Level,
+			Audience: models.MessageAudienceAdmin,
+			Title:    title,
+			Content:  content,
+			Link:     "/admin/messages?category=storage_alert",
+			// 同根目录的重复告警在去重窗口内聚合为一条，避免刷屏
+			DedupKey: "storage_alert:" + rootName,
+		}, message.WithoutWebhook())
 	}
 
 	if cfg.WebhookEnabled && webhook.Enabled() {
@@ -325,45 +325,4 @@ func formatBytes(n int64) string {
 		return fmt.Sprintf("%d%s", n, units[unit])
 	}
 	return fmt.Sprintf("%.2f%s", value, units[unit])
-}
-
-// ListMessages 分页查询管理员告警消息。
-func (s *StorageAlertService) ListMessages(page, pageSize int, unreadOnly bool) ([]models.AlertMessage, int64, error) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 20
-	}
-	query := s.db.Model(&models.AlertMessage{})
-	if unreadOnly {
-		query = query.Where("is_read = ?", false)
-	}
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var items []models.AlertMessage
-	if err := query.Order("created_at DESC, id DESC").
-		Limit(pageSize).Offset((page - 1) * pageSize).Find(&items).Error; err != nil {
-		return nil, 0, err
-	}
-	return items, total, nil
-}
-
-// UnreadCount 返回未读告警消息数量。
-func (s *StorageAlertService) UnreadCount() (int64, error) {
-	var count int64
-	err := s.db.Model(&models.AlertMessage{}).Where("is_read = ?", false).Count(&count).Error
-	return count, err
-}
-
-// MarkRead 将指定告警消息标记为已读。
-func (s *StorageAlertService) MarkRead(id uint) error {
-	return s.db.Model(&models.AlertMessage{}).Where("id = ?", id).Update("is_read", true).Error
-}
-
-// MarkAllRead 将所有未读告警消息标记为已读。
-func (s *StorageAlertService) MarkAllRead() error {
-	return s.db.Model(&models.AlertMessage{}).Where("is_read = ?", false).Update("is_read", true).Error
 }

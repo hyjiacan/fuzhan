@@ -78,17 +78,17 @@ const state = reactive({
     searchTime: 0
   },
 
-  // 通知
-  notifications: [],
-
-  // 是否有活跃的 URL 上传任务（控制通知轮询开关）
+  // 是否存在活跃的 URL 下载任务（用于切换路由时避免误中断轮询）
   activeUrlTasks: false,
 
   // 健康检查结果（由 App.vue 启动时统一拉取一次，供页脚等组件复用，避免重复请求）
   health: null,
 
   // 未读安全事件总数（侧边栏菜单角标，标记已读后需全局同步）
-  securityUnread: 0
+  securityUnread: 0,
+
+  // 未读消息总数（消息中心角标，标记已读后需全局同步）
+  messageUnread: 0
 })
 
 // 状态变更方法
@@ -232,22 +232,9 @@ const mutations = {
     state.securityUnread = Math.max(0, Number(count) || 0)
   },
 
-  // 设置通知列表
-  setNotifications(notifications) {
-    state.notifications = notifications
-  },
-
-  // 移除单个通知
-  removeNotification(id) {
-    const index = state.notifications.findIndex(n => n.id === id)
-    if (index !== -1) {
-      state.notifications.splice(index, 1)
-    }
-  },
-
-  // 清除通知
-  clearNotifications() {
-    state.notifications = []
+  // 设置未读消息数（消息中心角标）
+  setMessageUnread(count) {
+    state.messageUnread = Math.max(0, Number(count) || 0)
   }
 }
 

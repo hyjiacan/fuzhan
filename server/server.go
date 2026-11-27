@@ -232,6 +232,7 @@ func (rt *runCtx) run() {
 		if rt.storageAlertService != nil {
 			workerStart(wm, "storage-alert", func(ctx context.Context) { rt.storageAlertService.Run(ctx) })
 		}
+		workerStart(wm, "message-retention", rt.runMessageRetentionWorker)
 
 		// ===== 启动完成 =====
 		utils.Info("========================================")

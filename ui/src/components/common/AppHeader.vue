@@ -335,7 +335,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { User, Lock, Key } from "@element-plus/icons-vue";
-import { AuthApi, NotificationApi, SecurityApi } from "@/api";
+import { AuthApi, MessageApi, SecurityApi } from "@/api";
 import { promptIdentityConflict, promptIdentityNotice } from "@/utils/identityNotice";
 import { showLoginDialogEvent, showRegisterDialogEvent } from "@/router";
 import store from "@/store";
@@ -624,9 +624,9 @@ const handleLogin = async () => {
           console.error("获取用户信息失败", e);
         }
 
-        // 登录后合并匿名通知到当前用户
+        // 登录后合并匿名消息到当前用户
         try {
-          NotificationApi.merge();
+          MessageApi.merge();
         } catch (e) {
           // 合并失败不影响登录流程
         }

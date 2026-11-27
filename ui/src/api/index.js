@@ -943,18 +943,33 @@ export const BehaviorAnalyticsApi = {
   }
 }
 
-// ========== 通知 API ==========
-export const NotificationApi = {
-  getNotifications() {
-    return request.get('/notifications')
+// ========== 消息中心 API ==========
+// 统一消息通道：管理员看系统类消息（存储告警/安全事件），登录用户看自己的个人消息。
+// audience 省略时后端按登录角色自动判定，传 admin 或 user 可显式指定。
+export const MessageApi = {
+  // 分页查询消息；params 支持 page/page_size/category/unread_only/audience
+  list(params = {}) {
+    return request.get('/messages', { params: snakeParams(params) })
   },
 
-  markRead(ids) {
-    return request.post('/notifications/read', { ids })
+  // 未读汇总（导航红点数据源）
+  unreadCount(params = {}) {
+    return request.get('/messages/unread-count', { params: snakeParams(params) })
   },
 
+  // 标记指定消息已读
+  markRead(ids, params = {}) {
+    return request.post('/messages/read', { ids, ...snakeParams(params) }, { skipSuccessToast: true })
+  },
+
+  // 全部标记已读（可按 category 收窄范围）
+  markAllRead(params = {}) {
+    return request.post('/messages/read', { all: true, ...snakeParams(params) }, { skipSuccessToast: true })
+  },
+
+  // 登录后把匿名期间的消息归属到当前账号
   merge() {
-    return request.post('/notifications/merge')
+    return request.post('/messages/merge')
   }
 }
 
@@ -1039,21 +1054,7 @@ export const SecurityApi = {
   }
 }
 
-// ========== 存储告警消息 API（仅管理员） ==========
-export const AlertApi = {
-  listMessages(params = {}) {
-    return request.get('/admin/alert-messages', { params: snakeParams(params) })
-  },
-  unreadCount() {
-    return request.get('/admin/alert-messages/unread-count')
-  },
-  markRead(ids) {
-    return request.post('/admin/alert-messages/read', { ids }, { skipSuccessToast: true })
-  },
-  markAllRead() {
-    return request.post('/admin/alert-messages/read', { all: true }, { skipSuccessToast: true })
-  }
-}
+// ========== 存储告警消息 API 已并入 MessageApi（category=storage_alert） ==========
 
 export default {
   AuthApi,
@@ -1067,9 +1068,8 @@ export default {
   SystemApi,
   MonitorApi,
   BehaviorAnalyticsApi,
-  NotificationApi,
+  MessageApi,
   ApiKeyApi,
   SecurityApi,
-  AlertApi,
   PersonalApi
 }

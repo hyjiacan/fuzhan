@@ -434,6 +434,23 @@
       overflow-y: auto;
       overflow-x: hidden;
       padding: 8px 0 16px;
+
+      .menu-item-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .menu-badge {
+        margin-left: 8px;
+        display: flex;
+
+        .el-badge__content {
+          position: static;
+          transform: none;
+          line-height: 14px;
+          height: 16px;
+        }
+      }
     }
   }
 

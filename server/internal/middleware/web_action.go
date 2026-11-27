@@ -119,9 +119,10 @@ var webRouteActions = map[string]string{
 	"POST /api/v1/web/private/uploads/finalize":            "完成私有文件上传",
 
 	// 通知与初始化
-	"GET /api/v1/web/notifications":            "获取通知列表",
-	"POST /api/v1/web/notifications/read":      "标记通知已读",
-	"POST /api/v1/web/notifications/merge":     "合并匿名通知",
+	"GET /api/v1/web/messages":                 "获取消息列表",
+	"GET /api/v1/web/messages/unread-count":    "查看未读消息数",
+	"POST /api/v1/web/messages/read":           "标记消息已读",
+	"POST /api/v1/web/messages/merge":          "合并匿名消息",
 	"GET /api/v1/web/setup/status":             "查询初始化状态",
 	"POST /api/v1/web/setup/save":              "保存初始化配置",
 	"POST /api/v1/web/setup/validate-dir":      "校验存储目录",
@@ -162,9 +163,6 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/admin/security/events/unread-summary": "查看未读安全事件",
 	"POST /api/v1/web/admin/security/events/read":          "标记安全事件已读",
 	"GET /api/v1/web/admin/security/events/stats":          "查看安全事件统计",
-	"GET /api/v1/web/admin/alert-messages":                 "查看告警消息",
-	"GET /api/v1/web/admin/alert-messages/unread-count":    "查看未读告警数",
-	"POST /api/v1/web/admin/alert-messages/read":           "标记告警消息已读",
 
 	// 管理端：行为分析
 	"GET /api/v1/web/admin/behavior-analytics/summary":   "查看下载行为概览",

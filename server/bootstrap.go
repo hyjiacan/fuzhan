@@ -9,7 +9,6 @@ import (
 
 	"fuzhan/internal/accessguard"
 	"fuzhan/internal/admin"
-	"fuzhan/internal/alert"
 	"fuzhan/internal/appconfig"
 	configh "fuzhan/internal/appconfig/api"
 	"fuzhan/internal/appmeta"
@@ -20,10 +19,10 @@ import (
 	"fuzhan/internal/health"
 	"fuzhan/internal/index"
 	"fuzhan/internal/lite"
+	"fuzhan/internal/message"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
 	"fuzhan/internal/monitor"
-	"fuzhan/internal/notification"
 	"fuzhan/internal/openapi"
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/resource"
@@ -93,7 +92,10 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	})
 
 	// 自动迁移数据库表（创建表结构，未发版前不做结构迁移）
-	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.AlertMessage{}, &models.IdentityConflict{}, &appmeta.AppMeta{})
+	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &appmeta.AppMeta{})
+
+	// 存量告警消息迁移：把 alert_messages 一次性搬入统一消息表（幂等，迁移后旧表只保留不删作回滚兜底）
+	message.MigrateAlertMessages(db)
 
 	// 认证归属迁移（P1）：归一化 provider_name、回填 auth_source/created_via、
 	// 去重认证绑定并在无冲突时创建唯一索引，最后输出一致性审计日志。
@@ -347,7 +349,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	// 行为分析服务提前创建：既供统计接口使用，也供记录删除后主动失效缓存
 	behaviorAnalyticsService := behavioranalytics.NewService(db)
 	adminHandler := admin.NewHandler(adminService, db, behaviorAnalyticsService)
-	notificationHandler := notification.NewHandler(db)
 	securityHandler := security.NewHandler(secRepo)
 	adminURLDownloadHandler := admin.NewURLDownloadHandler(db)
 	// 注入调度器钩子：管理员重试可立即唤醒队列，删除可中断执行中的下载
@@ -457,9 +458,15 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	monitorService := services.NewMonitorService(recordRepo, db)
 	monitorHandler := monitor.NewHandler(monitorService)
 
-	// 存储告警服务（周期检查 + Web/Webhook/邮件通知，worker 在下方启动）
+	// 存储告警服务（周期检查 + Web 消息中心/Webhook/邮件通知，worker 在下方启动）
 	storageAlertService := services.NewStorageAlertService(db)
-	storageAlertHandler := alert.NewHandler(storageAlertService)
+
+	// 消息中心：统一收纳系统告警、安全事件与用户侧事务消息
+	messageService := message.NewService(db,
+		time.Duration(cfg.Message.EffectiveDedupWindowMinutes())*time.Minute,
+		time.Duration(cfg.Message.EffectiveRetentionDays())*24*time.Hour)
+	message.SetDefaultService(messageService)
+	messageHandler := message.NewHandler(messageService)
 
 	// 行为分析处理器（需管理员认证；基于 operation_records 公开下载聚合）
 	behaviorAnalyticsHandler := behavioranalytics.NewHandler(behaviorAnalyticsService)
@@ -499,7 +506,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		privateStorageHandler:    privateStorageHandler,
 		adminHandler:             adminHandler,
 		securityHandler:          securityHandler,
-		notificationHandler:      notificationHandler,
+		messageHandler:           messageHandler,
 		adminURLDownloadHandler:  adminURLDownloadHandler,
 		taskHandler:              taskHandler,
 		logHandler:               logHandler,
@@ -512,7 +519,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		recentHandler:            recentHandler,
 		userHandler:              userHandler,
 		monitorHandler:           monitorHandler,
-		storageAlertHandler:      storageAlertHandler,
 		resourceHandler:          resourceHandler,
 		previewHandler:           previewHandler,
 		behaviorAnalyticsHandler: behaviorAnalyticsHandler,
@@ -526,6 +532,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		openAPIStatsHandler:      openAPIStatsHandler,
 		idxSearch:                idxSearch,
 		storageAlertService:      storageAlertService,
+		messageService:           messageService,
 		resourceCollector:        resourceCollector,
 		ldapService:              ldapService,
 		publicStorages:           publicStorages,

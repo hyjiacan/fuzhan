@@ -112,6 +112,29 @@ func (rt *runCtx) runCleanupWorker(ctx context.Context) {
 		func() { runCleanupOnce("timer") })
 }
 
+// runMessageRetentionWorker 每日清理超过保留期的消息中心消息（默认凌晨 4 点）
+func (rt *runCtx) runMessageRetentionWorker(ctx context.Context) {
+	if rt.messageService == nil {
+		<-ctx.Done()
+		return
+	}
+	runOnce := func(trigger string) {
+		deleted, err := rt.messageService.Cleanup()
+		if err != nil {
+			utils.Warn("清理过期消息失败", utils.Err(err))
+			return
+		}
+		if deleted > 0 {
+			utils.Info("过期消息清理完成",
+				utils.String("trigger", trigger),
+				utils.Int64("deleted", deleted),
+				utils.String("retention", rt.messageService.Retention().String()))
+		}
+	}
+	runOnce("startup")
+	rt.runCronJob(ctx, "消息保留期清理", "0 4 * * *", "0 4 * * *", func() { runOnce("timer") })
+}
+
 // runIndexScanWorker 启动时按 scope 检测索引表是否为空，为空则触发全量扫描
 func (rt *runCtx) runIndexScanWorker(ctx context.Context) {
 	// 启动时检测各 scope 的索引表是否为空，为空则触发全量扫描

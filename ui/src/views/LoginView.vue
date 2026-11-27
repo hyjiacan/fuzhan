@@ -158,7 +158,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock, Key } from '@element-plus/icons-vue'
-import { AuthApi, NotificationApi } from '@/api'
+import { AuthApi, MessageApi } from '@/api'
 import { executeLoginDownload, isPageRedirect } from '@/utils/download'
 import { promptIdentityConflict, promptIdentityNotice } from '@/utils/identityNotice'
 import CaptchaInput from '@/components/auth/CaptchaInput.vue'
@@ -302,7 +302,7 @@ const handleLogin = async () => {
           // 角色获取失败不阻断登录
         }
         try {
-          await NotificationApi.merge()
+          await MessageApi.merge()
         } catch (e) {
           // 合并失败不影响登录流程
         }

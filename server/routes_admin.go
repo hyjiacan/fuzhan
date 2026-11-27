@@ -60,13 +60,6 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 		admin.GET("/security/events/stats", timeoutAggregate, sh.Stats)
 	}
 
-	// 存储告警消息路由（仅管理员可见的 Web 消息通道）
-	if ah := rt.storageAlertHandler; ah != nil {
-		admin.GET("/alert-messages", timeoutNormal, ah.List)
-		admin.GET("/alert-messages/unread-count", timeoutNormal, ah.UnreadCount)
-		admin.POST("/alert-messages/read", timeoutNormal, ah.MarkRead)
-	}
-
 	// 行为分析路由（下载行为 /admin/behavior-analytics，基于 operation_records 公开下载聚合）
 	if h := rt.behaviorAnalyticsHandler; h != nil {
 		admin.GET("/behavior-analytics/summary", timeoutAggregate, h.SummaryHandle)

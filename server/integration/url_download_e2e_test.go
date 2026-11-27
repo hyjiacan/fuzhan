@@ -3,15 +3,16 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"fuzhan/internal/admin"
-	"fuzhan/internal/middleware"
+	"fuzhan/internal/constants"
+	"fuzhan/internal/message"
 	"fuzhan/internal/models"
-	"fuzhan/internal/notification"
 	"fuzhan/internal/repositories"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -23,10 +24,15 @@ func getE2EDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("创建测试数据库失败: %v", err)
 	}
-	if err := db.AutoMigrate(&models.URLDownloadTask{}); err != nil {
+	if err := db.AutoMigrate(&models.URLDownloadTask{}, &models.Message{}); err != nil {
 		t.Fatalf("迁移数据库失败: %v", err)
 	}
 	return db
+}
+
+// newMessageService 构造测试用消息服务（去重窗口 5 分钟、保留 90 天）
+func newMessageService(db *gorm.DB) *message.Service {
+	return message.NewService(db, 5*time.Minute, 90*24*time.Hour)
 }
 
 // TestURLDownloadE2E_FullFlow 端到端测试：通知 + 管理员管理
@@ -89,28 +95,57 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 		}
 	}
 
-	t.Run("通知流程", func(t *testing.T) {
-		notificationHandler := notification.NewHandler(db)
+	t.Run("消息中心流程", func(t *testing.T) {
+		svc := newMessageService(db)
+		handler := message.NewHandler(svc)
 
 		router := gin.New()
-		router.Use(middleware.NewAuthMiddleware(nil).AuthOptional())
-		router.GET("/api/v1/web/notifications", notificationHandler.GetNotifications)
-		router.POST("/api/v1/web/notifications/read", notificationHandler.MarkRead)
+		// 模拟已登录用户 user-a 的上下文
+		router.Use(func(c *gin.Context) {
+			c.Set(string(constants.ContextKeyUserUUID), "user-a")
+			c.Next()
+		})
+		router.GET("/api/v1/web/messages", handler.List)
+		router.GET("/api/v1/web/messages/unread-count", handler.UnreadCount)
+		router.POST("/api/v1/web/messages/read", handler.MarkRead)
 
-		// 1. 匿名用户获取通知（带 X-Anonymous-ID）
-		t.Run("匿名用户获取未通知任务", func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/notifications", nil)
-			req.Header.Set("X-Anonymous-ID", "anonymous-test-id")
+		// 投递 2 条个人消息（URL 下载完成/失败）
+		for _, m := range []*models.Message{
+			{
+				Category: models.MessageCategoryURLDownload,
+				Level:    models.MessageLevelInfo,
+				Audience: models.MessageAudienceUser,
+				UserID:   "user-a",
+				Title:    "URL 下载完成：doc.pdf",
+			},
+			{
+				Category: models.MessageCategoryURLDownload,
+				Level:    models.MessageLevelWarning,
+				Audience: models.MessageAudienceUser,
+				UserID:   "user-a",
+				Title:    "URL 下载失败：bigfile.iso",
+			},
+		} {
+			if _, err := svc.Publish(m); err != nil {
+				t.Fatalf("投递消息失败: %v", err)
+			}
+		}
+
+		t.Run("获取消息列表", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/messages", nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
 			if w.Code != http.StatusOK {
 				t.Fatalf("期望 200，实际 %d", w.Code)
 			}
-
 			var resp struct {
-				Success bool                     `json:"success"`
-				Data    []models.URLDownloadTask `json:"data"`
+				Success bool `json:"success"`
+				Data    struct {
+					List   []models.Message `json:"list"`
+					Total  int64            `json:"total"`
+					Unread int64            `json:"unread"`
+				} `json:"data"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("JSON 解析失败: %v", err)
@@ -118,45 +153,41 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 			if !resp.Success {
 				t.Fatal("期望 success 为 true")
 			}
-			// 匿名用户查询未绑定用户且 anonymous_id 匹配的任务
-			// 当前任务没有 anonymous_id，所以应返回空
-			if len(resp.Data) != 0 {
-				t.Logf("匿名用户返回 %d 条通知（预期可能为空）", len(resp.Data))
+			if resp.Data.Total != 2 || len(resp.Data.List) != 2 {
+				t.Errorf("期望 2 条消息，实际 total=%d len=%d", resp.Data.Total, len(resp.Data.List))
+			}
+			if resp.Data.Unread != 2 {
+				t.Errorf("期望 2 条未读，实际 %d", resp.Data.Unread)
 			}
 		})
 
-		// 2. 为部分任务设置匿名ID并标记未通知
-		_ = db.Model(&models.URLDownloadTask{}).Where("id IN ?", []string{"e2e-completed-1", "e2e-failed-1"}).
-			Update("anonymous_id", "anonymous-test-id").Error
-
-		t.Run("匿名用户获取通知（绑定后）", func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/notifications", nil)
-			req.Header.Set("X-Anonymous-ID", "anonymous-test-id")
+		t.Run("未读数量统计", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/messages/unread-count", nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
 			var resp struct {
-				Success bool                     `json:"success"`
-				Data    []models.URLDownloadTask `json:"data"`
+				Success bool `json:"success"`
+				Data    struct {
+					Unread     int64            `json:"unread"`
+					ByCategory map[string]int64 `json:"by_category"`
+				} `json:"data"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("JSON 解析失败: %v", err)
 			}
-			if !resp.Success {
-				t.Fatal("期望 success 为 true")
+			if resp.Data.Unread != 2 {
+				t.Errorf("期望未读 2 条，实际 %d", resp.Data.Unread)
 			}
-			if len(resp.Data) != 2 {
-				t.Errorf("期望 2 条通知，实际 %d", len(resp.Data))
+			if resp.Data.ByCategory[models.MessageCategoryURLDownload] != 2 {
+				t.Errorf("期望 url_download 分类未读 2 条，实际 %d", resp.Data.ByCategory[models.MessageCategoryURLDownload])
 			}
 		})
 
-		// 3. 标记已读
-		t.Run("标记通知为已读", func(t *testing.T) {
-			body := `{"ids":["e2e-completed-1","e2e-failed-1"]}`
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/web/notifications/read",
-				bytes.NewBufferString(body))
+		t.Run("标记全部已读", func(t *testing.T) {
+			body := `{"all":true}`
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/web/messages/read", bytes.NewBufferString(body))
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Anonymous-ID", "anonymous-test-id")
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
@@ -170,33 +201,69 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 				t.Fatal("标记已读失败")
 			}
 
-			// 验证已标记
-			var task models.URLDownloadTask
-			db.First(&task, "id = ?", "e2e-completed-1")
-			if !task.Notified {
-				t.Error("任务应被标记为已通知")
+			var unread int64
+			db.Model(&models.Message{}).Where("is_read = ?", false).Count(&unread)
+			if unread != 0 {
+				t.Errorf("期望 0 条未读，实际 %d", unread)
+			}
+		})
+
+		t.Run("他人消息不可见", func(t *testing.T) {
+			if _, err := svc.Publish(&models.Message{
+				Category: models.MessageCategoryURLDownload,
+				Level:    models.MessageLevelInfo,
+				Audience: models.MessageAudienceUser,
+				UserID:   "user-b",
+				Title:    "URL 下载完成：other.pdf",
+			}); err != nil {
+				t.Fatalf("投递消息失败: %v", err)
+			}
+
+			items, total, _, err := svc.List(message.UserScope("user-a"), message.Query{Page: 1, PageSize: 20})
+			if err != nil {
+				t.Fatalf("查询消息失败: %v", err)
+			}
+			if total != 2 || len(items) != 2 {
+				t.Errorf("user-a 只应看到自己的 2 条消息，实际 total=%d len=%d", total, len(items))
 			}
 		})
 	})
 
-	t.Run("匿名合并流程", func(t *testing.T) {
-		notificationHandler := notification.NewHandler(db)
-		authMiddleware := middleware.NewAuthMiddleware(nil)
+	t.Run("匿名消息合并流程", func(t *testing.T) {
+		svc := newMessageService(db)
 
-		router := gin.New()
-		router.Use(authMiddleware.AuthOptional())
-		router.POST("/api/v1/web/notifications/merge", notificationHandler.MergeAnonymous)
+		if _, err := svc.Publish(&models.Message{
+			Category: models.MessageCategoryURLDownload,
+			Level:    models.MessageLevelInfo,
+			Audience: models.MessageAudienceUser,
+			UserID:   "anonymous-merge-id",
+			Title:    "URL 下载完成：anon.pdf",
+		}); err != nil {
+			t.Fatalf("投递消息失败: %v", err)
+		}
 
-		// 设置 JWT 密钥以便生成测试 token
-		// 使用已有工具函数
+		if err := svc.MergeAnonymous("anonymous-merge-id", "user-merged"); err != nil {
+			t.Fatalf("合并匿名消息失败: %v", err)
+		}
 
-		t.Run("未认证用户合并应静默成功", func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/web/notifications/merge", nil)
-			req.Header.Set("X-Anonymous-ID", "anonymous-test-id")
+		_, total, _, err := svc.List(message.UserScope("user-merged"), message.Query{Page: 1, PageSize: 20})
+		if err != nil {
+			t.Fatalf("查询消息失败: %v", err)
+		}
+		if total != 1 {
+			t.Errorf("合并后应归属到登录用户，期望 1 条，实际 %d", total)
+		}
+
+		t.Run("未认证合并静默成功", func(t *testing.T) {
+			handler := message.NewHandler(svc)
+			router := gin.New()
+			router.POST("/api/v1/web/messages/merge", handler.MergeAnonymous)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/web/messages/merge", nil)
+			req.Header.Set("X-Anonymous-ID", "anonymous-merge-id")
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
-			// 无认证也应返回 200（静默忽略）
 			if w.Code != http.StatusOK {
 				t.Errorf("合并未认证请求应返回 200，实际返回 %d", w.Code)
 			}
@@ -339,12 +406,15 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 	t.Run("空数据场景", func(t *testing.T) {
 		emptyDB := getE2EDB(t)
 		adminHandler := admin.NewURLDownloadHandler(emptyDB)
-		notificationHandler := notification.NewHandler(emptyDB)
+		messageHandler := message.NewHandler(newMessageService(emptyDB))
 
 		router := gin.New()
-		router.Use(middleware.NewAuthMiddleware(nil).AuthOptional())
+		router.Use(func(c *gin.Context) {
+			c.Set(string(constants.ContextKeyUserUUID), "empty-user")
+			c.Next()
+		})
 		router.GET("/admin/url-tasks", adminHandler.ListURLTasks)
-		router.GET("/api/v1/web/notifications", notificationHandler.GetNotifications)
+		router.GET("/api/v1/web/messages", messageHandler.List)
 
 		t.Run("空任务列表", func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks", nil)
@@ -370,61 +440,69 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 			}
 		})
 
-		t.Run("无通知", func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/notifications", nil)
-			req.Header.Set("X-Anonymous-ID", "empty-user")
+		t.Run("无消息", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/web/messages", nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 
 			var resp struct {
-				Success bool          `json:"success"`
-				Data    []interface{} `json:"data"`
+				Success bool `json:"success"`
+				Data    struct {
+					List  []interface{} `json:"list"`
+					Total int64         `json:"total"`
+				} `json:"data"`
 			}
 			json.Unmarshal(w.Body.Bytes(), &resp)
 			if !resp.Success {
-				t.Fatal("通知查询失败")
+				t.Fatal("消息查询失败")
 			}
-			if len(resp.Data) != 0 {
-				t.Errorf("期望空通知，实际 %d 条", len(resp.Data))
+			if resp.Data.Total != 0 || len(resp.Data.List) != 0 {
+				t.Errorf("期望空消息，实际 total=%d len=%d", resp.Data.Total, len(resp.Data.List))
 			}
 		})
 	})
 }
 
-// TestURLDownloadE2E_AnonymousMarkRead 测试越权标记
-func TestURLDownloadE2E_AnonymousMarkRead(t *testing.T) {
+// TestURLDownloadE2E_MessageScope 测试消息中心的范围隔离与越权标记
+func TestURLDownloadE2E_MessageScope(t *testing.T) {
 	db := getE2EDB(t)
-	repo := repositories.NewURLDownloadTaskRepository(db)
+	svc := newMessageService(db)
 
-	// 创建属于不同匿名用户的任务
-	_ = repo.Create(&models.URLDownloadTask{
-		ID:          "mark-user1",
-		URL:         "https://example.com/a.txt",
-		FileName:    "a.txt",
-		Status:      models.URLDownloadStatusCompleted,
-		AnonymousID: strPtr("user1"),
-	})
-	_ = repo.Create(&models.URLDownloadTask{
-		ID:          "mark-user2",
-		URL:         "https://example.com/b.txt",
-		FileName:    "b.txt",
-		Status:      models.URLDownloadStatusCompleted,
-		AnonymousID: strPtr("user2"),
-	})
+	// 两个不同用户的个人消息
+	msgs := []*models.Message{
+		{
+			Category: models.MessageCategoryURLDownload,
+			Audience: models.MessageAudienceUser,
+			UserID:   "user1",
+			Title:    "URL 下载完成：a.txt",
+		},
+		{
+			Category: models.MessageCategoryURLDownload,
+			Audience: models.MessageAudienceUser,
+			UserID:   "user2",
+			Title:    "URL 下载完成：b.txt",
+		},
+	}
+	for _, m := range msgs {
+		if _, err := svc.Publish(m); err != nil {
+			t.Fatalf("投递消息失败: %v", err)
+		}
+	}
 
-	notificationHandler := notification.NewHandler(db)
-	authMiddleware := middleware.NewAuthMiddleware(nil)
+	handler := message.NewHandler(svc)
 
 	router := gin.New()
-	router.Use(authMiddleware.AuthOptional())
-	router.POST("/api/v1/web/notifications/read", notificationHandler.MarkRead)
+	router.Use(func(c *gin.Context) {
+		c.Set(string(constants.ContextKeyUserUUID), "user1")
+		c.Next()
+	})
+	router.POST("/api/v1/web/messages/read", handler.MarkRead)
+	router.GET("/api/v1/web/messages", handler.List)
 
-	t.Run("用户1不能标记用户2的任务", func(t *testing.T) {
-		body := `{"ids":["mark-user2"]}`
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/web/notifications/read",
-			bytes.NewBufferString(body))
+	t.Run("用户1不能标记用户2的消息", func(t *testing.T) {
+		body := fmt.Sprintf(`{"ids":[%d]}`, msgs[1].ID)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/web/messages/read", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Anonymous-ID", "user1")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
@@ -436,15 +514,29 @@ func TestURLDownloadE2E_AnonymousMarkRead(t *testing.T) {
 			t.Fatal("标记请求本身应成功（只是没有匹配记录被更新）")
 		}
 
-		// 验证 user2 的任务仍未被标记
-		var task models.URLDownloadTask
-		db.First(&task, "id = ?", "mark-user2")
-		if task.Notified {
-			t.Error("用户2的任务不应被用户1标记为已通知")
+		// user2 的消息仍未被标记
+		var other models.Message
+		db.First(&other, msgs[1].ID)
+		if other.Read {
+			t.Error("用户2的消息不应被用户1标记为已读")
 		}
 	})
-}
 
-func strPtr(s string) *string {
-	return &s
+	t.Run("用户1只能看到自己的消息", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/web/messages", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		var resp struct {
+			Success bool `json:"success"`
+			Data    struct {
+				List  []models.Message `json:"list"`
+				Total int64            `json:"total"`
+			} `json:"data"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &resp)
+		if resp.Data.Total != 1 || len(resp.Data.List) != 1 {
+			t.Errorf("期望只有 1 条自己的消息，实际 total=%d len=%d", resp.Data.Total, len(resp.Data.List))
+		}
+	})
 }

@@ -31,6 +31,12 @@
                 type="danger"
                 class="menu-badge"
               />
+              <el-badge
+                v-else-if="opt.key === MESSAGE_KEY && messageUnread > 0"
+                :value="messageUnread > 99 ? '99+' : messageUnread"
+                type="danger"
+                class="menu-badge"
+              />
             </template>
           </el-menu-item>
         </el-menu-item-group>
@@ -59,10 +65,10 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { safeStorage } from '@/utils/storage'
-import { SecurityApi, AuthApi } from '@/api'
+import { SecurityApi, AuthApi, MessageApi } from '@/api'
 import store from '@/store'
 import {
-  Setting, DataBoard, Folder, UploadFilled, List, CopyDocument, Clock, User, Key, Monitor, Odometer, TrendCharts, Warning, Close, Document, Bell, Grid, Connection
+  Setting, DataBoard, Folder, UploadFilled, List, CopyDocument, Clock, User, Key, Monitor, Odometer, TrendCharts, Warning, Close, Document, Bell, Grid, Connection, ChatDotRound
 } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -116,6 +122,7 @@ const menuGroups = [
     items: [
       { label: '系统作业', key: '/admin/tasks', icon: List },
       { label: '用户管理', key: '/admin/users', icon: User },
+      { label: '消息中心', key: '/admin/messages', icon: ChatDotRound },
       { label: '安全事件', key: '/admin/security', icon: Warning },
       { label: '日志', key: '/admin/logs', icon: Document },
       { label: 'OpenAPI', key: '/admin/openapi', icon: Key },
@@ -132,13 +139,17 @@ const menuOptions = menuGroups.flatMap(g => g.items)
 
 // 安全事件菜单入口（用于红点标识）
 const SECURITY_KEY = '/admin/security'
+// 消息中心菜单入口（用于红点标识）
+const MESSAGE_KEY = '/admin/messages'
 // 未读数取自全局 store，页面内标记已读后可立即清除角标
 const securityUnread = computed(() => store.state.securityUnread)
+// 消息中心未读数（系统类消息，管理员视角）
+const messageUnread = computed(() => store.state.messageUnread)
 let securityTimer = null
 
-// 加载未读安全事件数（供侧边栏红点）
+// 加载未读数（安全事件 + 消息中心），供侧边栏红点使用。
 // 未登录（含登录态失效）时不再发起请求，并停止轮询，避免持续产生必然 401。
-const loadSecurityUnread = async () => {
+const loadUnreadBadges = async () => {
   if (!AuthApi.isLoggedIn()) {
     stopSecurityPolling()
     return
@@ -150,6 +161,14 @@ const loadSecurityUnread = async () => {
     }
   } catch (e) {
     // 拉取失败时保留上次数值，静默处理
+  }
+  try {
+    const res = await MessageApi.unreadCount({ audience: 'admin' })
+    if (res.success && res.data) {
+      store.setMessageUnread(res.data.unread || 0)
+    }
+  } catch (e) {
+    // 同上，静默处理
   }
 }
 
@@ -163,15 +182,15 @@ const stopSecurityPolling = () => {
 // 登录态失效（如 401 触发 auth:changed）后停止轮询
 const handleAuthChanged = () => {
   if (!AuthApi.isLoggedIn()) stopSecurityPolling()
-  else if (!securityTimer) securityTimer = setInterval(loadSecurityUnread, 60000)
+  else if (!securityTimer) securityTimer = setInterval(loadUnreadBadges, 60000)
 }
 
 onMounted(() => {
   showWideTip.value = !safeStorage.get(WIDE_TIP_KEY)
   // 仅在已登录时启动轮询（未登录访问管理端会必然 401）
   if (AuthApi.isLoggedIn()) {
-    loadSecurityUnread()
-    securityTimer = setInterval(loadSecurityUnread, 60000)
+    loadUnreadBadges()
+    securityTimer = setInterval(loadUnreadBadges, 60000)
   }
   window.addEventListener('auth:changed', handleAuthChanged)
   syncViewport()
@@ -184,11 +203,11 @@ onUnmounted(() => {
   window.removeEventListener('resize', syncViewport)
 })
 
-// 进入安全事件页或标记已读后刷新，保证红点实时一致
+// 进入安全事件页 / 消息中心或标记已读后刷新，保证红点实时一致
 watch(
   () => route.path,
   (p) => {
-    if (p === SECURITY_KEY) loadSecurityUnread()
+    if (p === SECURITY_KEY || p === MESSAGE_KEY) loadUnreadBadges()
   }
 )
 

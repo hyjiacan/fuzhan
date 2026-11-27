@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"fuzhan/internal/admin"
-	"fuzhan/internal/alert"
 	"fuzhan/internal/appconfig"
 	configh "fuzhan/internal/appconfig/api"
 	"fuzhan/internal/auth"
@@ -17,10 +16,10 @@ import (
 	"fuzhan/internal/health"
 	"fuzhan/internal/index"
 	"fuzhan/internal/lite"
+	"fuzhan/internal/message"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
 	"fuzhan/internal/monitor"
-	"fuzhan/internal/notification"
 	"fuzhan/internal/openapi"
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/resource"
@@ -66,7 +65,7 @@ type runCtx struct {
 	privateStorageHandler    *file.PrivateStorageHandlers
 	adminHandler             *admin.Handler
 	securityHandler          *security.Handler
-	notificationHandler      *notification.Handler
+	messageHandler           *message.Handler
 	adminURLDownloadHandler  *admin.URLDownloadHandler
 	taskHandler              *admin.TaskHandler
 	logHandler               *admin.LogHandler
@@ -79,7 +78,6 @@ type runCtx struct {
 	recentHandler            *file.RecentHandler
 	userHandler              *user.Handler
 	monitorHandler           *monitor.Handler
-	storageAlertHandler      *alert.Handler
 	resourceHandler          *resource.Handler
 	previewHandler           *file.PreviewHandler
 	behaviorAnalyticsHandler *behavioranalytics.Handler
@@ -95,6 +93,7 @@ type runCtx struct {
 	openAPIStatsHandler *openapi.StatsHandler
 
 	storageAlertService *services.StorageAlertService
+	messageService      *message.Service
 	idxSearch           *search.SearchIndex
 	resourceCollector   *resource.Collector
 	ldapService         *auth.LDAPService

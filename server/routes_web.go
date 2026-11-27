@@ -40,7 +40,6 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	indexHandler := rt.indexHandler
 	depHandler := rt.depHandler
 	setupHandler := rt.setupHandler
-	notificationHandler := rt.notificationHandler
 	tempHandler := rt.tempHandler
 	uploadSessionHandler := rt.uploadSessionHandler
 	privateStorageHandler := rt.privateStorageHandler
@@ -168,13 +167,15 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	setupInitOnly.GET("/network/interfaces", setupHandler.GetNetworkInterfaces)
 	setupInitOnly.GET("/default-config", setupHandler.GetDefaultConfig)
 
-	// 通知路由（可选认证，同时支持已登录和匿名用户）
-	notifications := web.Group("/notifications")
-	notifications.Use(authMiddleware.AuthOptional(), middleware.RequestTimeout(requestTimeoutNormal))
+	// 消息中心路由（可选认证）：管理员看系统类消息，登录用户看自己的个人消息，匿名访客不投递。
+	// handler 内部按登录态与 audience 参数强制隔离可见范围，越权 id 不会命中任何行。
+	messages := web.Group("/messages")
+	messages.Use(authMiddleware.AuthOptional(), middleware.TokenRefreshMiddleware(rt.authService), middleware.ResponseWrapperMiddleware(), middleware.RequestTimeout(requestTimeoutNormal))
 	{
-		notifications.GET("", notificationHandler.GetNotifications)
-		notifications.POST("/read", notificationHandler.MarkRead)
-		notifications.POST("/merge", notificationHandler.MergeAnonymous)
+		messages.GET("", rt.messageHandler.List)
+		messages.GET("/unread-count", rt.messageHandler.UnreadCount)
+		messages.POST("/read", rt.messageHandler.MarkRead)
+		messages.POST("/merge", rt.messageHandler.MergeAnonymous)
 	}
 
 	// 系统配置路由（需要管理员认证）

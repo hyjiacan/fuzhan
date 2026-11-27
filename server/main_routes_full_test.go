@@ -119,10 +119,11 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 	setup.GET("/network/interfaces", dummy)
 	setup.GET("/default-config", dummy)
 
-	notif := web.Group("/notifications")
-	notif.GET("", dummy)
-	notif.POST("/read", dummy)
-	notif.POST("/merge", dummy)
+	msgG := web.Group("/messages")
+	msgG.GET("", dummy)
+	msgG.GET("/unread-count", dummy)
+	msgG.POST("/read", dummy)
+	msgG.POST("/merge", dummy)
 
 	cfgG := web.Group("/config")
 	cfgG.GET("", dummy)
