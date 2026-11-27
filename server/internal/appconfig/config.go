@@ -416,12 +416,14 @@ const DefaultURLUploadMaxRetries = 3
 
 // DDosConfig 高频/DDoS 防护配置（默认开启，超阈值对该 IP 限流拦截并记安全事件）。
 // 独立顶层节（不放 security 下），避免配置 UI 增量保存整节覆盖丢字段。
-// Enabled=false 时检测器不启动；WindowSeconds/MaxRequests/CooldownMinutes <=0 时使用默认值。
+// Enabled=false 时检测器不启动；WindowSeconds/MaxRequests/AuthMaxRequests/CooldownMinutes <=0 时使用默认值。
+// 未登录与已登录请求分别按 max_requests / auth_max_requests 判定阈值（已登录时通常可放宽）。
 type DDosConfig struct {
-	Enabled         bool `yaml:"enabled,omitempty"`          // 是否启用高频检测（默认 true）
-	WindowSeconds   int  `yaml:"window_seconds,omitempty"`   // 统计窗口（秒），默认 10
-	MaxRequests     int  `yaml:"max_requests,omitempty"`     // 窗口内单 IP 请求数阈值，默认 200
-	CooldownMinutes int  `yaml:"cooldown_minutes,omitempty"` // 拦截/告警冷却（分钟），默认 10
+	Enabled         bool `yaml:"enabled,omitempty"`           // 是否启用高频检测（默认 true）
+	WindowSeconds   int  `yaml:"window_seconds,omitempty"`    // 统计窗口（秒），默认 10
+	MaxRequests     int  `yaml:"max_requests,omitempty"`      // 窗口内单 IP 未登录（匿名）请求数阈值，默认 200
+	AuthMaxRequests int  `yaml:"auth_max_requests,omitempty"` // 窗口内单 IP 已登录请求数阈值，<=0 时沿用 max_requests
+	CooldownMinutes int  `yaml:"cooldown_minutes,omitempty"`  // 拦截/告警冷却（分钟），默认 10
 }
 
 // WebhookEndpoint 单条 Webhook 回调地址记录。

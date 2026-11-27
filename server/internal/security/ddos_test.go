@@ -2,6 +2,7 @@ package security
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,12 +35,18 @@ func (f *fakeEventStore) all() []*models.SecurityEvent {
 	return out
 }
 
-// setDDoSConfig 改写 DDoS 配置并返回还原函数
+// setDDoSConfig 改写 DDoS 配置并返回还原函数（已登录阈值未单独配置，沿用 maxReq）
 func setDDoSConfig(enabled bool, windowSec, maxReq, cooldownMin int) func() {
+	return setDDoSConfigWithAuth(enabled, windowSec, maxReq, 0, cooldownMin)
+}
+
+// setDDoSConfigWithAuth 改写 DDoS 配置（含已登录阈值 authMaxReq，<=0 表示沿用 maxReq）
+func setDDoSConfigWithAuth(enabled bool, windowSec, maxReq, authMaxReq, cooldownMin int) func() {
 	appconfig.LockConfig()
 	old := appconfig.GlobalConfig.DDos
 	appconfig.GlobalConfig.DDos = appconfig.DDosConfig{
-		Enabled: enabled, WindowSeconds: windowSec, MaxRequests: maxReq, CooldownMinutes: cooldownMin,
+		Enabled: enabled, WindowSeconds: windowSec, MaxRequests: maxReq,
+		AuthMaxRequests: authMaxReq, CooldownMinutes: cooldownMin,
 	}
 	appconfig.UnlockConfig()
 	return func() {
@@ -56,13 +63,23 @@ func newTestWriter() (*fakeEventStore, func()) {
 	return store, StopWriter
 }
 
+// ddosObserveAnon 以「未登录」身份观测一次请求（测试便捷封装）
+func ddosObserveAnon(ip string) bool {
+	return DDoSObserve(ip, func() (string, bool) { return "", false })
+}
+
+// ddosObserveAuth 以「已登录」身份观测一次请求（测试便捷封装，用户名固定为 tester）
+func ddosObserveAuth(ip string) bool {
+	return DDoSObserve(ip, func() (string, bool) { return "tester", true })
+}
+
 func TestDDoS_Disabled_NoEvents(t *testing.T) {
 	restore := setDDoSConfig(false, 60, 3, 10)
 	defer restore()
 	store, stop := newTestWriter()
 
 	for i := 0; i < 50; i++ {
-		if DDoSObserve("10.0.0.1") {
+		if ddosObserveAnon("10.0.0.1") {
 			t.Fatalf("未启用时不应返回限流拦截（应为 false）")
 		}
 	}
@@ -83,7 +100,7 @@ func TestDDoS_OverThreshold_BlocksAndAlerts(t *testing.T) {
 	// 阈值 3：前 3 次放行，第 4 次起（含冷却期内）应持续返回 true
 	wantBlocked := []bool{false, false, false, true, true, true, true, true, true, true}
 	for i, want := range wantBlocked {
-		if got := DDoSObserve("10.0.0.7"); got != want {
+		if got := ddosObserveAnon("10.0.0.7"); got != want {
 			t.Fatalf("第 %d 次观测：限流结果应为 %v，实际 %v", i+1, want, got)
 		}
 	}
@@ -100,13 +117,83 @@ func TestDDoS_OverThreshold_BlocksAndAlerts(t *testing.T) {
 	}
 }
 
+// TestDDoS_SeparateThresholdsByLoginState 验证未登录与已登录各自按独立阈值计数：
+// 匿名阈值 2、已登录阈值 5 时，同一 IP 的匿名请求到第 3 次被拦截，而已登录请求仍放行至第 5 次。
+func TestDDoS_SeparateThresholdsByLoginState(t *testing.T) {
+	restore := setDDoSConfigWithAuth(true, 3600, 2, 5, 10)
+	defer restore()
+	store, stop := newTestWriter()
+
+	const ip = "10.0.0.9"
+	// 匿名：阈值 2，前 2 次放行，第 3 次起拦截
+	if ddosObserveAnon(ip) || ddosObserveAnon(ip) {
+		t.Fatal("匿名请求未超阈值不应被拦截")
+	}
+	if !ddosObserveAnon(ip) {
+		t.Fatal("匿名请求超阈值（阈值 2）应被拦截")
+	}
+	// 已登录：阈值 5，计数独立，前 5 次均放行
+	for i := 0; i < 5; i++ {
+		if ddosObserveAuth(ip) {
+			t.Fatalf("已登录请求第 %d 次未超阈值（5）不应被拦截", i+1)
+		}
+	}
+	if !ddosObserveAuth(ip) {
+		t.Fatal("已登录请求超阈值（阈值 5）应被拦截")
+	}
+	stop()
+
+	// 两个计数键各自超阈值各记一条事件；已登录事件的身份须为真实用户名（不能写登录态标记）
+	events := store.all()
+	if len(events) != 2 {
+		t.Fatalf("匿名与已登录各超阈值一次，应恰好 2 条告警，got %d 条", len(events))
+	}
+	var seenAnon, seenAuth bool
+	for _, ev := range events {
+		switch ev.Identity {
+		case "anonymous":
+			seenAnon = true
+			if strings.Contains(ev.Reason, "已登录") {
+				t.Fatalf("匿名事件文案不应出现「已登录」：%s", ev.Reason)
+			}
+		case "tester":
+			seenAuth = true
+			if !strings.Contains(ev.Reason, "已登录") {
+				t.Fatalf("已登录事件文案应包含「已登录」：%s", ev.Reason)
+			}
+		default:
+			t.Fatalf("事件身份应为用户名或 anonymous，实际 %q", ev.Identity)
+		}
+	}
+	if !seenAnon || !seenAuth {
+		t.Fatalf("应同时出现匿名与已登录事件，got %+v", events)
+	}
+}
+
+// TestDDoS_AuthMaxRequestsFallback 验证 auth_max_requests<=0 时已登录请求回落到 max_requests 阈值。
+func TestDDoS_AuthMaxRequestsFallback(t *testing.T) {
+	restore := setDDoSConfigWithAuth(true, 3600, 2, 0, 10)
+	defer restore()
+	_, stop := newTestWriter()
+	defer stop()
+
+	const ip = "10.0.0.11"
+	// 回落为阈值 2：前 2 次放行，第 3 次拦截
+	if ddosObserveAuth(ip) || ddosObserveAuth(ip) {
+		t.Fatal("auth_max_requests<=0 时应沿用 max_requests（2），未超阈值不应拦截")
+	}
+	if !ddosObserveAuth(ip) {
+		t.Fatal("auth_max_requests<=0 时应沿用 max_requests（2），超阈值应拦截")
+	}
+}
+
 func TestDDoS_OverThreshold_ExactlyOneAlert(t *testing.T) {
 	restore := setDDoSConfig(true, 3600, 3, 10)
 	defer restore()
 	store, stop := newTestWriter()
 
 	for i := 0; i < 10; i++ {
-		DDoSObserve("10.0.0.2")
+		ddosObserveAnon("10.0.0.2")
 	}
 	stop()
 
@@ -127,7 +214,7 @@ func TestDDoS_WindowReset_CanAlertAgain(t *testing.T) {
 	store, stop := newTestWriter()
 
 	for i := 0; i < 4; i++ {
-		DDoSObserve("10.0.0.3")
+		ddosObserveAnon("10.0.0.3")
 	}
 	// 人工回拨窗口起点与冷却时间，模拟「窗口已重置、冷却已过」
 	if !mutateDDoSEntry("10.0.0.3", func(e *ddosEntry) {
@@ -138,7 +225,7 @@ func TestDDoS_WindowReset_CanAlertAgain(t *testing.T) {
 	}
 
 	for i := 0; i < 4; i++ {
-		DDoSObserve("10.0.0.3")
+		ddosObserveAnon("10.0.0.3")
 	}
 	stop()
 
@@ -150,7 +237,7 @@ func TestDDoS_WindowReset_CanAlertAgain(t *testing.T) {
 func TestDDoS_EmptyIP_NoPanic(t *testing.T) {
 	restore := setDDoSConfig(true, 60, 3, 10)
 	defer restore()
-	DDoSObserve("")
+	ddosObserveAnon("")
 }
 
 // mutateDDoSEntry 在对应分片锁内修改指定 IP 的计数条目（测试用），条目不存在时返回 false
@@ -190,7 +277,7 @@ func TestDDoS_ConcurrentObserve_DifferentIPs(t *testing.T) {
 			defer wg.Done()
 			ip := ipOf(w)
 			for i := 0; i < perWorker; i++ {
-				if DDoSObserve(ip) {
+				if ddosObserveAnon(ip) {
 					t.Errorf("%s 请求 %d 次未超阈值，不应被拦截", ip, i+1)
 					return
 				}

@@ -58,9 +58,15 @@ func MonitoringMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := utils.Now()
 		clientIP := utils.GetClientIP(c)
+		path := c.Request.URL.Path
 		// 高频/DDoS 防护：检测器启用时按 IP 计数，超阈值（含冷却期内持续超限）返回 true 即限流，
 		// 对触发 IP 直接下发 429 并终止后续处理（未启用时零开销放行）。
-		if security.DDoSObserve(clientIP) {
+		// 未登录与已登录请求按两套阈值分别计数：登录态由凭证验签惰性判定（本中间件先于 LoginGate），
+		// 仅在检测器启用时才做验签。静态资源由浏览器高频加载、不属于业务请求，
+		// 不计入计数也不做验签，避免为 /assets 承担无意义的 JWT 解析开销。
+		if !isStaticAssetRequest(path) && security.DDoSObserve(clientIP, func() (string, bool) {
+			return CredentialIdentity(c)
+		}) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"success": false,
 				"code":    response.CodeBadRequest,
@@ -68,7 +74,6 @@ func MonitoringMiddleware() gin.HandlerFunc {
 			})
 			return
 		}
-		path := c.Request.URL.Path
 		// WebDAV 挂载于 /api/v1/webdav，开放 API 挂载于 /api/open，均需先于 API 前缀排除，
 		// 归入各自独立渠道。
 		isAPI := utils.IsAPIPath(path) && !utils.IsWebDAVPath(path) && !utils.IsOpenAPIPath(path)

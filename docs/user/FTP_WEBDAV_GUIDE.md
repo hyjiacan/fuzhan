@@ -232,7 +232,7 @@ WebDAV / FTP 渠道的认证失败与越权拒绝行为会自动写入 `security
 
 ### DDoS 高频防护（guard=`ddos`）
 
-`ddos.enabled` 默认开启：全量 HTTP 请求按 IP 固定窗口计数，窗口内单 IP 请求数超过阈值时对来源 IP 下发 429 限流拦截并写入一条 `ddos.suspected`（high），冷却期内同一 IP 重复超阈继续拦截但不重复告警；设为 `false` 可整体关闭。配置详见《系统配置与选项模块》ddos 节。
+`ddos.enabled` 默认开启：全量 HTTP 请求按 IP 固定窗口计数，窗口内单 IP 请求数超过阈值时对来源 IP 下发 429 限流拦截并写入一条 `ddos.suspected`（high），冷却期内同一 IP 重复超阈继续拦截但不重复告警；设为 `false` 可整体关闭。未登录与已登录请求按 `max_requests` / `auth_max_requests` 两套阈值分别计数（后者未配置时沿用前者）。配置详见《系统配置与选项模块》ddos 节。
 
 ---
 

@@ -76,9 +76,10 @@ var (
 
 // ddosParams 解析后的生效参数（配置缺省回退默认值）
 type ddosParams struct {
-	window   time.Duration
-	maxReqs  int
-	cooldown time.Duration
+	window      time.Duration
+	maxReqs     int // 未登录（匿名）请求阈值
+	authMaxReqs int // 已登录请求阈值（配置 <=0 时沿用 maxReqs）
+	cooldown    time.Duration
 }
 
 // resolveDDoSParams 读取一次配置，同时带出启用状态与生效参数
@@ -95,10 +96,27 @@ func resolveDDoSParams() (ddosParams, bool) {
 	if cfg.MaxRequests > 0 {
 		p.maxReqs = cfg.MaxRequests
 	}
+	// 已登录阈值未单独配置（<=0）时沿用未登录阈值，保持旧行为
+	p.authMaxReqs = p.maxReqs
+	if cfg.AuthMaxRequests > 0 {
+		p.authMaxReqs = cfg.AuthMaxRequests
+	}
 	if cfg.CooldownMinutes > 0 {
 		p.cooldown = time.Duration(cfg.CooldownMinutes) * time.Minute
 	}
 	return p, cfg.Enabled
+}
+
+// ddosAuthKeySuffix 已登录请求在计数表中的键后缀：同一 IP 的未登录与已登录请求
+// 分别计数、分别判定阈值，避免登录用户与匿名访客共用同一份计数互相影响。
+const ddosAuthKeySuffix = "#auth"
+
+// ddosEntryKey 返回计数表键：未登录用 IP 原文，已登录用 IP+#auth。
+func ddosEntryKey(ip string, authenticated bool) string {
+	if authenticated {
+		return ip + ddosAuthKeySuffix
+	}
+	return ip
 }
 
 // InitDDoSDetector 启动阶段初始化检测器：未启用仅中文日志提示，不启动协程。
@@ -193,16 +211,27 @@ func ddosCleanupLoop(stopCh chan struct{}) {
 }
 
 // DDoSObserve 观测一条请求（监控中间件全量调用），返回该请求是否应被限流拦截。
-// 检测器未启用时零开销直接返回 false（放行）；超阈值且过冷却时记一条
-// ddos.suspected 高危事件并返回 true，由调用方对该 IP 下发 429 限流响应。
+// identityOf 惰性判定该请求的登录态：返回用户名与是否携带有效登录凭证，仅检测器启用时调用一次。
+// 未登录与已登录请求按两套阈值（max_requests / auth_max_requests）分别计数判定；
+// 拦截事件的身份记录为真实用户名（未登录/用户名为空时记 anonymous）。
+// 检测器未启用时零开销直接返回 false（放行），也不触达 identityOf。
+// 超阈值且过冷却时记一条 ddos.suspected 高危事件并返回 true，由调用方对该 IP 下发 429 限流响应。
 // 冷却期内的重复超阈值请求同样返回 true（持续拦截），但事件仅冷却到期后记一次。
-func DDoSObserve(ip string) bool {
+func DDoSObserve(ip string, identityOf func() (string, bool)) bool {
 	if ip == "" {
 		return false
 	}
 	p, enabled := resolveDDoSParams()
 	if !enabled {
 		return false
+	}
+	username, authenticated := "", false
+	if identityOf != nil {
+		username, authenticated = identityOf()
+	}
+	maxReqs := p.maxReqs
+	if authenticated {
+		maxReqs = p.authMaxReqs
 	}
 	t := ddosTablePtr.Load()
 	if t == nil {
@@ -216,9 +245,10 @@ func DDoSObserve(ip string) bool {
 	}
 	now := utils.Now()
 
-	sh := &t.shards[ddosShardIndex(ip)]
+	key := ddosEntryKey(ip, authenticated)
+	sh := &t.shards[ddosShardIndex(key)]
 	sh.mu.Lock()
-	e := sh.entries[ip]
+	e := sh.entries[key]
 	if e == nil {
 		if ddosEntryTotal.Load() >= ddosMaxEntries {
 			// 条目达硬上限：放弃跟踪该 IP（内存有界优先），不遍历全表；
@@ -227,7 +257,7 @@ func DDoSObserve(ip string) bool {
 			return false
 		}
 		e = &ddosEntry{windowStart: now}
-		sh.entries[ip] = e
+		sh.entries[key] = e
 		ddosEntryTotal.Add(1)
 	}
 	if now.Sub(e.windowStart) >= p.window {
@@ -235,7 +265,7 @@ func DDoSObserve(ip string) bool {
 		e.count = 0
 	}
 	e.count++
-	blocked := e.count > p.maxReqs
+	blocked := e.count > maxReqs
 	alert := false
 	count := e.count
 	if blocked && now.Sub(e.lastAlert) >= p.cooldown {
@@ -245,16 +275,25 @@ func DDoSObserve(ip string) bool {
 	sh.mu.Unlock()
 
 	if alert {
+		// 身份字段遵循 SecurityEvent 约定：真实用户名 或 anonymous（不允许写登录态标记）。
+		identity := username
+		scope := "未登录"
+		if authenticated {
+			scope = "已登录"
+		}
+		if identity == "" {
+			identity = "anonymous"
+		}
 		Record(&models.SecurityEvent{
 			EventType: models.EventDDoSSuspected,
 			Severity:  models.SeverityHigh,
 			ClientIP:  ip,
-			Identity:  "anonymous",
+			Identity:  identity,
 			Operation: "http.flood",
 			Target:    ip,
 			Guard:     models.GuardDDoS,
-			Reason: fmt.Sprintf("%d 秒窗口内检测到该 IP 请求 %d 次（阈值 %d），疑似高频/DDoS 攻击，已对该 IP 限流拦截",
-				int(p.window.Seconds()), count, p.maxReqs),
+			Reason: fmt.Sprintf("%d 秒窗口内检测到该 IP 的%s请求 %d 次（阈值 %d），疑似高频/DDoS 攻击，已对该 IP 限流拦截",
+				int(p.window.Seconds()), scope, count, maxReqs),
 		})
 	}
 	return blocked

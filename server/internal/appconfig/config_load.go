@@ -34,6 +34,7 @@ func readConfig() {
 			Enabled         *bool `yaml:"enabled"`
 			WindowSeconds   int   `yaml:"window_seconds"`
 			MaxRequests     int   `yaml:"max_requests"`
+			AuthMaxRequests int   `yaml:"auth_max_requests"`
 			CooldownMinutes int   `yaml:"cooldown_minutes"`
 		} `yaml:"ddos"`
 		Security SecurityConfig `yaml:"security"`
@@ -88,6 +89,7 @@ func readConfig() {
 		Enabled:         true,
 		WindowSeconds:   tempConfig.DDos.WindowSeconds,
 		MaxRequests:     tempConfig.DDos.MaxRequests,
+		AuthMaxRequests: tempConfig.DDos.AuthMaxRequests,
 		CooldownMinutes: tempConfig.DDos.CooldownMinutes,
 	}
 	if tempConfig.DDos.Enabled != nil {

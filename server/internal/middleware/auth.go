@@ -347,6 +347,14 @@ func (am *AuthMiddleware) LoginGate(whiteList ...func(*gin.Context) bool) gin.Ha
 // 强制登录的白名单接口（/options、/setup/status）不在 LoginGate 中注入用户上下文，
 // 需要自行判断登录态时使用本函数。
 func HasValidCredential(c *gin.Context) bool {
+	_, ok := CredentialIdentity(c)
+	return ok
+}
+
+// CredentialIdentity 验签请求携带的登录凭证，返回凭证中的用户名及是否有效。
+// 与 HasValidCredential 同源实现：只做验签，不回源校验禁用状态。
+// 供需要区分登录态并记录操作者身份的场景使用（如高频防护的安全事件）。
+func CredentialIdentity(c *gin.Context) (string, bool) {
 	tokenString := c.GetHeader("Authorization")
 	if tokenString != "" {
 		tokenString = strings.TrimPrefix(tokenString, "Bearer ")
@@ -354,10 +362,13 @@ func HasValidCredential(c *gin.Context) bool {
 		tokenString = TokenFromCookie(c)
 	}
 	if tokenString == "" {
-		return false
+		return "", false
 	}
-	_, err := jwt.ParseJWT(tokenString)
-	return err == nil
+	claims, err := jwt.ParseJWT(tokenString)
+	if err != nil {
+		return "", false
+	}
+	return claims.Username, true
 }
 
 // hasTicketContext 判断请求是否已由 LoginGate 通过下载票据（URL 上 t=）鉴权并注入用户上下文。

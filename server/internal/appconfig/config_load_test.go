@@ -25,6 +25,7 @@ ddos:
   enabled: true
   window_seconds: 60
   max_requests: 120
+  auth_max_requests: 360
 security:
   trust_proxy: true
   allowed_origins:
@@ -90,6 +91,9 @@ message:
 
 	if !GlobalConfig.DDos.Enabled {
 		t.Errorf("DDos.Enabled = false, want true")
+	}
+	if GlobalConfig.DDos.WindowSeconds != 60 || GlobalConfig.DDos.MaxRequests != 120 || GlobalConfig.DDos.AuthMaxRequests != 360 {
+		t.Errorf("DDos = %+v, want window_seconds=60 max_requests=120 auth_max_requests=360", GlobalConfig.DDos)
 	}
 
 	if !GlobalConfig.Security.TrustProxy {
