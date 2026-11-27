@@ -1,6 +1,6 @@
 import { reactive, readonly } from 'vue'
 import { useToast } from '@/composables/useToast'
-import { FileApi, AdminApi, SearchApi, AuthApi } from '@/api'
+import { FileApi, AdminApi, SearchApi, AuthApi, SecurityApi } from '@/api'
 import { compareFileNames } from '@/utils'
 import { ErrorCode } from '@/utils/error'
 import router from '@/router'
@@ -86,6 +86,15 @@ const state = reactive({
 
   // 未读安全事件总数（侧边栏菜单角标，标记已读后需全局同步）
   securityUnread: 0,
+
+  // 未读高危安全事件数（安全事件统计卡片使用，同一次请求一并下发）
+  securityUnreadHigh: 0,
+
+  // 最近未读安全事件（登录后强提醒弹窗使用）
+  securityUnreadRecent: [],
+
+  // 未读安全事件汇总是否拉取失败（失败时页面展示「未知」而非「0」）
+  securityUnreadError: false,
 
   // 未读消息总数（消息中心角标，标记已读后需全局同步）
   messageUnread: 0
@@ -230,6 +239,25 @@ const mutations = {
   // 设置未读安全事件数
   setSecurityUnread(count) {
     state.securityUnread = Math.max(0, Number(count) || 0)
+    // 清零时同步清理高危数与最近事件，避免角标已清空但提醒仍残留
+    if (state.securityUnread === 0) {
+      state.securityUnreadHigh = 0
+      state.securityUnreadRecent = []
+    }
+  },
+
+  // 一次性写入未读安全事件汇总（总数/高危数/最近事件）
+  setSecurityUnreadSummary(data) {
+    const total = Math.max(0, Number(data?.total) || 0)
+    state.securityUnread = total
+    state.securityUnreadHigh = total === 0 ? 0 : Math.max(0, Number(data?.high) || 0)
+    state.securityUnreadRecent = total === 0 ? [] : (Array.isArray(data?.recent) ? data.recent : [])
+    state.securityUnreadError = false
+  },
+
+  // 标记未读安全事件汇总拉取失败（页面据此展示「未知」而非「0」）
+  setSecurityUnreadError(value) {
+    state.securityUnreadError = !!value
   },
 
   // 设置未读消息数（消息中心角标）
@@ -240,6 +268,9 @@ const mutations = {
 
 // 搜索请求序号（searchFiles / adminSearchFiles 共用）：过期响应直接丢弃
 let searchSeq = 0
+
+// 未读安全事件汇总的在途请求（并发调用复用之）
+let securityUnreadPending = null
 
 // 异步操作方法
 const actions = {
@@ -260,6 +291,32 @@ const actions = {
     const authenticated = AuthApi.isLoggedIn()
     mutations.setAuthenticated(authenticated)
     return authenticated
+  },
+
+  // 拉取未读安全事件汇总（总数/高危数/最近事件）。
+  // 全局仅此一处请求入口：AdminLayout 负责轮询，其他页面/组件读取同一份状态。
+  // 并发调用（如进入安全事件页时布局与页面同时触发）复用同一个在途请求，避免重复打后端。
+  async loadSecurityUnread() {
+    if (securityUnreadPending) return securityUnreadPending
+    const task = (async () => {
+      try {
+        const res = await SecurityApi.unreadSummary()
+        if (res?.success && res.data) {
+          mutations.setSecurityUnreadSummary(res.data)
+          return res.data
+        }
+        mutations.setSecurityUnreadError(true)
+      } catch (e) {
+        // 拉取失败保留上次数值，同时标记未知，避免页面把失败显示成 0
+        mutations.setSecurityUnreadError(true)
+      }
+      return null
+    })()
+    securityUnreadPending = task
+    task.finally(() => {
+      if (securityUnreadPending === task) securityUnreadPending = null
+    })
+    return task
   },
 
   // 加载文件列表

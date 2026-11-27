@@ -77,7 +77,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { ref, computed, shallowRef, onMounted, onUnmounted, h, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElButton, ElTag, ElIcon } from 'element-plus'
 import { PrivateApi, AuthApi } from '@/api'
@@ -114,6 +114,20 @@ const previewDialogVisible = ref(false)
 const previewFileData = ref({})
 const uploadQueueCount = ref(0)
 const searchQuery = ref('')
+// 防抖后的搜索词：输入停顿 200ms 才参与过滤，避免每次击键遍历全量目录+文件
+const debouncedQuery = ref('')
+let searchDebounceTimer = null
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  // 清空搜索立即生效，避免点清除后列表延迟 200ms 才恢复
+  if (!val) {
+    debouncedQuery.value = ''
+    return
+  }
+  searchDebounceTimer = setTimeout(() => {
+    debouncedQuery.value = val
+  }, 200)
+})
 const searchInputRef = ref(null)
 
 // 客户端分页（原 naive 表格内置分页 pageSize=10）
@@ -165,8 +179,8 @@ const tableData = computed(() => {
     _type: 'file'
   }))
   // 搜索过滤（目录和文件均按名称匹配）
-  if (searchQuery.value.trim()) {
-    const keywords = searchQuery.value.trim().toLowerCase().split(/\s+/)
+  if (debouncedQuery.value.trim()) {
+    const keywords = debouncedQuery.value.trim().toLowerCase().split(/\s+/)
     dirRows = dirRows.filter(row => {
       const name = row.filename?.toLowerCase() || ''
       return keywords.every(kw => name.includes(kw))
@@ -212,6 +226,9 @@ const canPreview = (row) => isPreviewable(row.filename)
 const navigateToDir = (dir) => {
   currentDir.value = dir
   searchQuery.value = ''
+  // 目录切换立即清空过滤词，不等防抖，避免新目录短暂套用旧搜索词
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  debouncedQuery.value = ''
   currentPage.value = 1
   loadFiles(dir)
 }
@@ -243,8 +260,9 @@ const previewFile = (file) => {
   previewDialogVisible.value = true
 }
 
-// 表格列配置
-const columns = computed(() => [
+// 表格列配置：列定义内含 h() 渲染函数，且渲染时按行数据取值，
+// 与响应式数据无关，故用 shallowRef 一次性固化，避免任何依赖变化都重建全部列
+const columns = shallowRef([
   {
     title: '文件名',
     key: 'filename',
@@ -411,6 +429,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
   tableResizeObs?.disconnect()
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
 })
 </script>
 

@@ -65,7 +65,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { safeStorage } from '@/utils/storage'
-import { SecurityApi, AuthApi, MessageApi } from '@/api'
+import { AuthApi, MessageApi } from '@/api'
 import store from '@/store'
 import {
   Setting, DataBoard, Folder, UploadFilled, List, CopyDocument, Clock, User, Key, Monitor, Odometer, TrendCharts, Warning, Close, Document, Bell, Grid, Connection, ChatDotRound
@@ -155,10 +155,8 @@ const loadUnreadBadges = async () => {
     return
   }
   try {
-    const res = await SecurityApi.unreadSummary()
-    if (res.success && res.data) {
-      store.setSecurityUnread(res.data.total || 0)
-    }
+    // 安全事件未读数：统一走 store 的单一入口，页面内直接读取 store 状态
+    await store.actions.loadSecurityUnread()
   } catch (e) {
     // 拉取失败时保留上次数值，静默处理
   }

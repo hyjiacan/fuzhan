@@ -746,8 +746,6 @@ const columns = [
 
 const loadUsers = async () => {
   loading.value = true
-  // 同步刷新待处理冲突数量，用于顶部提醒与常驻入口角标
-  loadConflictCount()
   try {
     const data = await AdminApi.getUsers(page.value, pageSize.value, searchQuery.value, {
       source: sourceFilter.value,
@@ -1252,6 +1250,8 @@ const confirmDeleteUser = async (user) => {
 
 onMounted(() => {
   loadUsers()
+  // 冲突计数只在进入页面时拉取一次，翻页/搜索不再重复请求（裁决后会主动刷新）
+  loadConflictCount()
   updateTableSize()
   tableResizeObs = new ResizeObserver(updateTableSize)
   if (tableWrapRef.value) {

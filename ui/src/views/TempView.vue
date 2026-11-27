@@ -148,7 +148,7 @@
   </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick, h } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, h, watch } from 'vue'
 import { ElMessage, ElButton, ElTag, ElIcon } from 'element-plus'
 import { TempApi } from '@/api'
 import { TableConst, NumberUtils, TimeUtils } from '@/utils'
@@ -177,6 +177,24 @@ const previewDialogVisible = ref(false)
 const previewFileData = ref({})
 const uploadManagerRef = ref(null)
 const searchQuery = ref('')
+// 防抖后的搜索词：输入停顿 200ms 才参与过滤，避免每次击键遍历全量目录+文件
+const debouncedQuery = ref('')
+let searchDebounceTimer = null
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  // 清空搜索立即生效，避免点清除后列表延迟 200ms 才恢复
+  if (!val) {
+    debouncedQuery.value = ''
+    return
+  }
+  searchDebounceTimer = setTimeout(() => {
+    debouncedQuery.value = val
+  }, 200)
+})
+
+// 当前时间戳：每 30s 刷新一次，供渲染函数判断过期状态，避免每个单元格 new Date()
+const nowMs = ref(Date.now())
+let nowTimer = null
 const searchInputRef = ref(null)
 
 // State
@@ -239,11 +257,13 @@ const tableData = computed(() => {
   let fileRows = files.value.map(f => ({
     ...f,
     _key: 'file:' + f.code,
-    _type: 'file'
+    _type: 'file',
+    // 过期判定在数据层算一次，避免每个单元格各自 new Date()
+    _expired: !!f.expired_at && new Date(f.expired_at).getTime() < nowMs.value
   }))
   // 搜索过滤（目录和文件均按名称匹配）
-  if (searchQuery.value.trim()) {
-    const keywords = searchQuery.value.trim().toLowerCase().split(/\s+/)
+  if (debouncedQuery.value.trim()) {
+    const keywords = debouncedQuery.value.trim().toLowerCase().split(/\s+/)
     dirRows = dirRows.filter(row => {
       const name = row.filename?.toLowerCase() || ''
       return keywords.every(kw => name.includes(kw))
@@ -288,6 +308,9 @@ const canPreview = (row) => isPreviewable(row.filename)
 const navigateToDir = (dir) => {
   currentDir.value = dir
   searchQuery.value = ''
+  // 目录切换立即清空过滤词，不等防抖，避免新目录短暂套用旧搜索词
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  debouncedQuery.value = ''
   currentPage.value = 1
   loadFiles(dir)
 }
@@ -350,9 +373,8 @@ const columns = computed(() => [
       const iconClass = `icon-filetype ${getFileIconClass(row)}`
       const fileHref = TempApi.download(row.code)
       const isPreview = canPreview(row)
-      const expire = new Date(row.expired_at)
-      const now = new Date()
-      const isExpired = expire < now
+      // 过期状态由数据层统一算好，这里直接复用
+      const isExpired = row._expired
 
       return h('div', { class: 'file-name-cell' }, [
         h('div', { class: 'file-icon-wrapper' }, [
@@ -406,9 +428,7 @@ const columns = computed(() => [
     width: 180,
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') return null
-      const expire = new Date(row.expired_at)
-      const now = new Date()
-      if (expire < now) return h(ElTag, { type: 'danger', size: 'small' }, () => '已过期')
+      if (row._expired) return h(ElTag, { type: 'danger', size: 'small' }, () => '已过期')
       return TimeUtils.formatDateTime(row.expired_at)
     }
   },
@@ -418,12 +438,8 @@ const columns = computed(() => [
     width: 160,
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') return null
-      const expire = new Date(row.expired_at)
-      const now = new Date()
-      const isExpired = expire < now
-
       return h('div', { class: 'action-buttons' }, [
-        !isExpired && h(ElButton, {
+        !row._expired && h(ElButton, {
           size: 'small',
           type: 'primary',
           onClick: () => downloadFile(row.code)
@@ -550,6 +566,8 @@ onMounted(() => {
   loadClientIP()
   loadFiles('')
   window.addEventListener('keydown', handleKeydown)
+  // 定时刷新「当前时间」，驱动过期状态重算（替代每单元格 new Date()）
+  nowTimer = setInterval(() => { nowMs.value = Date.now() }, 30000)
   updateTableSize()
   tableResizeObs = new ResizeObserver(updateTableSize)
   if (tableWrapRef.value) {
@@ -560,6 +578,8 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
   tableResizeObs?.disconnect()
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  if (nowTimer) clearInterval(nowTimer)
 })
 </script>
 

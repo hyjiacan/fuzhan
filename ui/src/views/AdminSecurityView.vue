@@ -223,11 +223,15 @@ const eventTypeLabel = (t) => eventTypeMeta[t] || t || '-'
 const guardLabel = (g) => guardMeta[g] || g || '-'
 
 // ============ 统计卡片 ============
-const unread = ref({ total: 0, high: 0 })
+// 未读数统一来自全局 store（AdminLayout 负责轮询刷新），本页不再单独请求，避免重复拉取
+const unread = computed(() => ({
+  total: store.state.securityUnread,
+  high: store.state.securityUnreadHigh
+}))
 const dist = ref({ total: 0, high: 0, medium: 0, low: 0 })
 // 统计接口是否加载失败；失败时卡片显示未知，不展示「0」误导
 const statsError = ref(false)
-const unreadError = ref(false)
+const unreadError = computed(() => store.state.securityUnreadError)
 const statCards = computed(() => [
   { key: 'high', label: '高危（未读）', value: unreadError.value ? '—' : unread.value.high, sub: statsError.value ? '未知' : `全部高危 ${dist.value.high}` },
   { key: 'medium', label: '中危', value: statsError.value ? '—' : dist.value.medium, sub: '' },
@@ -308,20 +312,9 @@ const loadStats = async () => {
   }
 }
 
-const loadUnread = async () => {
-  unreadError.value = false
-  try {
-    const res = await SecurityApi.unreadSummary()
-    if (res.success && res.data) {
-      unread.value = { total: res.data.total || 0, high: res.data.high || 0 }
-      store.setSecurityUnread(unread.value.total)
-    } else {
-      unreadError.value = true
-    }
-  } catch (e) {
-    unreadError.value = true
-  }
-}
+// 未读数走 store 的统一请求入口：常规刷新由 AdminLayout 轮询完成，
+// 本页仅在用户点击「刷新」时复用该入口，避免同一接口在两处各自轮询
+const loadUnread = () => store.actions.loadSecurityUnread()
 
 const loadEvents = async () => {
   loading.value = true
@@ -379,8 +372,7 @@ const applyStatFilter = (c) => {
 
 const markAllRead = async () => {
   await SecurityApi.markAllRead()
-  unread.value = { total: 0, high: 0 }
-  // 同步侧边栏角标，标记后立即消失
+  // 同步全局未读状态，侧边栏角标与本页卡片立即清零
   store.setSecurityUnread(0)
 }
 

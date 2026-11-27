@@ -536,9 +536,13 @@ const isActive = (path) => {
 };
 
 // 安全事件强提醒状态
+// 未读汇总统一由 store 维护（AdminLayout 负责轮询），此处只读取，不再重复请求
 const securityAlertVisible = ref(false);
-const securitySummary = reactive({ high: 0, total: 0 });
-const securityRecent = ref([]);
+const securitySummary = computed(() => ({
+  high: store.state.securityUnreadHigh,
+  total: store.state.securityUnread
+}));
+const securityRecent = computed(() => store.state.securityUnreadRecent);
 const severityMeta = {
   high: { label: "高危", type: "danger" },
   medium: { label: "中危", type: "warning" },
@@ -566,19 +570,12 @@ const formatTime = (iso) => {
   }
 };
 
-// 管理员登录后查询未读风险事件，存在则强提醒
+// 管理员登录后：复用 store 的未读汇总（不重复请求 unreadSummary），存在未读则强提醒
 const checkSecurityAlert = async () => {
-  try {
-    const res = await SecurityApi.unreadSummary();
-    if (!res.success || !res.data) return;
-    securitySummary.high = res.data.high || 0;
-    securitySummary.total = res.data.total || 0;
-    securityRecent.value = res.data.recent || [];
-    if (securitySummary.total > 0) {
-      securityAlertVisible.value = true;
-    }
-  } catch (e) {
-    // 提醒拉取失败不阻塞登录
+  // 登录流程未必经过 AdminLayout，这里补一次刷新保证数据新鲜
+  await store.actions.loadSecurityUnread();
+  if (store.state.securityUnread > 0) {
+    securityAlertVisible.value = true;
   }
 };
 
@@ -588,9 +585,8 @@ const securityMarkAllRead = async () => {
   } catch (e) {
     // 忽略
   }
-  securitySummary.high = 0;
-  securitySummary.total = 0;
-  securityRecent.value = [];
+  // 清空全局未读状态（含高危数与最近事件），侧边栏角标同步消失
+  store.setSecurityUnread(0);
   securityAlertVisible.value = false;
 };
 
