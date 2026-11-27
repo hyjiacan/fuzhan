@@ -1,5 +1,5 @@
 import { ref, computed, nextTick, markRaw } from 'vue'
-import { FileRecordApi, DependencyApi, FileApi, request } from '@/api'
+import { FileRecordApi, DependencyApi, FileApi, request, CHUNK_UPLOAD_TIMEOUT, FINALIZE_TIMEOUT } from '@/api'
 import { NumberUtils, xxh3Hash } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
 import { safeStorage } from '@/utils/storage'
@@ -733,6 +733,8 @@ export function useUploadQueue({
         baseURL: '',
         skipSuccessToast: true,
         skipGlobalError: true,
+        // 分片 10MB 在慢网下可能远超全局 30s，改用无限超时并由本轮 AbortController 取消
+        timeout: CHUNK_UPLOAD_TIMEOUT,
         signal: runAbortController?.signal
       })
       if (!data.success) {
@@ -812,6 +814,8 @@ export function useUploadQueue({
     const finalizeData = await request.post(finalizeUrl, { upload_id: uploadId }, {
       baseURL: '',
       skipSuccessToast: true,
+      // finalize 需等待后端合并所有分片，超大文件耗时远超全局 30s
+      timeout: FINALIZE_TIMEOUT,
       headers: { 'Content-Type': 'application/json' }
     })
     if (!finalizeData.success) {

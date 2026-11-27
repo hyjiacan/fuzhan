@@ -6,6 +6,12 @@ import { beginRequest, endRequest } from '../utils/requestLoading.js'
 
 const API_BASE = '/api/v1/web'
 
+// 分片上传/合并不套用全局 30s 超时：慢网下单片 10MB 的上传与超大文件 finalize
+// 都可能超过 30s 被误中止。分片请求的取消由调用方 AbortController 负责，
+// finalize 给一个足够宽的兜底超时。
+export const CHUNK_UPLOAD_TIMEOUT = 0
+export const FINALIZE_TIMEOUT = 10 * 60 * 1000
+
 // 创建 axios 实例
 const request = axios.create({
   baseURL: API_BASE,
@@ -66,8 +72,9 @@ export function setGlobalErrorHandler(handler) {
   globalErrorHandler = handler
 }
 
-// 获取或生成 AnonymousID
-function getAnonymousId() {
+// 模块初始化时读取/生成一次 AnonymousID：该值在页面生命周期内不变，
+// 无需每个请求都访问 localStorage（同步 IO）
+const anonymousId = (() => {
   let id = localStorage.getItem('anonymous_id')
   if (!id) {
     id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -77,7 +84,7 @@ function getAnonymousId() {
     localStorage.setItem('anonymous_id', id)
   }
   return id
-}
+})()
 
 // 请求拦截器：添加匿名标识。
 // 认证凭证统一由后端 HttpOnly Cookie 承载（同源请求自动携带），不再手动附加 Bearer 头，
@@ -90,8 +97,8 @@ request.interceptors.request.use(
       beginRequest()
       config.__counted = true
     }
-    // 所有请求都携带 AnonymousID
-    config.headers['X-Anonymous-ID'] = getAnonymousId()
+    // 所有请求都携带 AnonymousID（模块初始化时已读取，无需每次访问 localStorage）
+    config.headers['X-Anonymous-ID'] = anonymousId
     return config
   },
   error => {
@@ -394,13 +401,14 @@ export const UploadApi = {
   chunk: {
     upload(formData) {
       return request.post('/uploads/chunks', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: CHUNK_UPLOAD_TIMEOUT
       })
     }
   },
 
   finalize(uploadId) {
-    return request.post('/uploads/finalize', { upload_id: uploadId })
+    return request.post('/uploads/finalize', { upload_id: uploadId }, { timeout: FINALIZE_TIMEOUT })
   },
 
   // URL 上传任务进度查询
@@ -758,13 +766,14 @@ export const PrivateApi = {
   chunk: {
     upload(formData) {
       return request.post('/private/uploads/chunks', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: CHUNK_UPLOAD_TIMEOUT
       })
     }
   },
 
   finalize(uploadId) {
-    return request.post('/private/uploads/finalize', { upload_id: uploadId })
+    return request.post('/private/uploads/finalize', { upload_id: uploadId }, { timeout: FINALIZE_TIMEOUT })
   },
 
   download(code) {
@@ -818,13 +827,14 @@ export const TempApi = {
   chunk: {
     upload(formData) {
       return request.post('/temp/uploads/chunks', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: CHUNK_UPLOAD_TIMEOUT
       })
     }
   },
 
   finalize(uploadId) {
-    return request.post('/temp/uploads/finalize', { upload_id: uploadId })
+    return request.post('/temp/uploads/finalize', { upload_id: uploadId }, { timeout: FINALIZE_TIMEOUT })
   }
 }
 
