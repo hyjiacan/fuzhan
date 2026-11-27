@@ -30,12 +30,12 @@
                   </div>
                   <span class="file-path-content">
                     <template v-for="(seg, idx) in row._parentSegments" :key="idx">
-                      <a class="path-segment" tabindex="0"
+                      <a class="path-segment" tabindex="0" :href="dirHref(row._segPaths[idx])"
                         @keydown="keyNav(navigateToDir, row._segPaths[idx])"
                         @click.prevent.stop="navigateToDir(row._segPaths[idx])">{{ seg }}</a>
                       <span>/</span>
                     </template>
-                    <a v-if="isDir(row)" class="file-link" tabindex="0"
+                    <a v-if="isDir(row)" class="file-link" tabindex="0" :href="dirHref(fullPathOf(row))"
                       @keydown="keyNav(navigateToDir, fullPathOf(row))"
                       @click.prevent="navigateToDir(fullPathOf(row))">{{ fileNameOf(row) }}</a>
                     <a v-else class="file-link" :href="downloadHref(row)"
@@ -90,12 +90,12 @@
                   </div>
                   <span class="file-path-content">
                     <template v-for="(seg, idx) in row._parentSegments" :key="idx">
-                      <a class="path-segment" tabindex="0"
+                      <a class="path-segment" tabindex="0" :href="dirHref(row._segPaths[idx])"
                         @keydown="keyNav(navigateToDir, row._segPaths[idx])"
                         @click.prevent.stop="navigateToDir(row._segPaths[idx])">{{ seg }}</a>
                       <span>/</span>
                     </template>
-                    <a v-if="isDir(row)" class="file-link" tabindex="0"
+                    <a v-if="isDir(row)" class="file-link" tabindex="0" :href="dirHref(fullPathOf(row))"
                       @keydown="keyNav(navigateToDir, fullPathOf(row))"
                       @click.prevent="navigateToDir(fullPathOf(row))">{{ fileNameOf(row) }}</a>
                     <a v-else class="file-link" :href="downloadHref(row)"
@@ -190,6 +190,9 @@ const encodePath = (path) => {
 const navigateToDir = (dirPath) => {
   router.push('/files/' + encodePath(dirPath))
 }
+
+// 目录跳转地址（hash 路由），供 <a href> 使用，便于悬停显示与右键复制
+const dirHref = (dirPath) => '#/files/' + encodePath(dirPath)
 
 // 点击关键词跳转到文件页并搜索
 const searchKeyword = (keyword) => {

@@ -21,6 +21,14 @@ const canPreview = (row) => {
 
 const formatSize = (bytes) => bytes === 0 ? '-' : NumberUtils.formatFileSize(bytes)
 
+// 目录跳转地址：hash 路由下 `#/files/<路径>`，用于 <a href>，
+// 使浏览器悬停可显示目标地址、右键可直接「复制链接地址」。
+const dirHref = (dirPath) => '#/files/' + PathUtils.encodeFilePath(dirPath)
+
+// 文件地址：统一下载地址（免票据即可访问，便于右键复制 / 外部工具使用）；
+// 可预览文件的点击行为仍由 onClick 接管，不依赖该 href。
+const fileHref = (path) => `/download/${PathUtils.encodeFilePath(path)}`
+
 // 构建文件列表 el-table-v2 列定义
 export function createColumns(ctx) {
   const {
@@ -59,6 +67,7 @@ export function createColumns(ctx) {
       ]),
       isDir(row)
         ? h('a', {
+          href: dirHref(dirPath),
           class: 'file-link',
           tabindex: '0',
           onKeydown: keyNav(navigateToDir, dirPath),
@@ -68,7 +77,7 @@ export function createColumns(ctx) {
           }
         }, highlight(fileName))
         : h('a', {
-          href: isPreview ? undefined : `/download/${PathUtils.encodeFilePath(downloadFullPath)}`,
+          href: fileHref(downloadFullPath),
           class: isLatest ? 'file-link latest-version' : 'file-link',
           onClick: (e) => {
             if (isPreview) {
@@ -95,6 +104,7 @@ export function createColumns(ctx) {
           const segPath = '/' + pathSegments.slice(0, idx + 1).join('/')
           return [
             h('a', {
+              href: dirHref(segPath),
               class: 'path-segment',
               tabindex: '0',
               onKeydown: keyNav(navigateToDir, segPath),
@@ -109,6 +119,7 @@ export function createColumns(ctx) {
         }).flat(),
         isDir(row)
           ? h('a', {
+            href: dirHref(dirPath),
             class: 'file-link',
             tabindex: '0',
             onKeydown: keyNav(navigateToDir, dirPath),
@@ -118,7 +129,7 @@ export function createColumns(ctx) {
             }
           }, highlight(fileName))
           : h('a', {
-            href: isPreview ? undefined : `/download/${PathUtils.encodeFilePath(downloadFullPath)}`,
+            href: fileHref(downloadFullPath),
             class: 'file-link',
             onClick: (e) => {
               if (isPreview) {

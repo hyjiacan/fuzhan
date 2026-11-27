@@ -124,6 +124,9 @@ const formatFileSize = (bytes) => {
 // 判断是否为目录
 const isDir = (row) => row.type === 'dir' || row.type === 'directory'
 
+// 目录跳转地址（hash 路由），供 <a href> 使用，便于悬停显示与右键复制
+const dirHref = (dirPath) => '#/files/' + dirPath.split('/').filter(Boolean).map(p => encodeURIComponent(p)).join('/')
+
 // 获取文件类型图标类名
 const getFileIconClass = (row) => {
   if (isDir(row)) return 'icon-filetype-folder'
@@ -164,6 +167,7 @@ const downloadColumns = [
             const segPath = '/' + pathSegments.slice(0, idx + 1).join('/')
             return [
               h('a', {
+                href: dirHref(segPath),
                 class: 'path-segment',
                 tabindex: '0',
                 onKeydown: keyNav(() => router.push('/files/' + segPath.split('/').filter(Boolean).map(p => encodeURIComponent(p)).join('/'))),
@@ -178,6 +182,7 @@ const downloadColumns = [
           }).flat(),
           isDir(row)
             ? h('a', {
+                href: dirHref(dirPath),
                 class: 'file-link',
                 tabindex: '0',
                 onKeydown: keyNav(() => router.push('/files/' + dirPath.split('/').filter(Boolean).map(p => encodeURIComponent(p)).join('/'))),
