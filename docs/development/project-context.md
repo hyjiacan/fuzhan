@@ -29,7 +29,7 @@ lightshare/
 ├── build.ps1 / build.sh        构建入口
 ├── README.md / CHANGELOG.md / PLAN.md
 ├── docs/                       需求、设计、用户、开发文档（见 docs/index.md）
-├── .trae/documents/            专项设计记录（安全事件覆盖、Webhook 多端点等）
+├── docs/design/proposals/      专项设计记录（安全事件覆盖、Webhook 多端点等）
 ├── server/                     Go 后端
 │   ├── main.go                 进程入口与 CLI 参数
 │   ├── bootstrap.go            启动阶段 1~4：配置 → DB → 服务/Handler → runCtx
@@ -603,4 +603,4 @@ cd ui; yarn dev
 - `docs/requirements/00~08`：功能模块规格与测试计划
 - `docs/user/user-guide.md`、`FTP_WEBDAV_GUIDE.md`、`系统配置与资源规划.md`
 - `docs/development/development-guide.md`
-- `.trae/documents/`：安全事件覆盖、Webhook 多端点等专项记录
+- `docs/design/proposals/`：安全事件覆盖、Webhook 多端点等专项记录

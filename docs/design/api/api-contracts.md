@@ -600,7 +600,7 @@ Content-Type: application/json
 
 ## MCP 服务
 
-基于 Open API 提供的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，供 AI 客户端（Trae、Claude Desktop 等）直接操作文件与管理系统。
+基于 Open API 提供的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，供 AI 客户端（Claude Desktop、Cursor 等）直接操作文件与管理系统。
 
 | 项目 | 说明 |
 |------|------|
@@ -628,8 +628,8 @@ Content-Type: application/json
 ```
 
 - 凭证格式与 Open API 一致：`Authorization: Bearer <keyId>:<secret>`（API Key）或 `Authorization: Bearer <jwt>`（Web 会话）。
-- Trae 侧的 HTTP 条目只需 `url`，**不要**额外写 `type` 字段（其 schema 为 `additionalProperties: false`，有 `url` 即判定为 HTTP 传输）。
-- Trae 用户级配置文件：`%APPDATA%\Trae CN\User\mcp.json`；工作区级 `.trae/mcp.json` 需开启 `trae.mcp.enableWorkspaceMcp`。
+- HTTP 条目通常只需 `url` 与 `headers`；部分客户端对未知字段校验较严（`additionalProperties: false`），有 `url` 即按 HTTP 传输处理，无需额外声明类型。
+- 配置文件位置与字段名因客户端而异，请以对应客户端的 MCP 配置文档为准。
 
 ### 工具清单（25 个）
 

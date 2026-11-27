@@ -40,7 +40,7 @@
 - FTP 服务器：匿名/认证访问，可选 TLS/FTPS 加密
 - WebDAV 服务器：支持外部应用（如系统文件管理器）挂载访问与检索
 - OpenAPI：scalar 在线 API 文档，支持 API Key 鉴权调用与限流
-- MCP：streamable-HTTP 端点 `/api/v1/mcp`，AI 客户端（Trae / Claude Desktop 等）可直接操作文件与管理系统，鉴权复用 Open API
+- MCP：streamable-HTTP 端点 `/api/v1/mcp`，AI 客户端（Claude Desktop、Cursor 等）可直接操作文件与管理系统，鉴权复用 Open API
 - Webhook：文件事件推送到外部系统，支持 HMAC 签名、重试与消息队列
 - CLI 接口：通过 HTTP 或命令行搜索、浏览、上传（需登录）
 

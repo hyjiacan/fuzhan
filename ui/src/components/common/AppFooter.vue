@@ -122,7 +122,7 @@
                       <li>权限：API Key 的 scope 与允许路径与 Open API 一致；越权操作返回权限不足</li>
                     </ul>
                     <h4>客户端配置</h4>
-                    <p class="cli-install">在 AI 客户端的 MCP 配置中（如 Trae 用户级 <code>mcp.json</code>）加入：</p>
+                    <p class="cli-install">在 AI 客户端的 MCP Servers 配置中加入：</p>
                     <pre><code>{{ mcpConfigSnippet }}</code></pre>
                     <h4>可用工具（25 个）</h4>
                     <ul>
