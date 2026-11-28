@@ -8,6 +8,7 @@ import (
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/index"
+	"fuzhan/internal/openapi"
 	"fuzhan/internal/utils"
 
 	"github.com/robfig/cron/v3"
@@ -133,6 +134,30 @@ func (rt *runCtx) runMessageRetentionWorker(ctx context.Context) {
 	}
 	runOnce("startup")
 	rt.runCronJob(ctx, "消息保留期清理", "0 4 * * *", "0 4 * * *", func() { runOnce("timer") })
+}
+
+// runApiKeyCallRetentionWorker 每日清理超过保留期的 API Key 调用审计明细（默认凌晨 4:30）
+func (rt *runCtx) runApiKeyCallRetentionWorker(ctx context.Context) {
+	if rt.apiKeyCallRepo == nil {
+		<-ctx.Done()
+		return
+	}
+	runOnce := func(trigger string) {
+		before := time.Now().UTC().AddDate(0, 0, -openapi.ApiKeyCallRetentionDays)
+		deleted, err := rt.apiKeyCallRepo.PurgeBefore(before)
+		if err != nil {
+			utils.Warn("清理过期 API Key 调用审计失败", utils.Err(err))
+			return
+		}
+		if deleted > 0 {
+			utils.Info("过期 API Key 调用审计清理完成",
+				utils.String("trigger", trigger),
+				utils.Int64("deleted", deleted),
+				utils.Int("retention_days", openapi.ApiKeyCallRetentionDays))
+		}
+	}
+	runOnce("startup")
+	rt.runCronJob(ctx, "API Key 调用审计保留期清理", "30 4 * * *", "30 4 * * *", func() { runOnce("timer") })
 }
 
 // runIndexScanWorker 启动时按 scope 检测索引表是否为空，为空则触发全量扫描

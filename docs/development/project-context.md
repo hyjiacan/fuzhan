@@ -74,7 +74,7 @@ lightshare/
 1. **阶段1 配置加载**：`appconfig.DoInitWithConfig(webAssets, configPath)`（创建/读取配置、展开 `${work_dir}`、建 data 目录、初始化日志）。
    随后**提前占用 HTTP 端口**（`early_http.go` 的 `startEarlyHTTPServer`）：初始化期间所有请求返回 503 + `Retry-After: 5`，主循环首轮把 handler 切换为正式路由后由该轮 http worker 负责优雅关闭；监听失败（端口被占用）直接 `Fatal`。
 2. **阶段2 数据库**：`appconfig.InitDB(&cfg.Database)` → `SetDB`；初始化 JWT 密钥（`jwt.SetJWTSecretGetter` 每次从 `GlobalConfig` 读；未配置则生成并持久化）；设置安全配置 getter。
-3. **AutoMigrate**（`bootstrap.go:85`，模型清单见 §6）+ 索引保障：`EnsureFileRecordIndexes`、`EnsureOperationRecordIndexes`、`CleanupOperationRecordIndexes`、`EnsureSecurityEventIndexes`。
+3. **AutoMigrate**（`bootstrap.go:85`，模型清单见 §6）+ 索引保障：`EnsureFileRecordIndexes`、`EnsureOperationRecordIndexes`、`CleanupOperationRecordIndexes`、`EnsureSecurityEventIndexes`、`EnsureApiKeyCallLogIndexes`。
 4. **历史数据回填（幂等）**：`DedupePublicFileRecords`（收敛同一路径的重复索引记录）、`BackfillPublicDownloadCounts`、`BackfillFileRecordIDs`、`BackfillOperationRecordSource`、`BackfillDownloadSignature`、`BackfillDownloadCounted`（有补齐时再 `RecountAllPublicDownloadCounts`）。
 5. `utils.InitMetrics()`；`createAdmin` 非空则创建管理员后返回。
 6. **阶段3 服务初始化**：`buildPublicStorages`（rootName → `storage.Storage`，本地后端可不注入）→ 按顺序构造 service / handler（列表见 §5.2）。
@@ -188,7 +188,7 @@ user, utils, webdav, webhook
 
 ## 6. 数据模型（`server/internal/models`）
 
-文件：`api_key`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`login_log`、`message`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
+文件：`api_key`、`api_key_call`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`login_log`、`message`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
 
 **AutoMigrate 清单**（`bootstrap.go:85`，改模型时同步此处）：
 
@@ -196,7 +196,7 @@ user, utils, webdav, webhook
 UploadSession, UploadedChunk, OperationRecord, User, TempFile, URLDownloadTask,
 FileRecordPublic, FileRecordTemp, FileRecordPrivate, FileDependency, ApiKey,
 OAuthClient, AuthRecord, ScanRecord, TaskRecord, ResourceMetric, SecurityEvent,
-LoginLog, Message, IdentityConflict, AppMeta
+LoginLog, Message, IdentityConflict, ApiKeyCallLog, AppMeta
 ```
 
 ### 6.0 消息中心（`message.go`，表 `messages`）
@@ -226,6 +226,26 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 `ApiKey` 额外包含 `AllowedPaths`（换行分隔的 `/rootName[/sub]` 前缀，空或 `*` 表示所有路径），用于 Open API 公开目录操作的路径授权；校验通过后写入上下文 `auth.ContextAllowedPaths`。
 
 `ApiKey.AllowedIPs`（换行分隔的 IP / CIDR 白名单，裸 IPv4 规范化为 `/32`、IPv6 为 `/128`，空或 `*` 表示不限制来源）为来源 IP 绑定：`ValidateApiKey(rawKey, clientIP)` 在命中缓存与查库两个分支都会调用 `models.AllowsIP`，来源不匹配或无法解析来源 IP 时一律拒绝（fail-closed）。`utils.GetRealIP` 决定来源 IP（仅 `security.trust_proxy` 开启时才信任 `X-Forwarded-For`/`X-Real-IP`）。
+
+### 6.0.1 API Key 调用审计（`api_key_call.go`，表 `api_key_call_logs`）
+
+以 API Key 身份访问 `/api/v1/open/**` 与 `/api/v1/mcp` 的**每次请求**落一条明细（含被拒绝的请求）：
+
+| 字段 | 说明 |
+|---|---|
+| `ApiKeyID` | `api_keys.id`；鉴权失败无法识别 Key 时为 0 |
+| `KeyID`(32) / `KeyName`(128) | Key 公开标识与名称快照（Key 删除后审计仍可读） |
+| `UserID` | Key 所属用户 |
+| `Method`(16) / `Path`(512) / `Query`(512) | 请求行；`Query` 只记录原始查询串，不含凭证 |
+| `ClientIP`(64) / `StatusCode` / `DurationMs` | 来源 IP、HTTP 状态码、耗时 |
+| `Result`(16) / `Reason`(255) | `success`（<400）/ `denied`（≥400）；`Reason` 记录拒绝原因 |
+| `RequestID`(64) / `CreatedAt` | 请求 ID（与文件日志关联）、写入时间（UTC） |
+
+索引：`idx__api_key_call_logs__key_id_created_at`（按 Key 倒序翻页）、`idx__api_key_call_logs__created_at`（全局倒序 + 保留期清理），由 `EnsureApiKeyCallLogIndexes` 通过 `appmeta.RunOnce` 门控创建。
+
+写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。
+
+保留期：明细默认保留 90 天（`openapi.ApiKeyCallRetentionDays`），由 `runApiKeyCallRetentionWorker` 在启动时与每日 04:30 调用 `PurgeBefore` 清理。
 
 ### 6.1 文件索引记录（`file_record.go`，public/temp/private 三表共用字段）
 
@@ -410,6 +430,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 - `/admin/api-keys`：`GET|POST ""`、`GET /:id`、`PUT /:id/status`、`DELETE /:id`
 - `/admin/index`：`GET /records`、`GET /stats`、`POST /check`、`DELETE /records/:id`、`GET /duplicates`、`POST /duplicates/:id/keep`、`PUT /records/:id/notes`、`GET|POST /dependencies`、`GET /records/:id/dependencies`、`DELETE /dependencies/:id`
 - `GET /admin/open-api/stats`、`GET /admin/open-api/scopes`
+- `GET /admin/open-api/call-logs`：API Key 调用审计分页查询，参数 `page`/`page_size`/`key_id`/`user_id`/`result`(`success|denied`)/`client_ip`/`method`/`query`(path/reason/key_name 关键字)/`from`/`to`（Unix 毫秒或 `2006-01-02 15:04:05`，UTC），返回 `data.list` + `data.pagination{page,page_size,total}`
 - `GET /admin/logs/files`、`GET /admin/logs/tail`、`GET /admin/logs/stream`
 - `/admin/resource`：`GET /snapshot`、`GET /history`、`GET /stream`
   - `/snapshot` 返回完整数据（`hardware` 必带、`serverRecent`/`programRecent` 为内存缓冲全量，约 720 点），供首屏与轮询兜底；
@@ -430,9 +451,10 @@ API Key / 索引记录 / Open API / 日志 / 资源
     - `POST /files/batch/move`（`open_api:files:rename`）、`POST /files/batch/delete`（`delete` / `delete_dir` 任一，handler 按目标类型精确校验）、`POST /files/batch/notes`（`open_api:files:notes`）
     - 三个写批量接口均支持 `dry_run`（move/delete 默认 `true`，notes 默认 `false`），单批 ≤500 条，逐条独立成败、不回滚；路径全部受 `allowed_paths` 约束
   - `GET /docs`（301 → `/scalar.html`）、`GET /openapi.json`：独立分组，走 `LoginRequiredWhenForced`，未开启强制登录时匿名可读，开启后需凭证，不做 scope 校验
+  - 中间件链：功能开关 → IP 白名单 → 频率限制 → `ApiKeyAuditMiddleware`（API Key 调用审计，位于鉴权之前以覆盖 401/403）→ `AuthGateMiddleware` → `CallStatMiddleware` → `ResponseWrapperMiddleware`
   - API Key 的 `allowedPaths` 路径授权：越界操作 403；列表/搜索/重复文件按允许路径裁剪（搜索建议词在启用路径限制时为空）；Web 会话不受限制
 - `/api/v1/mcp`（`server/internal/mcp`）：MCP streamable-HTTP 端点，`POST|GET|DELETE`，同时注册空路径与 `/*path`（兼容客户端尾斜杠，避免 POST 被 301）
-  - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（JSON-RPC/SSE 不能被统一信封包裹）
+  - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `ApiKeyAuditMiddleware` → `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（JSON-RPC/SSE 不能被统一信封包裹）
   - 鉴权：与 `/api/v1/open` 完全一致，由 `open_api.auth_mode` 决定 —— `none` 模式接受 API Key 或已登录 Web 会话，`api_key` 模式只接受 API Key；任何模式都不允许匿名
   - 工具分三组（共 25 个）：
     - 文件操作：`files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates`、`files_rename`、`files_delete`
@@ -455,6 +477,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runConsistencyCheckWorker` | 等扫描结束 → 全量扫描进行中则跳过 → `RunConsistencyCheck` | `0 3 * * *` |
 | `runSearchReconcileWorker` | 等扫描结束 → `idxSearch` 为 nil 则不启动 → `ReconcileIndex` 并记录任务进度/详情 | `0 5 * * *` |
 | `runMessageRetentionWorker` | 启动立即清理一次，之后每日删除 `last_seen_at` 超过 `message.retention_days`（默认 90 天）的消息 | `0 4 * * *` |
+| `runApiKeyCallRetentionWorker` | 启动立即清理一次，之后每日删除 `created_at` 早于 90 天的 API Key 调用审计明细 | `30 4 * * *` |
 | `runFTPWorker` | 启动 FTP，ctx 取消时 Stop | — |
 
 ---

@@ -25,6 +25,9 @@ var ErrInvalidAllowedIPs = errors.New("来源 IP 配置非法")
 
 // apiKeyCacheEntry 一次成功的 API Key 校验结果缓存
 type apiKeyCacheEntry struct {
+	id           uint
+	keyID        string
+	name         string
 	userID       uint
 	scopes       string
 	allowedPaths string
@@ -33,6 +36,9 @@ type apiKeyCacheEntry struct {
 
 // ApiKeyIdentity 校验通过的 API Key 身份信息
 type ApiKeyIdentity struct {
+	ID           uint   // api_keys.id（审计关联用）
+	KeyID        string // Key 公开标识（审计用，非敏感）
+	Name         string // Key 名称快照（审计用）
 	UserID       uint
 	Scopes       string
 	AllowedPaths string // 换行分隔的允许路径；空表示所有路径
@@ -189,7 +195,7 @@ func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity
 			utils.Warn("API Key 认证失败: 来源 IP 不在允许范围内", utils.String("client_ip", clientIP))
 			return nil, fmt.Errorf("来源 IP 不在允许范围内")
 		}
-		return &ApiKeyIdentity{UserID: e.userID, Scopes: e.scopes, AllowedPaths: e.allowedPaths, AllowedIPs: e.allowedIPs}, nil
+		return &ApiKeyIdentity{ID: e.id, KeyID: e.keyID, Name: e.name, UserID: e.userID, Scopes: e.scopes, AllowedPaths: e.allowedPaths, AllowedIPs: e.allowedIPs}, nil
 	}
 
 	// 分离 keyID 和 secret
@@ -249,11 +255,15 @@ func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity
 	}
 
 	// 缓存成功结果（原 TTL 保持 60s 不变）
-	s.cache.Set(rawKey, apiKeyCacheEntry{userID: key.UserID, scopes: key.Scopes, allowedPaths: key.AllowedPaths, allowedIPs: key.AllowedIPs}, s.cacheTTL)
+	s.cache.Set(rawKey, apiKeyCacheEntry{
+		id: key.ID, keyID: key.KeyID, name: key.Name, userID: key.UserID,
+		scopes: key.Scopes, allowedPaths: key.AllowedPaths, allowedIPs: key.AllowedIPs,
+	}, s.cacheTTL)
 
 	utils.Info("API Key 认证成功", utils.String("key_id", keyID), utils.String("scopes", key.Scopes),
 		utils.String("allowed_paths", key.AllowedPaths), utils.String("allowed_ips", key.AllowedIPs), utils.Int("user_id", int(key.UserID)))
-	return &ApiKeyIdentity{UserID: key.UserID, Scopes: key.Scopes, AllowedPaths: key.AllowedPaths, AllowedIPs: key.AllowedIPs}, nil
+	return &ApiKeyIdentity{ID: key.ID, KeyID: key.KeyID, Name: key.Name, UserID: key.UserID, Scopes: key.Scopes,
+		AllowedPaths: key.AllowedPaths, AllowedIPs: key.AllowedIPs}, nil
 }
 
 // ListApiKeys 分页查询 API Key 列表

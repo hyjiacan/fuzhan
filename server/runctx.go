@@ -91,6 +91,9 @@ type runCtx struct {
 	openAPIIPAccessCfg  *openapi.IPAccessConfig
 	openAPICallStat     *openapi.APICallStat
 	openAPIStatsHandler *openapi.StatsHandler
+	// apiKeyCallRepo API Key 调用审计存储（保留期清理 worker 使用）
+	apiKeyCallRepo    repositories.ApiKeyCallStore
+	apiKeyCallHandler *openapi.ApiKeyCallHandler
 
 	storageAlertService *services.StorageAlertService
 	messageService      *message.Service

@@ -81,6 +81,7 @@ func AuthGateMiddleware(authMW *middleware.AuthMiddleware, rbac *auth.RBACServic
 			}
 			identity, err := rbac.ValidateAPIKey(token, utils.GetRealIP(c.Request))
 			if err != nil {
+				noteApiKeyCredential(c, token, "API Key 无效或已禁用")
 				utils.Warn("Open API API Key 鉴权失败",
 					utils.String("path", c.Request.URL.Path),
 					utils.Err(err))
@@ -93,6 +94,7 @@ func AuthGateMiddleware(authMW *middleware.AuthMiddleware, rbac *auth.RBACServic
 			c.Set(authTypeContextKey, AuthModeAPIKey)
 			c.Set(scopesContextKey, splitScopes(identity.Scopes))
 			c.Set(allowedPathsContextKey, identity.AllowedPaths)
+			setApiKeyContext(c, identity)
 			c.Next()
 
 		default:
@@ -138,7 +140,10 @@ func requireWebSession(c *gin.Context, authMW *middleware.AuthMiddleware, rbac *
 				c.Set(authTypeContextKey, AuthModeAPIKey)
 				c.Set(scopesContextKey, splitScopes(identity.Scopes))
 				c.Set(allowedPathsContextKey, identity.AllowedPaths)
+				setApiKeyContext(c, identity)
 				return true
+			} else {
+				noteApiKeyCredential(c, token, "API Key 无效或已禁用")
 			}
 		}
 	}

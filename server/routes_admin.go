@@ -127,6 +127,8 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 
 	// Open API 调用统计（v3 Phase 3，聚合查询）
 	admin.GET("/open-api/stats", timeoutAggregate, rt.openAPIStatsHandler.GetStats)
+	// API Key 调用审计明细（按 Key / 结果 / 时间等条件分页查询）
+	admin.GET("/open-api/call-logs", timeoutNormal, rt.apiKeyCallHandler.ListCalls)
 	// Open API 可授予的接口权限目录（供 API Key 创建时分组勾选）
 	admin.GET("/open-api/scopes", timeoutNormal, rt.openAPIHandler.GetScopeCatalog)
 

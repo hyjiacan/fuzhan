@@ -57,6 +57,86 @@
       </div>
     </el-card>
 
+    <!-- API Key 调用审计 -->
+    <el-card class="audit-card">
+      <template #header>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span>API Key 调用审计</span>
+          <el-space>
+            <el-button size="small" :loading="callLogLoading" @click="loadCallLogs">刷新</el-button>
+          </el-space>
+        </div>
+      </template>
+
+      <div class="audit-filters">
+        <el-select v-model="callLogFilters.key_id" placeholder="全部 Key" clearable style="width: 200px;">
+          <el-option v-for="k in apiKeys" :key="k.key_id" :label="`${k.name}（${k.key_id}）`" :value="k.key_id" />
+        </el-select>
+        <el-select v-model="callLogFilters.result" placeholder="全部结果" clearable style="width: 130px;">
+          <el-option label="成功" value="success" />
+          <el-option label="拒绝" value="denied" />
+        </el-select>
+        <el-input v-model="callLogFilters.client_ip" placeholder="来源 IP" clearable style="width: 150px;" />
+        <el-input v-model="callLogFilters.query" placeholder="路径 / 原因关键字" clearable style="width: 180px;" />
+        <el-date-picker
+          v-model="callLogRange"
+          type="datetimerange"
+          value-format="x"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+          style="width: 340px;"
+        />
+        <el-button type="primary" size="small" @click="handleCallLogSearch">查询</el-button>
+        <el-button size="small" @click="resetCallLogFilters">重置</el-button>
+      </div>
+
+      <el-table :data="callLogs" v-loading="callLogLoading" size="small" style="width: 100%;">
+        <el-table-column prop="created_at" label="时间" width="170">
+          <template #default="{ row }">{{ row.created_at ? TimeUtils.formatDateTime(row.created_at) : '-' }}</template>
+        </el-table-column>
+        <el-table-column label="Key" min-width="180">
+          <template #default="{ row }">
+            <div class="audit-key-cell">
+              <span>{{ row.key_name || '-' }}</span>
+              <span class="audit-key-id">{{ row.key_id }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="user_id" label="用户 ID" width="90" />
+        <el-table-column label="请求" min-width="240">
+          <template #default="{ row }">
+            <span class="audit-method">{{ row.method }}</span>
+            <span :title="row.path">{{ row.path }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="client_ip" label="来源 IP" width="140" />
+        <el-table-column prop="status_code" label="状态码" width="90" />
+        <el-table-column label="耗时" width="90">
+          <template #default="{ row }">{{ row.duration_ms }} ms</template>
+        </el-table-column>
+        <el-table-column label="结果" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.result === 'success' ? 'success' : 'danger'">
+              {{ row.result === 'success' ? '成功' : '拒绝' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="reason" label="拒绝原因" min-width="180" show-overflow-tooltip />
+      </el-table>
+
+      <div class="pagination-wrap" v-if="callLogPagination.itemCount > 0">
+        <el-pagination
+          v-model:current-page="callLogPagination.page"
+          v-model:page-size="callLogPagination.pageSize"
+          :total="callLogPagination.itemCount"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="loadCallLogs"
+          @size-change="handleCallLogSizeChange"
+        />
+      </div>
+    </el-card>
+
     <!-- 创建 API Key 弹窗 -->
     <el-dialog v-model="showCreateModal" title="创建 API Key" width="900px">
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="100px">
@@ -317,6 +397,49 @@ const pagination = ref({
   showSizePicker: true,
   itemCount: 0
 })
+
+// ===== API Key 调用审计 =====
+const callLogLoading = ref(false)
+const callLogs = ref([])
+const callLogRange = ref([])
+const callLogFilters = ref({ key_id: '', result: '', client_ip: '', query: '' })
+const callLogPagination = ref({ page: 1, pageSize: 20, itemCount: 0 })
+
+async function loadCallLogs() {
+  callLogLoading.value = true
+  try {
+    const filters = { ...callLogFilters.value }
+    const [from, to] = callLogRange.value || []
+    if (from) filters.from = from
+    if (to) filters.to = to
+    const res = await ApiKeyApi.listCallLogs(callLogPagination.value.page, callLogPagination.value.pageSize, filters)
+    if (res.success) {
+      callLogs.value = res.data?.list || []
+      callLogPagination.value.itemCount = res.data?.pagination?.total || 0
+    }
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '加载调用审计失败'))
+  } finally {
+    callLogLoading.value = false
+  }
+}
+
+function handleCallLogSearch() {
+  callLogPagination.value.page = 1
+  loadCallLogs()
+}
+
+function handleCallLogSizeChange() {
+  callLogPagination.value.page = 1
+  loadCallLogs()
+}
+
+function resetCallLogFilters() {
+  callLogFilters.value = { key_id: '', result: '', client_ip: '', query: '' }
+  callLogRange.value = []
+  callLogPagination.value.page = 1
+  loadCallLogs()
+}
 
 // 可授予的接口权限目录（由后端 /admin/open-api/scopes 提供；
 // 加载失败时保持为空，不回退到前端内置清单——目录缺失即后端异常态）
@@ -639,6 +762,7 @@ onMounted(() => {
   loadConfig()
   loadScopeCatalog()
   loadApiKeys()
+  loadCallLogs()
   loadCurrentUser()
   updateTableSize()
   tableResizeObs = new ResizeObserver(updateTableSize)
@@ -658,6 +782,37 @@ onUnmounted(() => {
 .admin-openapi {
   .table-v2-wrap {
     height: 420px;
+  }
+
+  .audit-card {
+    margin-top: 16px;
+  }
+
+  .audit-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .audit-key-cell {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.4;
+  }
+
+  .audit-key-id {
+    font-family: @font-family-mono;
+    font-size: @font-size-xs;
+    color: @text-color-secondary;
+  }
+
+  .audit-method {
+    display: inline-block;
+    min-width: 48px;
+    margin-right: 6px;
+    font-family: @font-family-mono;
+    color: @text-color-secondary;
   }
 }
 

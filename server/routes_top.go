@@ -130,6 +130,9 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	openAPI.Use(openAPIGateMW)
 	openAPI.Use(openAPICommonMW...)
 	openAPI.Use(
+		// 审计中间件必须在鉴权闸门之前：这样鉴权/授权失败（401/403）也能落审计。
+		// 只有携带 API Key 凭证的请求才会产生记录，匿名/JWT 请求不产生噪音。
+		openapi.ApiKeyAuditMiddleware(),
 		openapi.AuthGateMiddleware(rt.authMiddleware, rt.rbacService),
 		openapi.CallStatMiddleware(rt.openAPICallStat),
 		middleware.ResponseWrapperMiddleware(),
@@ -177,6 +180,7 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	openapiDoc.Use(openAPIGateMW)
 	openapiDoc.Use(openAPICommonMW...)
 	openapiDoc.Use(
+		openapi.ApiKeyAuditMiddleware(),
 		openapi.LoginRequiredWhenForced(rt.authMiddleware, rt.rbacService),
 		openapi.CallStatMiddleware(rt.openAPICallStat),
 		middleware.ResponseWrapperMiddleware(),
@@ -207,7 +211,7 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	mcpGroup.Use(mcpGateMW)
 	// 身份与授权复用 Open API：IP 访问控制 / 频率限制 / auth_mode / API Key scope 全部一致。
 	mcpGroup.Use(openAPICommonMW...)
-	mcpGroup.Use(openapi.AuthGateMiddleware(rt.authMiddleware, rt.rbacService))
+	mcpGroup.Use(openapi.ApiKeyAuditMiddleware(), openapi.AuthGateMiddleware(rt.authMiddleware, rt.rbacService))
 	serveMCP := func(c *gin.Context) {
 		ctx := openapi.ContextWithCaller(c.Request.Context(), openapi.CallerFromGin(c))
 		ctx = mcpmcp.ContextWithBaseURL(ctx, requestBaseURL(c.Request))

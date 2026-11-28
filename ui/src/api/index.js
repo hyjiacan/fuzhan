@@ -1023,6 +1023,13 @@ export const ApiKeyApi = {
   // 可授予的 OpenAPI 接口权限目录（按 group 分组渲染）
   listScopes() {
     return request.get('/admin/open-api/scopes')
+  },
+
+  // API Key 调用审计明细；filters 支持 key_id/result/client_ip/method/query/user_id/from/to
+  listCallLogs(page = 1, pageSize = 20, filters = {}) {
+    return request.get('/admin/open-api/call-logs', {
+      params: { page, page_size: pageSize, ...snakeParams(filters) }
+    })
   }
 }
 

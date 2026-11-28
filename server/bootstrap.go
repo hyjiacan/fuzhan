@@ -92,7 +92,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	})
 
 	// 自动迁移数据库表（创建表结构，未发版前不做结构迁移）
-	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &appmeta.AppMeta{})
+	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &models.ApiKeyCallLog{}, &appmeta.AppMeta{})
 
 	// 存量告警消息迁移：把 alert_messages 一次性搬入统一消息表（幂等，迁移后旧表只保留不删作回滚兜底）
 	message.MigrateAlertMessages(db)
@@ -114,6 +114,8 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	models.CleanupOperationRecordIndexes(db)
 	// 为安全事件表创建索引
 	models.EnsureSecurityEventIndexes(db)
+	// 为 API Key 调用审计表创建索引
+	models.EnsureApiKeyCallLogIndexes(db)
 
 	// 回填公共文件下载次数（从下载记录统计，升级/启动时执行一次）
 	services.BackfillPublicDownloadCounts(db)
@@ -191,6 +193,10 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	// 初始化全局有界安全事件写入器（攻击场景事件可能成片爆发，走有界异步不阻塞被拒响应）
 	secRepo := repositories.NewSecurityEventRepository(db)
 	security.InitWriter(secRepo, eventWorkers, security.WriterBuffer)
+	// API Key 调用审计：每请求一条的高频流水，同样走有界异步写入（SQLite 单写者降为 1 个 worker）
+	apiKeyCallRepo := repositories.NewApiKeyCallRepository(db)
+	openapi.InitApiKeyAuditWriter(apiKeyCallRepo, eventWorkers, openapi.AuditBuffer)
+	apiKeyCallHandler := openapi.NewApiKeyCallHandler(apiKeyCallRepo)
 	// 注入共享/临时码/口令暴破锁定回调：命中的防护锁定写入安全事件（高危）
 	accessguard.SetFailHook(func(scope, ip string) {
 		// WebDAV 锁定源于 Basic Auth 失败，操作归一为 auth.login；其余 scope 为下载类
@@ -530,6 +536,8 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		openAPIIPAccessCfg:       openAPIIPAccessCfg,
 		openAPICallStat:          openAPICallStat,
 		openAPIStatsHandler:      openAPIStatsHandler,
+		apiKeyCallRepo:           apiKeyCallRepo,
+		apiKeyCallHandler:        apiKeyCallHandler,
 		idxSearch:                idxSearch,
 		storageAlertService:      storageAlertService,
 		messageService:           messageService,

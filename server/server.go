@@ -14,6 +14,7 @@ import (
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
+	"fuzhan/internal/openapi"
 	"fuzhan/internal/security"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
@@ -233,6 +234,7 @@ func (rt *runCtx) run() {
 			workerStart(wm, "storage-alert", func(ctx context.Context) { rt.storageAlertService.Run(ctx) })
 		}
 		workerStart(wm, "message-retention", rt.runMessageRetentionWorker)
+		workerStart(wm, "api-key-call-retention", rt.runApiKeyCallRetentionWorker)
 
 		// ===== 启动完成 =====
 		utils.Info("========================================")
@@ -265,6 +267,8 @@ func (rt *runCtx) run() {
 			security.StopDDoSDetector()
 			// 停止安全事件写入器，排空并写完全部排队安全事件
 			security.StopWriter()
+			// 停止 API Key 调用审计写入器，排空未落库的审计明细
+			openapi.StopApiKeyAuditWriter()
 			// 停止下载计数批量记录器，排空未落库的计数
 			services.StopDownloadCountRecorder()
 			// 停止 Webhook 派发器，排空已排队事件（幂等）
