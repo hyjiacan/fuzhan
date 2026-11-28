@@ -63,10 +63,76 @@
         <div style="display: flex; justify-content: space-between; align-items: center;">
           <span>API Key 调用审计</span>
           <el-space>
-            <el-button size="small" :loading="callLogLoading" @click="loadCallLogs">刷新</el-button>
+            <el-button size="small" :loading="callLogLoading" @click="refreshCallAudit">刷新</el-button>
           </el-space>
         </div>
       </template>
+
+      <div class="audit-summary">
+        <div class="audit-stat">
+          <span class="audit-stat-label">调用总量</span>
+          <span class="audit-stat-value">{{ callAgg.summary.total }}</span>
+        </div>
+        <div class="audit-stat">
+          <span class="audit-stat-label">成功</span>
+          <span class="audit-stat-value">{{ callAgg.summary.success }}</span>
+        </div>
+        <div class="audit-stat">
+          <span class="audit-stat-label">拒绝</span>
+          <span class="audit-stat-value audit-stat-danger">{{ callAgg.summary.denied }}</span>
+        </div>
+        <div class="audit-stat">
+          <span class="audit-stat-label">平均耗时</span>
+          <span class="audit-stat-value">{{ callAgg.summary.avg_ms.toFixed(1) }} ms</span>
+        </div>
+        <div class="audit-stat">
+          <span class="audit-stat-label">涉及 Key</span>
+          <span class="audit-stat-value">{{ callAgg.summary.key_count }}</span>
+        </div>
+        <div class="audit-stat-actions">
+          <el-radio-group v-model="callAggGranularity" size="small" @change="loadCallAggregate">
+            <el-radio-button label="hour">按小时</el-radio-button>
+            <el-radio-button label="day">按天</el-radio-button>
+          </el-radio-group>
+        </div>
+      </div>
+
+      <div class="audit-series" v-if="callAgg.series.length">
+        <div
+          v-for="p in callAgg.series"
+          :key="p.label"
+          class="audit-series-bar"
+          :title="`${p.label}　调用 ${p.total}　拒绝 ${p.denied}`"
+        >
+          <span class="audit-series-fill" :style="{ height: seriesHeight(p) }"></span>
+        </div>
+      </div>
+
+      <div class="audit-by-key" v-if="callAgg.by_key.length">
+        <div class="audit-by-key-title">按 Key 调用排行</div>
+        <el-table :data="callAgg.by_key" size="small" style="width: 100%;">
+          <el-table-column label="Key" min-width="180">
+            <template #default="{ row }">
+              <div class="audit-key-cell">
+                <span>{{ row.key_name || '-' }}</span>
+                <span class="audit-key-id">{{ row.key_id }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="total" label="调用量" width="110" />
+          <el-table-column label="拒绝" width="110">
+            <template #default="{ row }">
+              <span :class="{ 'audit-stat-danger': row.denied > 0 }">{{ row.denied }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="拒绝率" width="110">
+            <template #default="{ row }">{{ row.total ? ((row.denied / row.total) * 100).toFixed(1) + '%' : '-' }}</template>
+          </el-table-column>
+          <el-table-column label="平均耗时" width="120">
+            <template #default="{ row }">{{ row.avg_ms.toFixed(1) }} ms</template>
+          </el-table-column>
+        </el-table>
+      </div>
 
       <div class="audit-filters">
         <el-select v-model="callLogFilters.key_id" placeholder="全部 Key" clearable style="width: 200px;">
@@ -424,9 +490,49 @@ async function loadCallLogs() {
   }
 }
 
+// 聚合统计：按 Key 维度 + 时间序列（由后端 SQL 下推聚合，前端仅展示）
+const callAggGranularity = ref('hour')
+const callAgg = ref({
+  summary: { total: 0, success: 0, denied: 0, avg_ms: 0, key_count: 0 },
+  by_key: [],
+  series: []
+})
+
+async function loadCallAggregate() {
+  try {
+    const filters = { ...callLogFilters.value }
+    const [from, to] = callLogRange.value || []
+    if (from) filters.from = from
+    if (to) filters.to = to
+    const res = await ApiKeyApi.aggregateCallLogs(callAggGranularity.value, filters)
+    if (res.success) {
+      const d = res.data || {}
+      callAgg.value = {
+        summary: d.summary || { total: 0, success: 0, denied: 0, avg_ms: 0, key_count: 0 },
+        by_key: d.by_key || [],
+        series: d.series || []
+      }
+    }
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '加载调用聚合失败'))
+  }
+}
+
+// 柱状高度按当前序列最大值归一，保证最小可见高度
+function seriesHeight(p) {
+  const max = Math.max(1, ...callAgg.value.series.map((s) => s.total))
+  return Math.max(2, Math.round((p.total / max) * 100)) + '%'
+}
+
 function handleCallLogSearch() {
   callLogPagination.value.page = 1
+  refreshCallAudit()
+}
+
+// 明细与聚合共用同一套过滤条件，刷新时一起拉取，避免两块数据口径不一致
+function refreshCallAudit() {
   loadCallLogs()
+  loadCallAggregate()
 }
 
 function handleCallLogSizeChange() {
@@ -438,7 +544,7 @@ function resetCallLogFilters() {
   callLogFilters.value = { key_id: '', result: '', client_ip: '', query: '' }
   callLogRange.value = []
   callLogPagination.value.page = 1
-  loadCallLogs()
+  refreshCallAudit()
 }
 
 // 可授予的接口权限目录（由后端 /admin/open-api/scopes 提供；
@@ -763,6 +869,7 @@ onMounted(() => {
   loadScopeCatalog()
   loadApiKeys()
   loadCallLogs()
+  loadCallAggregate()
   loadCurrentUser()
   updateTableSize()
   tableResizeObs = new ResizeObserver(updateTableSize)
@@ -786,6 +893,78 @@ onUnmounted(() => {
 
   .audit-card {
     margin-top: 16px;
+  }
+
+  .audit-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px;
+    padding: 4px 0 12px;
+  }
+
+  .audit-stat {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.4;
+  }
+
+  .audit-stat-label {
+    font-size: @font-size-xs;
+    color: @text-color-secondary;
+  }
+
+  .audit-stat-value {
+    font-size: 20px;
+    font-weight: 600;
+    color: @text-color;
+  }
+
+  .audit-stat-danger {
+    color: @error-color;
+  }
+
+  .audit-stat-actions {
+    margin-left: auto;
+  }
+
+  .audit-series {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 96px;
+    padding: 8px 0 0;
+    margin-bottom: 12px;
+    border-bottom: 1px solid @border-color-light;
+    overflow: hidden;
+  }
+
+  .audit-series-bar {
+    flex: 1 1 0;
+    display: flex;
+    align-items: flex-end;
+    min-width: 2px;
+    height: 100%;
+  }
+
+  .audit-series-fill {
+    display: block;
+    width: 100%;
+    background: @primary-color;
+    border-radius: 2px 2px 0 0;
+    opacity: 0.75;
+    transition: height 0.2s ease;
+  }
+
+  .audit-by-key {
+    margin-bottom: 16px;
+  }
+
+  .audit-by-key-title {
+    margin-bottom: 8px;
+    font-size: @font-size-sm;
+    font-weight: 600;
+    color: @text-color;
   }
 
   .audit-filters {

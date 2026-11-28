@@ -1030,6 +1030,13 @@ export const ApiKeyApi = {
     return request.get('/admin/open-api/call-logs', {
       params: { page, page_size: pageSize, ...snakeParams(filters) }
     })
+  },
+
+  // API Key 调用聚合；granularity 为 hour|day，filters 同上
+  aggregateCallLogs(granularity = 'hour', filters = {}, topN = 20) {
+    return request.get('/admin/open-api/call-logs/aggregate', {
+      params: { granularity, top_n: topN, ...snakeParams(filters) }
+    })
   }
 }
 

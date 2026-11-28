@@ -431,6 +431,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 - `/admin/index`：`GET /records`、`GET /stats`、`POST /check`、`DELETE /records/:id`、`GET /duplicates`、`POST /duplicates/:id/keep`、`PUT /records/:id/notes`、`GET|POST /dependencies`、`GET /records/:id/dependencies`、`DELETE /dependencies/:id`
 - `GET /admin/open-api/stats`、`GET /admin/open-api/scopes`
 - `GET /admin/open-api/call-logs`：API Key 调用审计分页查询，参数 `page`/`page_size`/`key_id`/`user_id`/`result`(`success|denied`)/`client_ip`/`method`/`query`(path/reason/key_name 关键字)/`from`/`to`（Unix 毫秒或 `2006-01-02 15:04:05`，UTC），返回 `data.list` + `data.pagination{page,page_size,total}`
+- `GET /admin/open-api/call-logs/aggregate`：API Key 调用审计聚合（过滤参数同上 + `granularity`(`hour|day`，默认 `hour`) + `top_n`(默认 20，上限 100)），返回 `data.granularity` / `data.summary{total,success,denied,avg_ms,key_count}` / `data.by_key[]{key_id,key_name,total,denied,avg_ms}` / `data.series[]{label,total,denied}`（`label` 为 UTC 的 `YYYY-MM-DDTHH:00:00` 或 `YYYY-MM-DD`，最多 720 点，时间正序）。聚合全部下推到 SQL（`repositories.ApiKeyCallRepository.Aggregate`），不把明细读入内存。
 - `GET /admin/logs/files`、`GET /admin/logs/tail`、`GET /admin/logs/stream`
 - `/admin/resource`：`GET /snapshot`、`GET /history`、`GET /stream`
   - `/snapshot` 返回完整数据（`hardware` 必带、`serverRecent`/`programRecent` 为内存缓冲全量，约 720 点），供首屏与轮询兜底；
