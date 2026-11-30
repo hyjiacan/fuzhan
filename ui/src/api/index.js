@@ -322,8 +322,10 @@ export const FileApi = {
     return request.get(fileUrl('/files/list', path), config)
   },
 
-  recent(page = 1, pageSize = 20, action = 'upload') {
-    return request.get('/files/recent', { params: { page, page_size: pageSize, action } })
+  recent(page = 1, pageSize = 20, action = 'upload', channel = '') {
+    const params = { page, page_size: pageSize, action }
+    if (channel) params.channel = channel
+    return request.get('/files/recent', { params })
   },
 
   recentCarousel() {

@@ -71,6 +71,7 @@ func (sh *SearchHandlers) searchFiles(c *gin.Context, record bool) {
 			Action:      "search",
 			SearchQuery: query,
 			ClientIP:    utils.GetRealIP(c.Request),
+			Channel:     models.ChannelWeb,
 			CreatedAt:   utils.Now(),
 		})
 	}

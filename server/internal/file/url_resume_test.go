@@ -38,7 +38,7 @@ func (noopAudit) ListByUserIDOrIP(_, _ string, _ repositories.RecordFilter, _, _
 }
 func (noopAudit) ListRecent(_ string, _ int) ([]models.OperationRecord, error)    { return nil, nil }
 func (noopAudit) ListRecentAll(_ int, _ string) ([]models.OperationRecord, error) { return nil, nil }
-func (noopAudit) ListRecentAllPaginated(_, _ int, _ string) ([]models.OperationRecord, int64, error) {
+func (noopAudit) ListRecentAllPaginated(_, _ int, _, _ string) ([]models.OperationRecord, int64, error) {
 	return nil, 0, nil
 }
 func (noopAudit) ResolvePublicFileID(_, _ string) (uint, error) { return 0, nil }

@@ -6,6 +6,20 @@
         <p class="description">查看公开文件的操作记录</p>
       </div>
       <div class="header-right">
+        <el-select
+          v-model="channelFilter"
+          placeholder="全部来源"
+          clearable
+          size="small"
+          style="width: 130px; margin-right: 8px;"
+          @change="handleChannelChange"
+        >
+          <el-option label="Web" value="web" />
+          <el-option label="FTP" value="ftp" />
+          <el-option label="WebDAV" value="webdav" />
+          <el-option label="Open API" value="openapi" />
+          <el-option label="未知来源" value="unknown" />
+        </el-select>
         <el-button
           type="warning"
           size="small"
@@ -192,6 +206,8 @@ const router = useRouter()
 const activeTab = ref('upload')
 const loading = ref(false)
 const pageSize = 20
+// 操作来源筛选（空表示全部）
+const channelFilter = ref('')
 
 // 上传
 const uploadRecords = ref([])
@@ -297,6 +313,31 @@ const formatTypeText = (text) => h('div', { class: 'file-name-cell', title: text
   h('span', { class: 'file-link' }, text || '-')
 ])
 
+// 操作来源渠道展示：历史存量记录 channel 为空，显示为「-」
+const CHANNEL_META = {
+  web: { label: 'Web', type: 'primary' },
+  ftp: { label: 'FTP', type: 'warning' },
+  webdav: { label: 'WebDAV', type: 'success' },
+  openapi: { label: 'Open API', type: 'danger' }
+}
+
+const renderChannelCell = (row) => {
+  const meta = CHANNEL_META[row.channel]
+  if (!meta) {
+    return h('span', { style: 'color:var(--el-text-color-placeholder);' }, '-')
+  }
+  return h(ElTag, { type: meta.type, size: 'small', effect: 'plain' }, { default: () => meta.label })
+}
+
+// 各表格列对象独立创建，避免多表格共享同一列对象引用
+const channelColumn = () => ({
+  title: '来源',
+  key: 'channel',
+  dataKey: 'channel',
+  width: 100,
+  cellRenderer: ({ rowData: row }) => renderChannelCell(row)
+})
+
 // 依据文件名末位扩展名取文件类型图标类名
 const getFileIconClass = (fullPath) => {
   const name = fullPath.split('/').filter(Boolean).pop() || ''
@@ -373,6 +414,7 @@ const uploadColumns = [
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
   { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  channelColumn(),
   { title: '上传时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => renderRecentTime(row.created_at)
   },
@@ -385,6 +427,7 @@ const downloadColumns = [
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
   { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  channelColumn(),
   { title: '下载时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
   },
@@ -399,6 +442,7 @@ const downloadColumns = [
 const searchColumns = [
   { title: '搜索关键词', key: 'search_query', minWidth: 200, flexGrow: 1, cellRenderer: ({ rowData: row }) => formatTypeText(row.search_query) },
   { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  channelColumn(),
   { title: '搜索时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
   },
@@ -411,6 +455,7 @@ const previewColumns = [
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
   { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  channelColumn(),
   { title: '预览时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
   },
@@ -423,6 +468,7 @@ const deleteColumns = [
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
   { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  channelColumn(),
   { title: '删除时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
   },
@@ -441,7 +487,7 @@ const loadRecords = async (action) => {
     else if (action === 'delete') page = deletePage.value
     else page = searchPage.value
 
-    const res = await FileApi.recent(page, pageSize, action)
+    const res = await FileApi.recent(page, pageSize, action, channelFilter.value)
     if (res.success) {
       const records = res.data.records || []
       const total = res.data.total || 0
@@ -476,6 +522,20 @@ const loadRecords = async (action) => {
 const handleTabChange = (tab) => {
   activeTab.value = tab
   loadRecords(tab)
+}
+
+// 切换操作来源筛选：重置当前 tab 分页后重新加载
+const handleChannelChange = () => {
+  const pageRefs = {
+    upload: uploadPage,
+    download: downloadPage,
+    search: searchPage,
+    preview: previewPage,
+    delete: deletePage
+  }
+  const pageRef = pageRefs[activeTab.value]
+  if (pageRef) pageRef.value = 1
+  loadRecords(activeTab.value)
 }
 
 // ============ 单条删除 ============

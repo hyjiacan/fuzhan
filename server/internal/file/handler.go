@@ -658,6 +658,7 @@ func (fh *FileHandlers) recordPublicDelete(c *gin.Context, rootName, relPath str
 		UserID:     ip,
 		SourceType: models.SourceTypePublic,
 		UploadType: models.TargetTypeRegular,
+		Channel:    models.ChannelWeb,
 	}
 	if services.SubmitDeleteRecord(rec) {
 		return

@@ -93,6 +93,7 @@ func (f *PublicFinalizer) Complete(session *models.UploadSession, targetPath str
 		ClientIP:    session.ClientIP,
 		UserID:      session.UserID,
 		UploadType:  session.TargetType,
+		Channel:     models.ChannelWeb,
 		UploadTime:  utils.Now(),
 		Overwritten: session.Overwritten,
 	}

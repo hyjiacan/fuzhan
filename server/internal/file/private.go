@@ -184,6 +184,7 @@ func (h *PrivateStorageHandlers) Delete(c *gin.Context) {
 		SourceType: models.SourceTypePrivate,
 		SourceID:   rec.ID,
 		UploadType: models.TargetTypePrivate,
+		Channel:    models.ChannelWeb,
 	}
 	if !services.SubmitDeleteRecord(op) {
 		if err := db.Create(op).Error; err != nil {
@@ -305,6 +306,7 @@ func recordShareDownload(ip, fileName, fullPath string, fileSize int64, status, 
 		SourceType: models.SourceTypePrivate,
 		SourceID:   sourceID,
 		UploadType: models.TargetTypePrivate,
+		Channel:    models.ChannelWeb,
 		UploadTime: utils.Now(),
 		CreatedAt:  utils.Now(),
 	}

@@ -203,6 +203,7 @@ func (ds *DownloadService) recordDownloadFailure(fileName, subPath, rootName, fu
 		Status:     models.RecordStatusFailed,
 		FailReason: truncate(reason, 255),
 		SourceType: models.SourceTypePublic,
+		Channel:    models.ChannelWeb,
 	}
 	recordDownload(ds.recordRepo, rec)
 }
@@ -316,6 +317,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 			ClientIP:   ip,
 			CreatedAt:  utils.Now(),
 			SourceType: models.SourceTypePublic,
+			Channel:    models.ChannelWeb,
 		}
 		if isPreview {
 			rec.Action = "preview"
@@ -475,6 +477,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 			ClientIP:   ip,
 			CreatedAt:  utils.Now(),
 			SourceType: models.SourceTypePublic,
+			Channel:    models.ChannelWeb,
 		}
 		if isPreview {
 			rec.Action = "preview"

@@ -46,7 +46,7 @@ func TestListRecentAllPaginated_Dedup(t *testing.T) {
 	}
 
 	// 上传：应去重为 3 条不同文件
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestListRecentAllPaginated_Dedup(t *testing.T) {
 	}
 
 	// 跨页验证：pageSize=2 时第2页补位仍为去重后的文件
-	got2, total2, err := repo.ListRecentAllPaginated(2, 2, "upload")
+	got2, total2, err := repo.ListRecentAllPaginated(2, 2, "upload", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestListRecentAllPaginated_Dedup(t *testing.T) {
 	}
 
 	// 下载：仅 1 条，不被上传记录干扰
-	gotDl, totalDl, err := repo.ListRecentAllPaginated(1, 10, "download")
+	gotDl, totalDl, err := repo.ListRecentAllPaginated(1, 10, "download", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestListRecentAllPaginated_DeletedFileExcluded(t *testing.T) {
 		}
 	}
 
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestListRecentAllPaginated_DeleteRecords(t *testing.T) {
 		}
 	}
 
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "delete")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "delete", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestListRecentAllPaginated_DedupByFileID(t *testing.T) {
 		}
 	}
 
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "upload", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}

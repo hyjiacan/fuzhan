@@ -289,6 +289,7 @@ func recordTempDownload(ip, code, fileName, fullPath string, fileSize int64, sou
 		SourceType: models.SourceTypeTemp,
 		SourceID:   sourceID,
 		UploadType: models.TargetTypeTemp,
+		Channel:    models.ChannelWeb,
 		UploadTime: utils.Now(),
 		CreatedAt:  utils.Now(),
 	}
@@ -340,6 +341,7 @@ func (h *Handler) DeleteHandler(c *gin.Context) {
 			SourceType: models.SourceTypeTemp,
 			SourceID:   tempFile.ID,
 			UploadType: models.TargetTypeTemp,
+			Channel:    models.ChannelWeb,
 		}
 		if !services.SubmitDeleteRecord(op) {
 			if db := configPkg.GetDB(); db != nil {

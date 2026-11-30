@@ -223,6 +223,8 @@ LoginLog, Message, IdentityConflict, ApiKeyCallLog, AppMeta
 
 DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk, OperationRecord, User, TempFile, URLDownloadTask, FileRecord×3, FileDependency, ApiKey, OAuthClient, AuthRecord, IdentityConflict, ResourceMetric`。
 
+`OperationRecord.Channel`（`web`/`ftp`/`webdav`/`openapi`）标识操作经由哪种接入方式产生：该列不设 DB 默认值（AutoMigrate 加列会把存量行回填成默认值，导致历史 FTP 记录被误标为 web），所有写入点显式赋值（Web 侧见 `file/handler.go`、`file/private.go`、`file/search.go`、`file/url_download.go`、`temp/handler.go`、`services/upload_finalizer.go`、`services/download_service.go`；FTP 见 `router.go` 的 `SetRecordFunc`；WebDAV 见 `access/webdav/recording.go`；Open API 见 `openapi/handler.go`）。历史存量记录为空。该列不建索引（基数极低无选择性，避免热表写放大），`GET /files/recent` 支持 `channel` 参数按渠道过滤（`unknown` 筛选存量空值）。
+
 `ApiKey` 额外包含 `AllowedPaths`（换行分隔的 `/rootName[/sub]` 前缀，空或 `*` 表示所有路径），用于 Open API 公开目录操作的路径授权；校验通过后写入上下文 `auth.ContextAllowedPaths`。
 
 `ApiKey.AllowedIPs`（换行分隔的 IP / CIDR 白名单，裸 IPv4 规范化为 `/32`、IPv6 为 `/128`，空或 `*` 表示不限制来源）为来源 IP 绑定：`ValidateApiKey(rawKey, clientIP)` 在命中缓存与查库两个分支都会调用 `models.AllowsIP`，来源不匹配或无法解析来源 IP 时一律拒绝（fail-closed）。`utils.GetRealIP` 决定来源 IP（仅 `security.trust_proxy` 开启时才信任 `X-Forwarded-For`/`X-Real-IP`）。

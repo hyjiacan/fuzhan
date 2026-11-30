@@ -49,6 +49,7 @@ func (rt *runCtx) newRouter() (*gin.Engine, *ftp.FTPHandler) {
 			ClientIP:   clientIP,
 			UserID:     userUUID,
 			Action:     action,
+			Channel:    models.ChannelFTP,
 			UploadTime: utils.Now(),
 		}
 		if !services.SubmitRecord(rec) {

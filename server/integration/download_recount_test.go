@@ -268,7 +268,7 @@ func TestListDownloadRecords_IncludesHashDownload(t *testing.T) {
 		}
 	}
 
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "download")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "download", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}

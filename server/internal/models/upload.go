@@ -87,6 +87,13 @@ const (
 	SourceTypePublic  = "public"
 	SourceTypePrivate = "private"
 	SourceTypeTemp    = "temp"
+
+	// Channel 操作来源渠道（operation_records.channel），区分「通过哪种接入方式」产生该操作。
+	// 不设数据库默认值（见 OperationRecord.Channel 注释），各写入点显式赋值。
+	ChannelWeb     = "web"     // Web 页面与 /api/v1/web HTTP 接口
+	ChannelFTP     = "ftp"     // FTP 服务
+	ChannelWebDAV  = "webdav"  // WebDAV 服务
+	ChannelOpenAPI = "openapi" // Open API（/api/v1/open）
 )
 
 // OperationRecord 操作记录
@@ -104,6 +111,11 @@ type OperationRecord struct {
 	FailReason string `gorm:"size:255" json:"fail_reason"`
 	// SourceType 下载来源类型（public/private/temp），用于行为分析跨来源聚合
 	SourceType string `gorm:"size:16;default:public" json:"source_type"`
+	// Channel 操作来源渠道（web/ftp/webdav/openapi），标识该操作经由哪种接入方式产生。
+	// 不设数据库默认值：AutoMigrate 加列时会把存量行回填成默认值，导致历史 FTP 记录被误标为 web；
+	// 因此各写入点显式赋值，历史存量保持为空（前端显示「-」）。
+	// 为控制写放大不建索引（基数极低，对查询无选择性）。
+	Channel string `gorm:"size:16" json:"channel"`
 	// SourceID 来源文件记录ID（对应 file_records_public/private/temp 主键），0 表示未能关联
 	SourceID uint `gorm:"default:0" json:"source_id"`
 	// FileRecordID 关联的公共文件索引记录 ID，用于移动/重命名后身份关联

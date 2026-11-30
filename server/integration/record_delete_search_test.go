@@ -27,7 +27,7 @@ func TestListRecentAllPaginated_SearchDedup(t *testing.T) {
 		}
 	}
 
-	got, total, err := repo.ListRecentAllPaginated(1, 10, "search")
+	got, total, err := repo.ListRecentAllPaginated(1, 10, "search", "")
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}

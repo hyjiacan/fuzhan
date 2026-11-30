@@ -821,6 +821,7 @@ func (h *UploadSessionHandler) finalizeURLDownload(taskID string, filename strin
 		ClientIP:   clientIP,
 		UserID:     clientIP,
 		UploadType: sessionTargetType,
+		Channel:    models.ChannelWeb,
 		UploadTime: utils.Now(),
 	}
 	if err := h.recordRepo.Create(record); err != nil {

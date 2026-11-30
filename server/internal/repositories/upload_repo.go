@@ -423,7 +423,7 @@ func (r *RecordRepository) ListRecentAll(limit int, action string) ([]models.Ope
 // 去重维度：已建立身份关联的记录（file_record_id > 0）按 file_id 分组，仅保留最后一次写入的记录，
 // 即使移动/重命名后历史快照路径不同也不会重复；未关联的记录（历史数据/临时等）回退到
 // 根目录+路径+文件名分组；search 记录按关键词分组。去重在 SQL 层完成，避免分页重复。
-func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action string) ([]models.OperationRecord, int64, error) {
+func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action, channel string) ([]models.OperationRecord, int64, error) {
 	offset := (page - 1) * pageSize
 
 	// 分组键：search 记录不关联文件身份，按关键词去重（相同关键词只保留最新一次）；
@@ -443,6 +443,14 @@ func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action str
 	applyFilters := func(q *gorm.DB) *gorm.DB {
 		if action != "" {
 			q = q.Where("action IN ?", ExpandRecordActions(action))
+		}
+		if channel != "" {
+			// 来源渠道筛选：历史存量记录 channel 为空（未回填），按「未知来源」单独筛选
+			if channel == "unknown" {
+				q = q.Where("(channel = '' OR channel IS NULL)")
+			} else {
+				q = q.Where("channel = ?", channel)
+			}
 		}
 		if action == "delete" {
 			// 管理端「最近删除」仅展示公共来源，私有/临时删除记录归个人操作记录页

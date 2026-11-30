@@ -613,6 +613,7 @@ func (h *Handler) DownloadFile(c *gin.Context) {
 		FileRecordID: record.ID,
 		SourceID:     record.ID,
 		SourceType:   models.SourceTypePublic,
+		Channel:      models.ChannelOpenAPI,
 		UploadTime:   utils.Now(),
 		CreatedAt:    utils.Now(),
 	}
@@ -1267,6 +1268,7 @@ func (h *Handler) UploadFile(c *gin.Context) {
 		ClientIP:    clientIP,
 		UserID:      h.callerUserUUID(c),
 		UploadType:  models.TargetTypeRegular,
+		Channel:     models.ChannelOpenAPI,
 		Overwritten: existing,
 		UploadTime:  utils.Now(),
 		CreatedAt:   utils.Now(),

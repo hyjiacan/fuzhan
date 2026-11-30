@@ -29,6 +29,22 @@ func isValidAction(action string) bool {
 	return validActions[action]
 }
 
+// 合法的操作来源渠道（unknown 用于筛选历史未回填渠道的存量记录）
+var validChannels = map[string]bool{
+	models.ChannelWeb:     true,
+	models.ChannelFTP:     true,
+	models.ChannelWebDAV:  true,
+	models.ChannelOpenAPI: true,
+	"unknown":             true,
+}
+
+func isValidChannel(channel string) bool {
+	if channel == "" {
+		return true
+	}
+	return validChannels[channel]
+}
+
 // RecentHandler 最近上传处理器
 type RecentHandler struct {
 	recordRepo repositories.AuditStore
@@ -46,6 +62,7 @@ func (h *RecentHandler) GetRecent(c *gin.Context) {
 	pageStr := c.DefaultQuery("page", "1")
 	pageSizeStr := c.DefaultQuery("page_size", "20")
 	action := c.Query("action")
+	channel := c.Query("channel")
 
 	// action 参数必填
 	if action == "" {
@@ -55,6 +72,11 @@ func (h *RecentHandler) GetRecent(c *gin.Context) {
 
 	if !isValidAction(action) {
 		utils.HandleErrorCompat(c, http.StatusBadRequest, "非法的action参数，有效值: upload, download, search, preview, delete", nil)
+		return
+	}
+
+	if !isValidChannel(channel) {
+		utils.HandleErrorCompat(c, http.StatusBadRequest, "非法的channel参数，有效值: web, ftp, webdav, openapi, unknown", nil)
 		return
 	}
 
@@ -68,7 +90,7 @@ func (h *RecentHandler) GetRecent(c *gin.Context) {
 		pageSize = 20
 	}
 
-	records, total, err := h.recordRepo.ListRecentAllPaginated(page, pageSize, action)
+	records, total, err := h.recordRepo.ListRecentAllPaginated(page, pageSize, action, channel)
 	if err != nil {
 		utils.HandleErrorCompat(c, http.StatusInternalServerError, "查询失败: "+err.Error(), nil)
 		return

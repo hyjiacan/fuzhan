@@ -53,6 +53,7 @@ func (fs *RecordingFileSystem) Mkdir(ctx context.Context, name string, perm os.F
 		FullPath:   "/" + rootName + filePath,
 		RootName:   rootName,
 		UploadType: targetType,
+		Channel:    models.ChannelWebDAV,
 		UploadTime: now,
 		CreatedAt:  now,
 		ClientIP:   getClientIP(ctx),
@@ -96,6 +97,7 @@ func (fs *RecordingFileSystem) OpenFile(ctx context.Context, name string, flag i
 		ClientIP:    getClientIP(ctx),
 		UserID:      getUserUUID(ctx),
 		UploadType:  targetType,
+		Channel:     models.ChannelWebDAV,
 		Overwritten: overwritten && action == "upload",
 	}
 
@@ -134,6 +136,7 @@ func (fs *RecordingFileSystem) RemoveAll(ctx context.Context, name string) error
 		RootName:   rootName,
 		UploadType: targetType,
 		SourceType: sourceType,
+		Channel:    models.ChannelWebDAV,
 		UploadTime: now,
 		CreatedAt:  now,
 		ClientIP:   getClientIP(ctx),
