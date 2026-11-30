@@ -1012,6 +1012,11 @@ export const ApiKeyApi = {
     return request.post('/admin/api-keys', data, { skipSuccessToast: true })
   },
 
+  // 编辑 Key 属性（仅传需要修改的字段；修改对新请求立即生效）
+  update(id, data) {
+    return request.put(`/admin/api-keys/${id}`, data, { skipSuccessToast: true })
+  },
+
   updateStatus(id, status) {
     return request.put(`/admin/api-keys/${id}/status`, { status }, { skipSuccessToast: true })
   },

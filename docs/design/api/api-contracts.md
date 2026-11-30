@@ -561,6 +561,9 @@ GET /api/v1/web/monitor/storage
 |----------|------|---------|----------|
 | GET | `/api/v1/web/api-keys` | `auth.APIKeyHandler.List` | 列出 API Keys |
 | POST | `/api/v1/web/api-keys` | `auth.APIKeyHandler.Create` | 创建 API Key |
+| GET | `/api/v1/web/api-keys/:id` | `auth.APIKeyHandler.Get` | 查询 API Key 详情 |
+| PUT | `/api/v1/web/api-keys/:id` | `auth.APIKeyHandler.Update` | 编辑 API Key 属性（立即生效） |
+| PUT | `/api/v1/web/api-keys/:id/status` | `auth.APIKeyHandler.UpdateStatus` | 启用/禁用 API Key |
 | DELETE | `/api/v1/web/api-keys/:id` | `auth.APIKeyHandler.Delete` | 删除 API Key |
 
 ### 创建 API Key

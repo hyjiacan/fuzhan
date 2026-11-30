@@ -19,6 +19,12 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(&models.ApiKey{}, &models.User{}); err != nil {
 		t.Fatalf("自动迁移失败: %v", err)
 	}
+	// :memory: 每个连接一个独立库；限制为单连接，避免异步写库 goroutine 打开新连接后表不存在
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("获取数据库连接失败: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
 	// 创建测试用户
 	db.Create(&models.User{
 		Username:     "admin",
@@ -321,6 +327,124 @@ func TestGetApiKey_NotFound(t *testing.T) {
 	_, err := svc.GetApiKey(99999)
 	if err == nil {
 		t.Fatal("期望不存在的 Key 查询失败")
+	}
+}
+
+func TestUpdateApiKey(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, _ := svc.CreateApiKey(CreateApiKeyRequest{
+		Name:   "Before",
+		UserID: 1,
+		Scopes: "open_api:reader",
+	})
+
+	name := "After"
+	scopes := "open_api:reader,open_api:writer"
+	paths := "/docs"
+	ips := "10.0.0.0/8"
+	key, err := svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{
+		Name:         &name,
+		Scopes:       &scopes,
+		AllowedPaths: &paths,
+		AllowedIPs:   &ips,
+	})
+	if err != nil {
+		t.Fatalf("编辑 API Key 失败: %v", err)
+	}
+	if key.Name != name || key.Scopes != scopes {
+		t.Errorf("编辑结果不匹配: name=%s scopes=%s", key.Name, key.Scopes)
+	}
+	if key.AllowedPaths != "/docs" {
+		t.Errorf("允许路径不匹配: %q", key.AllowedPaths)
+	}
+	if key.AllowedIPs != "10.0.0.0/8" {
+		t.Errorf("允许来源 IP 不匹配: %q", key.AllowedIPs)
+	}
+}
+
+func TestUpdateApiKey_InvalidValues(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, _ := svc.CreateApiKey(CreateApiKeyRequest{Name: "Keep", UserID: 1, Scopes: "open_api:reader"})
+
+	badScope := "open_api:admin"
+	if _, err := svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{Scopes: &badScope}); err == nil {
+		t.Error("不应允许授予 admin scope")
+	}
+
+	badIP := "10.0.0.999"
+	if _, err := svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{AllowedIPs: &badIP}); !errors.Is(err, ErrInvalidAllowedIPs) {
+		t.Errorf("期望 ErrInvalidAllowedIPs，实际 %v", err)
+	}
+
+	badPath := "../etc"
+	if _, err := svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{AllowedPaths: &badPath}); !errors.Is(err, ErrInvalidAllowedPaths) {
+		t.Errorf("期望 ErrInvalidAllowedPaths，实际 %v", err)
+	}
+}
+
+// 编辑后必须对新请求立即生效：命中缓存也不能沿用旧权限/旧来源限制。
+func TestUpdateApiKey_TakesEffectImmediately(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, _ := svc.CreateApiKey(CreateApiKeyRequest{Name: "Cache", UserID: 1, Scopes: "open_api:reader"})
+
+	// 先用一次校验把旧结果写入缓存
+	if _, err := svc.ValidateApiKey(resp.RawKey, "1.2.3.4"); err != nil {
+		t.Fatalf("首次校验应通过: %v", err)
+	}
+
+	// 限定来源 IP 后，未命中白名单的来源应立即被拒绝
+	ips := "10.0.0.0/8"
+	if _, err := svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{AllowedIPs: &ips}); err != nil {
+		t.Fatalf("编辑 API Key 失败: %v", err)
+	}
+	if _, err := svc.ValidateApiKey(resp.RawKey, "1.2.3.4"); err == nil {
+		t.Error("编辑后缓存应立即失效，旧来源应被拒绝")
+	}
+
+	// 权限下调后应立即生效
+	scopes := "open_api:reader"
+	_, _ = svc.UpdateApiKey(resp.ApiKey.ID, UpdateApiKeyRequest{Scopes: &scopes})
+	identity, err := svc.ValidateApiKey(resp.RawKey, "10.1.2.3")
+	if err != nil {
+		t.Fatalf("白名单内来源应通过: %v", err)
+	}
+	if identity.Scopes != "open_api:reader" {
+		t.Errorf("权限未立即更新: %s", identity.Scopes)
+	}
+}
+
+// 禁用/删除同样需要立即生效，不能残留已放行的缓存。
+func TestDisableAndDelete_TakeEffectImmediately(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewApiKeyService(db)
+
+	resp, _ := svc.CreateApiKey(CreateApiKeyRequest{Name: "Toggle", UserID: 1, Scopes: "open_api:reader"})
+	if _, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1"); err != nil {
+		t.Fatalf("首次校验应通过: %v", err)
+	}
+	if err := svc.UpdateApiKeyStatus(resp.ApiKey.ID, "disabled"); err != nil {
+		t.Fatalf("禁用失败: %v", err)
+	}
+	if _, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1"); err == nil {
+		t.Error("禁用后应立即拒绝（缓存需失效）")
+	}
+	if err := svc.UpdateApiKeyStatus(resp.ApiKey.ID, "active"); err != nil {
+		t.Fatalf("启用失败: %v", err)
+	}
+	if _, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1"); err != nil {
+		t.Fatalf("启用后应可再次通过: %v", err)
+	}
+	if err := svc.DeleteApiKey(resp.ApiKey.ID); err != nil {
+		t.Fatalf("删除失败: %v", err)
+	}
+	if _, err := svc.ValidateApiKey(resp.RawKey, "127.0.0.1"); err == nil {
+		t.Error("删除后应立即拒绝（缓存需失效）")
 	}
 }
 

@@ -79,6 +79,30 @@ func (h *ApiKeyHandler) GetApiKey(c *gin.Context) {
 	response.HandleSuccess(c, http.StatusOK, "", key)
 }
 
+// UpdateApiKey 编辑 API Key 属性
+// PUT /api/v1/web/admin/api-keys/:id
+func (h *ApiKeyHandler) UpdateApiKey(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		response.HandleBadRequest(c, "无效的 ID", nil)
+		return
+	}
+
+	var req UpdateApiKeyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		return
+	}
+
+	key, err := h.svc.UpdateApiKey(uint(id), req)
+	if err != nil {
+		response.HandleBadRequest(c, "保存失败: "+err.Error(), nil)
+		return
+	}
+
+	response.HandleSuccess(c, http.StatusOK, "API Key 已更新", key)
+}
+
 // UpdateApiKeyStatus 更新 API Key 状态
 // PUT /api/v1/web/admin/api-keys/:id/status
 func (h *ApiKeyHandler) UpdateApiKeyStatus(c *gin.Context) {

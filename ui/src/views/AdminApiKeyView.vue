@@ -91,12 +91,15 @@
             open_api:writer - 额外包含上传、覆盖、删除、重命名（备注与依赖树已并入文件详情）</span>
         </el-form-item>
         <el-form-item label="允许路径" prop="allowedPaths">
-          <el-input
-            v-model="createForm.allowedPaths"
-            type="textarea"
-            :rows="3"
-            placeholder="每行一个路径，如 /docs；留空或 * 表示所有路径"
-          />
+          <div class="path-field">
+            <el-input
+              v-model="createForm.allowedPaths"
+              type="textarea"
+              :rows="3"
+              placeholder="每行一个路径，如 /docs；留空或 * 表示所有路径"
+            />
+            <el-button class="path-field-btn" size="small" @click="showPathPicker = true">从目录选择</el-button>
+          </div>
           <span class="field-hint">仅约束公开目录操作；配置为目录时包含其所有子路径</span>
         </el-form-item>
         <el-form-item label="允许来源 IP" prop="allowedIPs">
@@ -159,6 +162,13 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- 允许路径辅助选择弹框 -->
+    <PathPickerDialog
+      v-model="showPathPicker"
+      :paths="splitLines(createForm.allowedPaths)"
+      @confirm="(paths) => { createForm.allowedPaths = paths.join('\n') }"
+    />
   </div>
 </template>
 
@@ -170,6 +180,7 @@ import { ApiKeyApi, AuthApi } from '../api'
 import { TableConst, TimeUtils } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
 import { copyToClipboard } from '@/utils/clipboard'
+import PathPickerDialog from '@/components/common/PathPickerDialog.vue'
 
 // Icons
 const AddIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '0 0 24 24', fill: 'currentColor' }, [
@@ -188,6 +199,10 @@ const rawKey = ref('')
 const deleteTarget = ref(null)
 const createFormRef = ref(null)
 const currentUserId = ref(0)
+
+// 允许路径辅助选择弹框
+const showPathPicker = ref(false)
+const splitLines = (v) => (v || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean)
 
 const createForm = ref({
   name: '',
@@ -483,6 +498,22 @@ onUnmounted(() => {
 
   .table-v2-wrap {
     height: 480px;
+  }
+
+  .path-field {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+
+    .el-textarea {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  .path-field-btn {
+    flex: 0 0 auto;
   }
 }
 </style>

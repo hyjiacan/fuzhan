@@ -427,7 +427,7 @@ URL 任务/后台任务
 
 API Key / 索引记录 / Open API / 日志 / 资源
 
-- `/admin/api-keys`：`GET|POST ""`、`GET /:id`、`PUT /:id/status`、`DELETE /:id`
+- `/admin/api-keys`：`GET|POST ""`、`GET /:id`、`PUT /:id`（编辑属性，仅传需修改字段：`name`/`scopes`/`allowed_paths`/`allowed_ips`/`expires_in`，保存后清除校验缓存、对新请求立即生效）、`PUT /:id/status`、`DELETE /:id`（禁用/删除同样即时失效缓存）
 - `/admin/index`：`GET /records`、`GET /stats`、`POST /check`、`DELETE /records/:id`、`GET /duplicates`、`POST /duplicates/:id/keep`、`PUT /records/:id/notes`、`GET|POST /dependencies`、`GET /records/:id/dependencies`、`DELETE /dependencies/:id`
 - `GET /admin/open-api/stats`、`GET /admin/open-api/scopes`
 - `GET /admin/open-api/call-logs`：API Key 调用审计分页查询，参数 `page`/`page_size`/`key_id`/`user_id`/`result`(`success|denied`)/`client_ip`/`method`/`query`(path/reason/key_name 关键字)/`from`/`to`（Unix 毫秒或 `2006-01-02 15:04:05`，UTC），返回 `data.list` + `data.pagination{page,page_size,total}`

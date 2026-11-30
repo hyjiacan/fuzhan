@@ -111,6 +111,21 @@ func (c *BoundedCache[K, V]) Delete(key K) {
 	c.mu.Unlock()
 }
 
+// DeleteIf 删除满足条件的条目并返回删除数量，用于按值维度失效缓存
+// （例如某个 API Key 被修改/禁用后，清除其全部校验结果）。
+func (c *BoundedCache[K, V]) DeleteIf(pred func(K, V) bool) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	removed := 0
+	for k, e := range c.entries {
+		if pred(k, e.value) {
+			delete(c.entries, k)
+			removed++
+		}
+	}
+	return removed
+}
+
 // Len 返回当前条目数（包含尚未被清理的过期项）。
 func (c *BoundedCache[K, V]) Len() int {
 	c.mu.RLock()

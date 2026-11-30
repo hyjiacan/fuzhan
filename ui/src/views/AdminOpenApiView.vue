@@ -232,12 +232,15 @@
           </div>
         </el-form-item>
         <el-form-item label="允许路径" prop="allowedPaths">
-          <el-input
-            v-model="createForm.allowedPaths"
-            type="textarea"
-            :rows="3"
-            placeholder="每行一个路径，如 /docs 或 /docs/public；留空或 * 表示所有路径"
-          />
+          <div class="path-field">
+            <el-input
+              v-model="createForm.allowedPaths"
+              type="textarea"
+              :rows="3"
+              placeholder="每行一个路径，如 /docs 或 /docs/public；留空或 * 表示所有路径"
+            />
+            <el-button class="path-field-btn" size="small" @click="openPathPicker('create')">从目录选择</el-button>
+          </div>
           <div class="field-hint">
             仅约束公开目录操作（列表、搜索、下载、详情、存在性、重复文件、上传、重命名、删除）；配置为目录时包含其所有子路径。
           </div>
@@ -305,6 +308,114 @@
       </template>
     </el-dialog>
 
+    <!-- API Key 详情 / 编辑弹窗：左侧只读信息，右侧编辑 -->
+    <el-dialog v-model="showDetailModal" title="API Key 详情" width="980px" :close-on-click-modal="false">
+      <div v-loading="detailLoading" class="detail-layout">
+        <div class="detail-side">
+          <div class="detail-side-title">基本信息</div>
+          <el-descriptions :column="1" border size="small" class="detail-meta">
+            <el-descriptions-item label="Key ID">
+              <span class="mono break-all">{{ detailKey?.key_id || '-' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="名称">{{ detailKey?.name || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              <el-tag size="small" :type="detailStatus.type">{{ detailStatus.text }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="所属用户 ID">{{ detailKey?.user_id ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="创建时间">{{ formatTime(detailKey?.created_at) }}</el-descriptions-item>
+            <el-descriptions-item label="更新时间">{{ formatTime(detailKey?.updated_at) }}</el-descriptions-item>
+            <el-descriptions-item label="过期时间">{{ detailKey?.expires_at ? formatTime(detailKey.expires_at) : '永不过期' }}</el-descriptions-item>
+            <el-descriptions-item label="最后使用">{{ formatTime(detailKey?.last_used_at) }}</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="detail-side-title">当前权限</div>
+          <div class="detail-current-scopes">
+            <el-tag
+              v-for="s in detailCurrentScopes"
+              :key="s.scope"
+              size="small"
+              :type="s.type"
+              class="detail-scope-tag"
+            >{{ s.label }}</el-tag>
+            <span v-if="!detailCurrentScopes.length" class="field-hint">无</span>
+          </div>
+          <el-descriptions :column="1" border size="small" class="detail-meta detail-meta-gap">
+            <el-descriptions-item label="允许路径">
+              <div v-if="detailCurrentPaths.length" class="detail-list">
+                <div v-for="p in detailCurrentPaths" :key="p" class="mono break-all">{{ p }}</div>
+              </div>
+              <span v-else>所有路径</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="允许来源 IP">
+              <div v-if="detailCurrentIPs.length" class="detail-list">
+                <div v-for="ip in detailCurrentIPs" :key="ip" class="mono break-all">{{ ip }}</div>
+              </div>
+              <span v-else>不限制</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </div>
+
+        <div class="detail-main">
+          <div class="detail-side-title">编辑配置</div>
+          <el-form ref="detailFormRef" :model="detailForm" :rules="detailRules" label-width="100px" class="detail-form">
+            <el-form-item label="名称" prop="name">
+              <el-input v-model="detailForm.name" :maxlength="128" placeholder="给这个 Key 起个名字" />
+            </el-form-item>
+            <el-form-item label="接口权限" prop="scopes">
+              <div class="scope-groups">
+                <div v-for="group in scopeGroups" :key="group.label" class="scope-group">
+                  <div class="scope-group-head">
+                    <span class="scope-group-title">{{ group.label }}</span>
+                    <div class="scope-group-actions">
+                      <el-button link size="small" @click="setDetailGroupScopes(group, true)">全选</el-button>
+                      <el-button link size="small" @click="setDetailGroupScopes(group, false)">清空</el-button>
+                    </div>
+                  </div>
+                  <el-checkbox-group v-model="detailForm.scopes">
+                    <el-checkbox v-for="item in group.items" :key="item.scope" :label="item.scope">
+                      <span class="scope-name">{{ item.desc }}</span>
+                      <span class="scope-code">{{ item.scope }}</span>
+                    </el-checkbox>
+                  </el-checkbox-group>
+                </div>
+              </div>
+            </el-form-item>
+            <el-form-item label="允许路径" prop="allowedPaths">
+              <div class="path-field">
+                <el-input
+                  v-model="detailForm.allowedPaths"
+                  type="textarea"
+                  :rows="3"
+                  placeholder="每行一个路径，如 /docs；留空或 * 表示所有路径"
+                />
+                <el-button class="path-field-btn" size="small" @click="openPathPicker('detail')">从目录选择</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="允许来源 IP" prop="allowedIPs">
+              <el-input
+                v-model="detailForm.allowedIPs"
+                type="textarea"
+                :rows="3"
+                placeholder="每行一个 IP 或网段，如 192.168.1.10 或 10.0.0.0/8；留空或 * 表示不限制"
+              />
+            </el-form-item>
+            <el-form-item label="过期时间" prop="expiresIn">
+              <el-select v-model="detailForm.expiresIn" placeholder="选择过期时间" style="width: 240px;">
+                <el-option v-for="opt in detailExpiryOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+              </el-select>
+              <div class="field-hint">修改后立即生效，正在使用该 Key 的请求会按新配置校验。</div>
+            </el-form-item>
+          </el-form>
+        </div>
+      </div>
+      <template #footer>
+        <el-space>
+          <el-button @click="showDetailModal = false">取消</el-button>
+          <el-button type="primary" :loading="detailSaving" @click="handleSaveDetail">保存</el-button>
+        </el-space>
+      </template>
+    </el-dialog>
+
     <!-- OpenAPI 服务配置弹窗 -->
     <el-dialog v-model="showConfigModal" title="Open API 服务配置" width="640px" :close-on-click-modal="false">
       <el-form label-width="120px">
@@ -365,18 +476,26 @@
         </el-space>
       </template>
     </el-dialog>
+
+    <!-- 允许路径辅助选择：复用同一弹框，按来源写回创建/详情表单 -->
+    <PathPickerDialog
+      v-model="showPathPicker"
+      :paths="pathPickerPaths"
+      @confirm="applyPickedPaths"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, h, onMounted, onUnmounted } from 'vue'
-import { ElMessage, ElButton, ElTag } from 'element-plus'
+import { ElMessage, ElMessageBox, ElButton, ElTag } from 'element-plus'
 import { Setting, Document } from '@element-plus/icons-vue'
 import { ApiKeyApi, ConfigApi, AuthApi } from '@/api'
 import { TableConst, TimeUtils } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
 import { copyToClipboard } from '@/utils/clipboard'
 import store from '@/store'
+import PathPickerDialog from '@/components/common/PathPickerDialog.vue'
 
 // Icons
 const AddIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '0 0 24 24', fill: 'currentColor' }, [
@@ -567,20 +686,16 @@ const scopeGroups = computed(() => {
 })
 
 // 整组全选 / 清空
-const setGroupScopes = (group, checked) => {
+const applyGroupScopes = (group, checked, state) => {
   const names = group.items.map((i) => i.scope)
-  const rest = createForm.value.scopes.filter((s) => !names.includes(s))
-  createForm.value.scopes = checked ? [...rest, ...names] : rest
+  const rest = state.scopes.filter((s) => !names.includes(s))
+  state.scopes = checked ? [...rest, ...names] : rest
 }
+const setGroupScopes = (group, checked) => applyGroupScopes(group, checked, createForm.value)
+const setDetailGroupScopes = (group, checked) => applyGroupScopes(group, checked, detailForm.value)
 
 // 权限展示：兼容旧版 reader/writer 等合并权限
 const scopeLabels = (scopes) => (scopes || '').split(',').map((s) => s.trim()).filter(Boolean)
-const scopeLabel = (scope) => {
-  const legacy = { 'open_api:reader': '读取（兼容）', 'open_api:writer': '读写（兼容）', 'open_api:admin': '管理（内部）' }
-  if (legacy[scope]) return legacy[scope]
-  const item = scopeCatalog.value.find((i) => i.scope === scope)
-  return item ? item.desc : scope
-}
 
 const expiryOptions = [
   { label: '永不过期', value: 0 },
@@ -589,6 +704,113 @@ const expiryOptions = [
   { label: '90 天', value: 90 * 24 * 60 * 60 },
   { label: '1 年', value: 365 * 24 * 60 * 60 }
 ]
+
+// ===== API Key 详情 / 编辑 =====
+const showDetailModal = ref(false)
+const detailLoading = ref(false)
+const detailSaving = ref(false)
+const detailKey = ref(null)
+const detailFormRef = ref(null)
+// expiresIn 为 -1 表示保持当前过期时间不变
+const detailForm = ref({ name: '', scopes: [], allowedPaths: '', allowedIPs: '', expiresIn: -1 })
+const detailRules = {
+  name: [{ required: true, message: '请输入名称', trigger: 'blur' }],
+  scopes: [{ type: 'array', required: true, min: 1, message: '请至少勾选一项接口权限', trigger: 'change' }]
+}
+const detailExpiryOptions = computed(() => [
+  { label: '保持当前过期时间', value: -1 },
+  ...expiryOptions
+])
+
+const detailStatus = computed(() => {
+  const row = detailKey.value
+  if (!row) return { text: '-', type: 'info' }
+  if (row.expires_at && new Date(row.expires_at) < new Date()) return { text: '已过期', type: 'danger' }
+  return row.status === 'active' ? { text: '启用', type: 'success' } : { text: '禁用', type: 'info' }
+})
+
+const formatTime = (v) => (v ? TimeUtils.formatDateTime(v) : '-')
+
+// 左侧只读信息：当前权限 / 路径 / 来源 IP（反映已保存的值，不随右侧编辑草稿变化）
+const splitLines = (v) => (v || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean)
+
+const detailCurrentScopes = computed(() => scopeLabels(detailKey.value?.scopes).map((scope) => {
+  const item = scopeCatalog.value.find((i) => i.scope === scope)
+  return { scope, label: item ? item.desc : scope, type: item ? '' : 'success' }
+}))
+const detailCurrentPaths = computed(() => splitLines(detailKey.value?.allowed_paths))
+const detailCurrentIPs = computed(() => splitLines(detailKey.value?.allowed_ips))
+
+// ===== 允许路径：辅助选择目录弹框（创建与详情编辑共用） =====
+const showPathPicker = ref(false)
+const pathPickerTarget = ref('create')
+const pathPickerPaths = computed(() => splitLines(
+  pathPickerTarget.value === 'detail' ? detailForm.value.allowedPaths : createForm.value.allowedPaths
+))
+const openPathPicker = (target) => {
+  pathPickerTarget.value = target
+  showPathPicker.value = true
+}
+const applyPickedPaths = (paths) => {
+  const value = paths.join('\n')
+  if (pathPickerTarget.value === 'detail') {
+    detailForm.value.allowedPaths = value
+  } else {
+    createForm.value.allowedPaths = value
+  }
+}
+
+async function openDetail(row) {
+  showDetailModal.value = true
+  detailLoading.value = true
+  detailKey.value = row
+  try {
+    const res = await ApiKeyApi.get(row.id)
+    if (res.success && res.data) detailKey.value = res.data
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '加载详情失败'))
+    showDetailModal.value = false
+    return
+  } finally {
+    detailLoading.value = false
+  }
+  const key = detailKey.value || row
+  detailForm.value = {
+    name: key.name || '',
+    scopes: scopeLabels(key.scopes),
+    allowedPaths: key.allowed_paths || '',
+    allowedIPs: key.allowed_ips || '',
+    expiresIn: -1
+  }
+}
+
+async function handleSaveDetail() {
+  try { await detailFormRef.value?.validate() } catch { return }
+  if (!detailKey.value) return
+
+  detailSaving.value = true
+  try {
+    const payload = {
+      name: detailForm.value.name.trim(),
+      scopes: detailForm.value.scopes.join(','),
+      allowed_paths: detailForm.value.allowedPaths.trim(),
+      allowed_ips: detailForm.value.allowedIPs.trim()
+    }
+    if (detailForm.value.expiresIn >= 0) payload.expires_in = detailForm.value.expiresIn
+    const res = await ApiKeyApi.update(detailKey.value.id, payload)
+    if (res.success) {
+      ElMessage.success('已保存，配置对新请求立即生效')
+      showDetailModal.value = false
+      loadApiKeys()
+    } else {
+      ElMessage.error(res.message || '保存失败')
+    }
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '保存失败'))
+  } finally {
+    detailSaving.value = false
+  }
+}
 
 // el-table-v2 需要数值宽高，实时测量容器
 const tableWrapRef = ref(null)
@@ -609,32 +831,8 @@ const columns = computed(() => [
     cellRenderer: ({ rowData: row }) => h('div', { class: 'file-name-cell', title: row.name || '' }, [
       h('span', { class: 'file-link' }, row.name || '-')
     ]) },
-  { title: 'Key ID', key: 'key_id', dataKey: 'key_id', width: 140 },
-  {
-    title: '权限', key: 'scopes', width: 300,
-    cellRenderer: ({ rowData: row }) => h('div', { style: 'display: flex; align-items: center; gap: 4px; overflow: hidden;' },
-      scopeLabels(row.scopes).map((s) => h(ElTag, {
-        size: 'small',
-        key: s,
-        type: s === 'open_api:admin' ? 'warning' : (s === 'open_api:reader' || s === 'open_api:writer' ? 'success' : 'info')
-      }, () => scopeLabel(s))))
-  },
-  {
-    title: '允许路径', key: 'allowed_paths', width: 220,
-    cellRenderer: ({ rowData: row }) => {
-      const paths = (row.allowed_paths || '').split('\n').filter(Boolean)
-      const text = paths.length ? paths.join(', ') : '所有路径'
-      return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
-    }
-  },
-  {
-    title: '允许来源 IP', key: 'allowed_ips', width: 200,
-    cellRenderer: ({ rowData: row }) => {
-      const ips = (row.allowed_ips || '').split('\n').filter(Boolean)
-      const text = ips.length ? ips.join(', ') : '不限制'
-      return h('div', { title: text, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;' }, text)
-    }
-  },
+  { title: 'Key ID', key: 'key_id', dataKey: 'key_id', width: 250,
+    cellRenderer: ({ rowData }) => h('span', { class: 'mono', title: rowData.key_id || '' }, rowData.key_id || '-') },
   {
     title: '状态', key: 'status', width: 80,
     cellRenderer: ({ rowData: row }) => {
@@ -642,7 +840,7 @@ const columns = computed(() => [
       const isExpired = row.expires_at && new Date(row.expires_at) < now
       if (isExpired) return h(ElTag, { size: 'small', type: 'danger' }, () => '已过期')
       return h(ElTag, { size: 'small', type: row.status === 'active' ? 'success' : 'info' },
-        () => row.status === 'active' ? '活跃' : '禁用')
+        () => row.status === 'active' ? '启用' : '禁用')
     }
   },
   {
@@ -659,13 +857,14 @@ const columns = computed(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 200,
+    width: 240,
     fixed: 'right',
     cellRenderer: ({ rowData: row }) => {
       const now = new Date()
       const isExpired = row.expires_at && new Date(row.expires_at) < now
 
       return h('div', { style: 'display: flex; gap: 8px;' }, [
+        h(ElButton, { size: 'small', link: true, type: 'primary', onClick: () => openDetail(row) }, () => '详情'),
         h(ElButton, {
           size: 'small',
           link: true,
@@ -826,8 +1025,19 @@ async function copyRawKey() {
 }
 
 async function toggleStatus(row) {
+  const newStatus = row.status === 'active' ? 'disabled' : 'active'
+  const action = newStatus === 'active' ? '启用' : '禁用'
   try {
-    const newStatus = row.status === 'active' ? 'disabled' : 'active'
+    await ElMessageBox.confirm(
+      `确定要${action} API Key「${row.name}」吗？${newStatus === 'disabled' ? '禁用后该 Key 的请求将立即被拒绝。' : '启用后该 Key 可立即恢复调用。'}`,
+      `确认${action}`,
+      { type: 'warning', confirmButtonText: action, cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+
+  try {
     const res = await ApiKeyApi.updateStatus(row.id, newStatus)
     if (res.success) {
       ElMessage.success(newStatus === 'active' ? '已启用' : '已禁用')
@@ -1055,5 +1265,98 @@ onUnmounted(() => {
   font-family: @font-family-mono;
   font-size: @font-size-xs;
   color: @text-color-secondary;
+}
+
+// 详情弹窗（同样 Teleport 到 body）：左信息 / 右编辑
+.detail-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.detail-side {
+  flex: 0 0 320px;
+  min-width: 0;
+}
+
+.detail-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.detail-side-title {
+  font-size: @font-size-base;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.detail-meta {
+  margin-bottom: 16px;
+
+  :deep(.el-descriptions__label) {
+    width: 90px;
+  }
+}
+
+.detail-meta-gap {
+  margin-top: 8px;
+}
+
+// 允许路径输入框 + 辅助选择按钮
+.path-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+
+  .el-textarea {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.path-field-btn {
+  flex: 0 0 auto;
+}
+
+.detail-current-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.detail-scope-tag {
+  max-width: 100%;
+}
+
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.break-all {
+  word-break: break-all;
+}
+
+@media (max-width: 900px) {
+  .detail-layout {
+    flex-direction: column;
+  }
+
+  .detail-side {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+}
+
+.detail-form {
+  .el-form-item {
+    margin-bottom: 14px;
+  }
+}
+
+.mono {
+  font-family: @font-family-mono;
 }
 </style>

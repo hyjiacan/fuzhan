@@ -266,6 +266,92 @@ func (s *ApiKeyService) ValidateApiKey(rawKey, clientIP string) (*ApiKeyIdentity
 		AllowedPaths: key.AllowedPaths, AllowedIPs: key.AllowedIPs}, nil
 }
 
+// UpdateApiKeyRequest 编辑 API Key 请求（仅更新提供的字段，nil 表示保持不变）
+type UpdateApiKeyRequest struct {
+	Name         *string `json:"name" binding:"omitempty,max=128"`
+	Scopes       *string `json:"scopes"`
+	AllowedPaths *string `json:"allowed_paths"` // 空或 * 表示所有路径
+	AllowedIPs   *string `json:"allowed_ips"`   // 空或 * 表示不限制来源
+	ExpiresIn    *int    `json:"expires_in"`    // 过期时间（秒），0 表示永不过期
+}
+
+// UpdateApiKey 编辑 API Key 的可变属性，并清除其校验缓存，使修改对新请求立即生效。
+func (s *ApiKeyService) UpdateApiKey(id uint, req UpdateApiKeyRequest) (*models.ApiKey, error) {
+	var key models.ApiKey
+	if err := s.db.First(&key, id).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			utils.Warn("编辑 API Key 失败: Key 不存在", utils.Int("id", int(id)))
+			return nil, fmt.Errorf("API Key 不存在: %d", id)
+		}
+		return nil, err
+	}
+
+	updates := make(map[string]interface{}, 5)
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			return nil, fmt.Errorf("名称不能为空")
+		}
+		updates["name"] = name
+	}
+	if req.Scopes != nil {
+		scopes, err := normalizeScopes(*req.Scopes)
+		if err != nil {
+			return nil, err
+		}
+		updates["scopes"] = scopes
+	}
+	if req.AllowedPaths != nil {
+		allowedPaths, err := models.NormalizeAllowedPaths(*req.AllowedPaths)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidAllowedPaths, err)
+		}
+		updates["allowed_paths"] = allowedPaths
+	}
+	if req.AllowedIPs != nil {
+		allowedIPs, err := models.NormalizeAllowedIPs(*req.AllowedIPs)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidAllowedIPs, err)
+		}
+		updates["allowed_ips"] = allowedIPs
+	}
+	if req.ExpiresIn != nil {
+		if *req.ExpiresIn > 0 {
+			t := utils.Now().Add(time.Duration(*req.ExpiresIn) * time.Second)
+			updates["expires_at"] = &t
+		} else {
+			updates["expires_at"] = nil
+		}
+	}
+
+	if len(updates) == 0 {
+		return &key, nil
+	}
+
+	if err := s.db.Model(&models.ApiKey{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		utils.Error("编辑 API Key 失败", utils.Int("id", int(id)), utils.Err(err))
+		return nil, fmt.Errorf("编辑 API Key 失败: %w", err)
+	}
+
+	// 失效校验缓存：否则最长 60s 内仍按旧权限/旧来源限制放行
+	s.invalidateCache(id)
+
+	updated, err := s.GetApiKey(id)
+	if err != nil {
+		return nil, err
+	}
+
+	utils.Info("编辑 API Key 成功", utils.Int("id", int(id)), utils.String("name", updated.Name),
+		utils.String("scopes", updated.Scopes), utils.String("allowed_paths", updated.AllowedPaths),
+		utils.String("allowed_ips", updated.AllowedIPs))
+	return updated, nil
+}
+
+// invalidateCache 清除指定 API Key 的全部校验结果缓存。
+func (s *ApiKeyService) invalidateCache(id uint) {
+	s.cache.DeleteIf(func(_ string, e apiKeyCacheEntry) bool { return e.id == id })
+}
+
 // ListApiKeys 分页查询 API Key 列表
 func (s *ApiKeyService) ListApiKeys(page, pageSize int) ([]models.ApiKey, int64, error) {
 	if page <= 0 {
@@ -324,6 +410,9 @@ func (s *ApiKeyService) UpdateApiKeyStatus(id uint, status string) error {
 		return fmt.Errorf("API Key 不存在: %d", id)
 	}
 
+	// 禁用需立即生效：清除该 Key 的校验缓存，避免旧 TTL 内仍放行
+	s.invalidateCache(id)
+
 	utils.Info("更新 API Key 状态成功", utils.Int("id", int(id)), utils.String("status", status))
 	return nil
 }
@@ -339,6 +428,9 @@ func (s *ApiKeyService) DeleteApiKey(id uint) error {
 		utils.Warn("删除 API Key 失败: Key 不存在", utils.Int("id", int(id)))
 		return fmt.Errorf("API Key 不存在: %d", id)
 	}
+
+	// 删除需立即生效：清除该 Key 的校验缓存
+	s.invalidateCache(id)
 
 	utils.Info("删除 API Key 成功", utils.Int("id", int(id)))
 	return nil

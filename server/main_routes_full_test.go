@@ -96,6 +96,7 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 	ak.GET("", dummy)
 	ak.POST("", dummy)
 	ak.GET("/:id", dummy)
+	ak.PUT("/:id", dummy)
 	ak.PUT("/:id/status", dummy)
 	ak.DELETE("/:id", dummy)
 	idx := admin.Group("/index")

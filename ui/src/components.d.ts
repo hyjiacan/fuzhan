@@ -79,6 +79,7 @@ declare module 'vue' {
     FilePreview: typeof import('./components/file/FilePreview.vue')['default']
     GlobalLoadingBar: typeof import('./components/common/GlobalLoadingBar.vue')['default']
     IndexStatusBar: typeof import('./components/common/IndexStatusBar.vue')['default']
+    PathPickerDialog: typeof import('./components/common/PathPickerDialog.vue')['default']
     RecentUploadsFull: typeof import('./components/file/RecentUploadsFull.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

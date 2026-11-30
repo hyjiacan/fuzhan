@@ -103,6 +103,7 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 		apiKeyRoutes.GET("", timeoutNormal, apiKeyHandler.ListApiKeys)
 		apiKeyRoutes.POST("", timeoutNormal, apiKeyHandler.CreateApiKey)
 		apiKeyRoutes.GET("/:id", timeoutNormal, apiKeyHandler.GetApiKey)
+		apiKeyRoutes.PUT("/:id", timeoutNormal, apiKeyHandler.UpdateApiKey)
 		apiKeyRoutes.PUT("/:id/status", timeoutNormal, apiKeyHandler.UpdateApiKeyStatus)
 		apiKeyRoutes.DELETE("/:id", timeoutNormal, apiKeyHandler.DeleteApiKey)
 	}
