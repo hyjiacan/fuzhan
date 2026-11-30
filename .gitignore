@@ -8,6 +8,7 @@ tmp/
 .air.toml
 /.claude
 /_bmad
+/.trae
 .local_test/
 
 server/web
