@@ -165,7 +165,7 @@
       </el-table>
     </el-card>
 
-    <!-- ============ 来源分布（按 IP / 按用户） ============ -->
+    <!-- ============ 来源分布（按 IP / 按用户 / 按渠道） ============ -->
     <el-card shadow="never" class="chart-card">
       <template #header>
         <div class="card-title">
@@ -173,13 +173,16 @@
           <el-radio-group v-model="sourceBy" size="small" @change="loadSources">
             <el-radio-button label="ip">按 IP</el-radio-button>
             <el-radio-button label="user">按用户</el-radio-button>
+            <el-radio-button label="channel">按渠道</el-radio-button>
           </el-radio-group>
         </div>
       </template>
       <div ref="sourcesEl" class="chart-box small"></div>
       <el-table :data="sourcesRows" border size="small" class="top-table">
         <el-table-column type="index" label="#" width="44" align="center" />
-        <el-table-column prop="key" :label="sourceBy === 'ip' ? 'IP 地址' : '用户'" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="sourceLabel" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatSourceKey(row.key) }}</template>
+        </el-table-column>
         <el-table-column prop="count" label="下载数" width="100" align="right" />
         <el-table-column prop="file_count" label="涉文件数" width="100" align="right" />
       </el-table>
@@ -258,6 +261,15 @@
                 <li v-if="!fileDetail.by_user.length" class="empty">暂无</li>
               </ul>
             </div>
+            <div class="source-list">
+              <h4>按渠道</h4>
+              <ul>
+                <li v-for="item in fileDetail.by_channel || []" :key="item.key">
+                  {{ ChannelUtils.label(item.key) || item.key }}：{{ item.count }} 次
+                </li>
+                <li v-if="!(fileDetail.by_channel || []).length" class="empty">暂无</li>
+              </ul>
+            </div>
           </div>
         </template>
       </div>
@@ -278,6 +290,7 @@ import 'echarts/lib/component/legend'
 import 'echarts/lib/component/visualMap'
 import 'echarts/lib/component/graphic'
 import { BehaviorAnalyticsApi, FileApi } from '../api'
+import { ChannelUtils } from '@/utils'
 
 const loading = ref(false)
 const preset = ref('30d')
@@ -298,6 +311,19 @@ const detailVisible = ref(false)
 const fileDetailLoading = ref(false)
 const detailTitle = computed(() => (fileDetail.value ? `文件详情：${fileDetail.value.file_name}` : '文件详情'))
 const sourcesRows = ref([])
+
+// 来源分布表的维度列标题
+const sourceLabel = computed(() => {
+  if (sourceBy.value === 'user') return '用户'
+  if (sourceBy.value === 'channel') return '渠道'
+  return 'IP 地址'
+})
+
+// 渠道维度下把原始标识转成展示名，其余维度原样返回
+function formatSourceKey(key) {
+  if (sourceBy.value !== 'channel') return key
+  return ChannelUtils.label(key) || key
+}
 
 const trendEl = ref()
 const topFilesEl = ref()
@@ -537,7 +563,7 @@ async function loadSources() {
     tooltip: { trigger: 'axis' },
     grid: baseGridOpt(),
     xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
-    yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.key), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 120) }, axisLine: { show: false } },
+    yAxis: { type: 'category', inverse: true, data: rows.map((r) => formatSourceKey(r.key)), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 120) }, axisLine: { show: false } },
     series: [{ type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.count) }]
   })
 }
@@ -916,7 +942,7 @@ onUnmounted(() => {
 }
 .two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 .dim-empty {

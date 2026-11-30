@@ -135,7 +135,7 @@
     </el-dialog>
 
     <!-- 下载记录明细弹窗（分页） -->
-    <el-dialog v-model="downloadRecordsVisible" :title="downloadRecordsTitle" width="760px">
+    <el-dialog v-model="downloadRecordsVisible" :title="downloadRecordsTitle" width="880px">
       <el-table :data="downloadRecords" v-loading="downloadRecordsLoading" size="small" max-height="420">
         <el-table-column label="下载时间" width="180">
           <template #default="{ row }">{{ TimeUtils.formatDateTime(row.created_at) }}</template>
@@ -150,6 +150,17 @@
         </el-table-column>
         <el-table-column label="来源" width="100">
           <template #default="{ row }">{{ sourceTypeLabel(row.source_type) }}</template>
+        </el-table-column>
+        <el-table-column label="渠道" width="110">
+          <template #default="{ row }">
+            <el-tag
+              v-if="ChannelUtils.META[row.channel]"
+              :type="ChannelUtils.META[row.channel].type"
+              size="small"
+              effect="plain"
+            >{{ ChannelUtils.META[row.channel].label }}</el-tag>
+            <span v-else class="channel-empty">-</span>
+          </template>
         </el-table-column>
         <el-table-column label="用户" min-width="120">
           <template #default="{ row }">{{ row.user_id || '-' }}</template>
@@ -177,7 +188,7 @@
 </template>
 
 <script setup>
-import { TableConst, TimeUtils } from '@/utils'
+import { TableConst, TimeUtils, ChannelUtils } from '@/utils'
 import { ref, computed, watch, onUnmounted, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -484,5 +495,9 @@ onUnmounted(() => {
       }
     }
   }
+}
+
+.channel-empty {
+  color: var(--el-text-color-placeholder);
 }
 </style>

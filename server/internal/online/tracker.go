@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 )
 
@@ -29,6 +30,51 @@ const shardCount = 64
 // 避免异常流量下条目无界增长；已在跟踪中的 IP 不受影响。
 const MaxEntries = 20000
 
+// 客户端请求所属渠道的位掩码。一个 IP 可能同时经多个渠道访问，
+// 因此用位掩码累积而非只保留最后一次渠道。
+const (
+	maskWeb uint8 = 1 << iota
+	maskWebDAV
+	maskOpenAPI
+)
+
+// channelOrder 渠道展开顺序，与操作记录页的渠道展示顺序保持一致。
+var channelOrder = []struct {
+	mask uint8
+	name string
+}{
+	{maskWeb, models.ChannelWeb},
+	{maskWebDAV, models.ChannelWebDAV},
+	{maskOpenAPI, models.ChannelOpenAPI},
+}
+
+// channelMaskOf 把渠道标识转为位掩码；未知渠道返回 0。
+func channelMaskOf(channel string) uint8 {
+	switch channel {
+	case models.ChannelWeb:
+		return maskWeb
+	case models.ChannelWebDAV:
+		return maskWebDAV
+	case models.ChannelOpenAPI:
+		return maskOpenAPI
+	}
+	return 0
+}
+
+// channelNames 按固定顺序把位掩码展开为渠道名列表。
+func channelNames(mask uint8) []string {
+	if mask == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(channelOrder))
+	for _, c := range channelOrder {
+		if mask&c.mask != 0 {
+			out = append(out, c.name)
+		}
+	}
+	return out
+}
+
 // Entry 单个客户端 IP 的在线记录。
 type Entry struct {
 	IP           string
@@ -36,16 +82,19 @@ type Entry struct {
 	LastSeen     time.Time
 	RequestCount int64
 	UserAgent    string
+	// Channels 该 IP 近期访问过的渠道位掩码（web/webdav/openapi）。
+	Channels uint8
 }
 
 // Snapshot 对外返回的在线 IP 条目。
 type Snapshot struct {
-	IP            string `json:"ip"`
-	FirstSeen     string `json:"first_seen"`
-	LastSeen      string `json:"last_seen"`
-	OnlineSeconds int64  `json:"online_seconds"`
-	RequestCount  int64  `json:"request_count"`
-	UserAgent     string `json:"user_agent"`
+	IP            string   `json:"ip"`
+	FirstSeen     string   `json:"first_seen"`
+	LastSeen      string   `json:"last_seen"`
+	OnlineSeconds int64    `json:"online_seconds"`
+	RequestCount  int64    `json:"request_count"`
+	UserAgent     string   `json:"user_agent"`
+	Channels      []string `json:"channels"`
 }
 
 // shard 一个分片的记录表。各分片独立加锁，请求之间不再全局串行。
@@ -93,10 +142,12 @@ func shardIndex(ip string) int {
 }
 
 // Record 记录一次来自该 IP 的请求。now 由调用方传入以保证一致。
-func (t *Tracker) Record(ip, userAgent string, now time.Time) {
+// channel 为该请求所属渠道（web/webdav/openapi），空或未知渠道不影响在线判定。
+func (t *Tracker) Record(ip, userAgent, channel string, now time.Time) {
 	if ip == "" {
 		return
 	}
+	mask := channelMaskOf(channel)
 	s := &t.shards[shardIndex(ip)]
 	s.mu.Lock()
 	e, ok := s.entries[ip]
@@ -112,6 +163,7 @@ func (t *Tracker) Record(ip, userAgent string, now time.Time) {
 	}
 	e.LastSeen = now
 	e.RequestCount++
+	e.Channels |= mask
 	if userAgent != "" {
 		e.UserAgent = userAgent
 	}
@@ -194,6 +246,7 @@ func (t *Tracker) Snapshot(now time.Time) []Snapshot {
 			OnlineSeconds: int64(now.Sub(e.FirstSeen).Seconds()),
 			RequestCount:  e.RequestCount,
 			UserAgent:     e.UserAgent,
+			Channels:      channelNames(e.Channels),
 		})
 	}
 

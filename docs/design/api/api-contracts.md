@@ -406,7 +406,8 @@ Content-Type: application/json
         "lastSeen": "2026-08-28T09:05:00+08:00",
         "onlineSeconds": 300,
         "requestCount": 42,
-        "userAgent": "Mozilla/5.0 ..."
+        "userAgent": "Mozilla/5.0 ...",
+        "channels": ["web", "webdav"]
       }
     ],
     "idleTimeoutSeconds": 180,
@@ -414,6 +415,8 @@ Content-Type: application/json
   }
 }
 ```
+
+> `channels` 为该 IP 近期（在线记录保留期内）访问过的渠道集合，取值 `web`/`webdav`/`openapi`，按固定顺序返回；FTP 不经过 HTTP 中间件，不会出现在此处。
 
 > 说明：判断在线时并不校验请求是否【成功】或【已登录】——任何被监控中间件记录的请求都会更新该 IP 的最近活动时间，因此查看本页的管理员自身 IP 通常也会出现在列表中。
 
@@ -496,9 +499,9 @@ Content-Type: application/json
 | GET | `/api/v1/web/admin/behavior-analytics/summary` | `behavioranalytics.Handler.SummaryHandle` | 区间总览（成功/文件数/IP/用户/体积/失败） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/trend` | `behavioranalytics.Handler.TrendHandle` | 下载趋势（granularity=day/week/month，可选 id 单文件） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/top-files` | `behavioranalytics.Handler.TopFilesHandle` | Top 下载文件榜（limit，sort=count/spread，含独立IP/扩散比） | JWT+Admin |
-| GET | `/api/v1/web/admin/behavior-analytics/sources` | `behavioranalytics.Handler.SourcesHandle` | 来源分布（by=ip/user，limit） | JWT+Admin |
+| GET | `/api/v1/web/admin/behavior-analytics/sources` | `behavioranalytics.Handler.SourcesHandle` | 来源分布（by=ip/user/channel，limit） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/failures` | `behavioranalytics.Handler.FailuresHandle` | 失败原因分布（limit） | JWT+Admin |
-| GET | `/api/v1/web/admin/behavior-analytics/file` | `behavioranalytics.Handler.FileDetailHandle` | 单文件明细（id，趋势+IP/用户拆分） | JWT+Admin |
+| GET | `/api/v1/web/admin/behavior-analytics/file` | `behavioranalytics.Handler.FileDetailHandle` | 单文件明细（id，趋势+IP/用户/渠道拆分） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/heatmap` | `behavioranalytics.Handler.HeatmapHandle` | 时段热度分布（周几×24小时，weekday=1..7 周一为1） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/aggregate` | `behavioranalytics.Handler.AggregateHandle` | 目录/类型聚合（dimension=dir/type，limit） | JWT+Admin |
 | GET | `/api/v1/web/admin/behavior-analytics/lifecycle` | `behavioranalytics.Handler.LifecycleHandle` | 生命周期/衰减曲线（自上传第 capDays 天，上限90，关联权威索引表上传时间） | JWT+Admin |

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fuzhan/internal/constants"
+	"fuzhan/internal/models"
 	"fuzhan/internal/online"
 	"fuzhan/internal/security"
 	"fuzhan/internal/utils"
@@ -38,6 +39,20 @@ func isNonActivityRequest(method, path string) bool {
 		return true
 	}
 	return false
+}
+
+// requestChannel 依据请求路径判定所属渠道，用于在线 IP 的渠道归属统计。
+// WebDAV 与开放 API 各有独立前缀，其余请求（含前端页面与静态资源）归入 web。
+// FTP 不经过本中间件，不在在线 IP 的渠道统计范围内。
+func requestChannel(path string) string {
+	switch {
+	case utils.IsWebDAVPath(path):
+		return models.ChannelWebDAV
+	case utils.IsOpenAPIPath(path):
+		return models.ChannelOpenAPI
+	default:
+		return models.ChannelWeb
+	}
 }
 
 // isStaticAssetRequest 判断请求是否命中前端静态资源（SPA 构建产物与 OpenAPI
@@ -81,7 +96,7 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		// 记录客户端访问（与登录无关），用于管理端"在线IP"统计
 		// 状态/轮询类请求不计入，避免后台轮询将客户端 IP 误判为持续在线
 		if !isNonActivityRequest(c.Request.Method, c.FullPath()) {
-			online.Default.Record(clientIP, c.Request.UserAgent(), utils.Now())
+			online.Default.Record(clientIP, c.Request.UserAgent(), requestChannel(path), utils.Now())
 		}
 
 		utils.AppMetrics.HTTPInFlightRequests.Inc()

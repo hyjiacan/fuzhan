@@ -112,6 +112,7 @@ type FileDetailResult struct {
 	Trend        []TrendPoint `json:"trend"`
 	ByIP         []SourceStat `json:"by_ip"`
 	ByUser       []SourceStat `json:"by_user"`
+	ByChannel    []SourceStat `json:"by_channel"`
 }
 
 // Service 行为分析服务
@@ -445,7 +446,7 @@ func (s *Service) enrichPublicInfo(publicIndex map[string]int, result []TopFile)
 	}
 }
 
-// Sources 获取来源分布（by=ip/user，仅公共来源成功下载）
+// Sources 获取来源分布（by=ip/user/channel，仅公共来源成功下载）
 func (s *Service) Sources(from, to time.Time, by string, limit int) ([]SourceStat, error) {
 	from, to = normalizeRange(from, to)
 	if limit <= 0 {
@@ -454,15 +455,19 @@ func (s *Service) Sources(from, to time.Time, by string, limit int) ([]SourceSta
 	if limit > 100 {
 		limit = 100
 	}
-	if by != "user" {
+	if by != "user" && by != "channel" {
 		by = "ip"
 	}
 
 	col := "client_ip"
 	emptyFilter := "client_ip != ''"
-	if by == "user" {
+	switch by {
+	case "user":
 		col = "user_id"
 		emptyFilter = "user_id != ''"
+	case "channel":
+		col = "channel"
+		emptyFilter = "channel != ''"
 	}
 
 	v, err := s.cached(cacheKey("sources", from, to, by, strconv.Itoa(limit)), func() (interface{}, error) {
@@ -785,6 +790,10 @@ func (s *Service) FileDetail(sourceID uint, from, to time.Time) (*FileDetailResu
 	if err != nil {
 		return nil, err
 	}
+	byChannel, err := s.sourceBreakdown(from, to, sourceID, "channel", "channel != ''")
+	if err != nil {
+		return nil, err
+	}
 
 	var total, failed int64
 	if err := s.db.Model(&models.OperationRecord{}).
@@ -810,6 +819,7 @@ func (s *Service) FileDetail(sourceID uint, from, to time.Time) (*FileDetailResu
 		Trend:        trend,
 		ByIP:         byIP,
 		ByUser:       byUser,
+		ByChannel:    byChannel,
 	}, nil
 }
 

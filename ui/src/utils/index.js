@@ -338,11 +338,27 @@ export const UserUtils = {
   }
 }
 
+// 操作来源渠道展示工具：历史存量记录 channel 为空，统一显示为「-」
+export const ChannelUtils = {
+  META: {
+    web: { label: 'Web', type: 'primary' },
+    ftp: { label: 'FTP', type: 'warning' },
+    webdav: { label: 'WebDAV', type: 'success' },
+    openapi: { label: 'Open API', type: 'danger' }
+  },
+
+  // 渠道标识转展示名，未知/空值返回空串，交由调用方决定占位符
+  label(channel) {
+    return ChannelUtils.META[channel]?.label || ''
+  }
+}
+
 export default {
   StringUtils,
   NumberUtils,
   FileUtils,
   PathUtils,
+  ChannelUtils,
   compareFileNames,
   extractBaseName,
   extractVersionParts,

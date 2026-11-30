@@ -38,6 +38,21 @@
             <span style="font-family: monospace; font-weight: 500;">{{ row.ip }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="渠道" min-width="150">
+          <template #default="{ row }">
+            <template v-if="row.channels && row.channels.length">
+              <el-tag
+                v-for="ch in row.channels"
+                :key="ch"
+                :type="CHANNEL_META[ch]?.type || 'info'"
+                size="small"
+                effect="plain"
+                class="channel-tag"
+              >{{ CHANNEL_META[ch]?.label || ch }}</el-tag>
+            </template>
+            <span v-else class="channel-empty">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="在线时长" width="150" sortable prop="online_seconds">
           <template #default="{ row }">{{ formatDuration(row.online_seconds) }}</template>
         </el-table-column>
@@ -76,6 +91,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { AdminApi } from '@/api'
+import { ChannelUtils } from '@/utils'
 
 // ============ 状态 ============
 const loading = ref(false)
@@ -84,6 +100,9 @@ const idleTimeoutSeconds = ref(180)
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+
+// 渠道展示复用全局渠道元信息；FTP 不走 HTTP 中间件，不会出现在在线 IP 统计中。
+const CHANNEL_META = ChannelUtils.META
 
 // 普通 el-table 需要通过容器测量提供 max-height，实现受控的高度内滚动
 const wrapRef = ref(null)
@@ -181,6 +200,14 @@ onUnmounted(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .channel-tag {
+    margin-right: 4px;
+  }
+
+  .channel-empty {
+    color: var(--el-text-color-placeholder);
   }
 }
 </style>
