@@ -158,7 +158,7 @@
 | Status | string(10) | not null, default:"success" | 处理状态 (success/failed) |
 | FailReason | string(255) | - | 失败原因（仅 Status=failed 时填写） |
 | SourceType | string(16) | default:"public" | 操作来源类型 (public/private/temp) |
-| Channel | string(16) | 无默认值 | 操作来源渠道 (web/ftp/webdav/openapi)：标识该操作经由哪种接入方式产生。不设 DB 默认值（AutoMigrate 加列会把存量行回填成默认值，导致历史 FTP 记录被误标为 web），各写入点显式赋值；历史存量记录为空（前端显示 `-`）。不建索引（基数极低无选择性，避免写放大） |
+| Channel | string(16) | 无默认值 | 操作渠道 (web/ftp/webdav/openapi)：标识该操作经由哪种接入方式产生。不设 DB 默认值（AutoMigrate 加列会把存量行回填成默认值，导致历史 FTP 记录被误标为 web），各写入点显式赋值；历史存量记录为空（前端显示 `-`）。不建索引（基数极低无选择性，避免写放大） |
 | SourceID | uint | default:0 | 来源文件索引记录ID（0=未能关联） |
 | FileRecordID | uint | index | 关联公共文件索引ID（移动/重命名后身份关联） |
 | ClientIP | string(45) | index | 客户端IP |

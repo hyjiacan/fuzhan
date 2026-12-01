@@ -261,9 +261,10 @@ const naiveToElTag = (type) => {
     info: 'info',
     success: 'success',
     warning: 'warning',
-    primary: 'primary'
+    // el-tag 不支持 primary，空字符串即默认主色
+    primary: ''
   }
-  return map[type] || 'info'
+  return map[type] ?? 'info'
 }
 
 const taskTypeLabels = {

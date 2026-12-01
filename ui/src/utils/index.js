@@ -338,10 +338,11 @@ export const UserUtils = {
   }
 }
 
-// 操作来源渠道展示工具：历史存量记录 channel 为空，统一显示为「-」
+// 操作渠道展示工具：历史存量记录 channel 为空，统一显示为「-」
+// el-tag 的 type 仅支持 success/info/warning/danger/''（空表示默认主色），不要使用 primary
 export const ChannelUtils = {
   META: {
-    web: { label: 'Web', type: 'primary' },
+    web: { label: 'Web', type: '' },
     ftp: { label: 'FTP', type: 'warning' },
     webdav: { label: 'WebDAV', type: 'success' },
     openapi: { label: 'Open API', type: 'danger' }

@@ -28,7 +28,7 @@ func isValidAction(action string) bool {
 	return validActions[action]
 }
 
-// 合法的操作来源渠道（unknown 用于筛选历史未回填渠道的存量记录）
+// 合法的操作渠道（unknown 用于筛选历史未回填渠道的存量记录）
 var validChannels = map[string]bool{
 	models.ChannelWeb:     true,
 	models.ChannelFTP:     true,

@@ -44,7 +44,7 @@
               <el-tag
                 v-for="ch in row.channels"
                 :key="ch"
-                :type="CHANNEL_META[ch]?.type || 'info'"
+                :type="CHANNEL_META[ch]?.type ?? 'info'"
                 size="small"
                 effect="plain"
                 class="channel-tag"

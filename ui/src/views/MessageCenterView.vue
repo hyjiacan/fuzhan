@@ -66,7 +66,7 @@
         </el-table-column>
         <el-table-column label="分类" width="110">
           <template #default="{ row }">
-            <el-tag :type="categoryMeta[row.category]?.type || 'info'" size="small" effect="light">
+            <el-tag :type="categoryMeta[row.category]?.type ?? 'info'" size="small" effect="light">
               {{ categoryMeta[row.category]?.label || row.category }}
             </el-tag>
           </template>
@@ -118,7 +118,7 @@
     <el-dialog v-model="detailVisible" title="消息详情" width="720px" append-to-body>
       <el-descriptions v-if="current" :column="2" border size="small">
         <el-descriptions-item label="分类">
-          <el-tag :type="categoryMeta[current.category]?.type || 'info'" size="small">
+          <el-tag :type="categoryMeta[current.category]?.type ?? 'info'" size="small">
             {{ categoryMeta[current.category]?.label || current.category }}
           </el-tag>
         </el-descriptions-item>
@@ -166,7 +166,8 @@ const isAdmin = computed(() => audience.value === 'admin')
 const categoryMeta = {
   storage_alert: { label: '存储告警', type: 'danger' },
   security: { label: '安全事件', type: 'danger' },
-  url_download: { label: 'URL 下载', type: 'primary' },
+  // type 为空表示 el-tag 默认主色（el-tag 不支持 primary）
+  url_download: { label: 'URL 下载', type: '' },
   quota: { label: '容量配额', type: 'warning' },
   account: { label: '账号变动', type: 'info' }
 }

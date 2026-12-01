@@ -8,7 +8,7 @@
       <div class="header-right">
         <el-select
           v-model="channelFilter"
-          placeholder="全部来源"
+          placeholder="全部渠道"
           clearable
           size="small"
           style="width: 130px; margin-right: 8px;"
@@ -18,7 +18,7 @@
           <el-option label="FTP" value="ftp" />
           <el-option label="WebDAV" value="webdav" />
           <el-option label="Open API" value="openapi" />
-          <el-option label="未知来源" value="unknown" />
+          <el-option label="未知渠道" value="unknown" />
         </el-select>
         <el-button
           type="warning"
@@ -202,7 +202,7 @@ import { useTableSize } from '@/composables/useTableSize'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElButton, ElTag } from 'element-plus'
 import { FileApi, AdminApi } from '@/api'
-import { TableConst, NumberUtils, TimeUtils } from '@/utils'
+import { TableConst, NumberUtils, TimeUtils, ChannelUtils } from '@/utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -212,7 +212,7 @@ const router = useRouter()
 const activeTab = ref('upload')
 const loading = ref(false)
 const pageSize = 20
-// 操作来源筛选（空表示全部）
+// 操作渠道筛选（空表示全部）
 const channelFilter = ref('')
 
 // 上传
@@ -304,13 +304,8 @@ const formatTypeText = (text) => h('div', { class: 'file-name-cell', title: text
   h('span', { class: 'file-link' }, text || '-')
 ])
 
-// 操作来源渠道展示：历史存量记录 channel 为空，显示为「-」
-const CHANNEL_META = {
-  web: { label: 'Web', type: 'primary' },
-  ftp: { label: 'FTP', type: 'warning' },
-  webdav: { label: 'WebDAV', type: 'success' },
-  openapi: { label: 'Open API', type: 'danger' }
-}
+// 操作渠道展示：历史存量记录 channel 为空，显示为「-」
+const CHANNEL_META = ChannelUtils.META
 
 const renderChannelCell = (row) => {
   const meta = CHANNEL_META[row.channel]
@@ -322,7 +317,7 @@ const renderChannelCell = (row) => {
 
 // 各表格列对象独立创建，避免多表格共享同一列对象引用
 const channelColumn = () => ({
-  title: '来源',
+  title: '渠道',
   key: 'channel',
   dataKey: 'channel',
   width: 100,
@@ -515,7 +510,7 @@ const handleTabChange = (tab) => {
   loadRecords(tab)
 }
 
-// 切换操作来源筛选：重置当前 tab 分页后重新加载
+// 切换操作渠道筛选：重置当前 tab 分页后重新加载
 const handleChannelChange = () => {
   const pageRefs = {
     upload: uploadPage,

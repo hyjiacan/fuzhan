@@ -445,7 +445,7 @@ func (r *RecordRepository) ListRecentAllPaginated(page, pageSize int, action, ch
 			q = q.Where("action IN ?", ExpandRecordActions(action))
 		}
 		if channel != "" {
-			// 来源渠道筛选：历史存量记录 channel 为空（未回填），按「未知来源」单独筛选
+			// 渠道筛选：历史存量记录 channel 为空（未回填），按「未知渠道」单独筛选
 			if channel == "unknown" {
 				q = q.Where("(channel = '' OR channel IS NULL)")
 			} else {
