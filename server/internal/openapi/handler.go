@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1088,6 +1089,8 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 		handleFileServiceError(c, err)
 		return
 	}
+	// 删除成功后写入删除操作记录（先于级联清理，保证删除动作本身可审计）
+	h.recordPublicDelete(c, rootName, relPath, fileSize)
 	// 索引与操作记录清理：与批量删除共用同一实现，保证两条路径语义一致。
 	h.purgePublicRecords(rootName, relPath, isDir)
 
@@ -1098,6 +1101,37 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 		"is_dir":    isDir,
 		"file_size": fileSize,
 	})
+}
+
+// recordPublicDelete 写入一条开放接口（openapi 渠道）的公共文件删除操作记录。
+// 与 Web 端删除保持一致：source_type=public、upload_type=regular、渠道 openapi，
+// 归属按调用方用户 UUID，使「操作记录 → 最近删除」能看到经 OpenAPI/MCP 完成的删除。
+func (h *Handler) recordPublicDelete(c *gin.Context, rootName, relPath string, fileSize int64) {
+	name := path.Base(strings.TrimSuffix(relPath, "/"))
+	if name == "." || name == "/" || name == "" {
+		name = rootName
+	}
+	rec := &models.OperationRecord{
+		FileName:   name,
+		FileSize:   fileSize,
+		FilePath:   relPath,
+		FullPath:   "/" + rootName + relPath,
+		RootName:   rootName,
+		ClientIP:   utils.GetClientIP(c),
+		UserID:     h.callerUserUUID(c),
+		SourceType: models.SourceTypePublic,
+		UploadType: models.TargetTypeRegular,
+		Channel:    models.ChannelOpenAPI,
+	}
+	if services.SubmitDeleteRecord(rec) {
+		return
+	}
+	if h.db == nil {
+		return
+	}
+	if err := h.db.Create(rec).Error; err != nil {
+		utils.OpenAPIWarn("记录开放接口删除操作失败", utils.Err(err))
+	}
 }
 
 // ==================== 文件上传 API ====================

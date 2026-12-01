@@ -664,6 +664,8 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 			it.errMsg = err.Error()
 			continue
 		}
+		// 逐条写入删除操作记录（渠道 openapi），与单条删除、Web 删除保持同一审计口径
+		h.recordPublicDelete(c, it.root, it.rel, it.size)
 		h.purgePublicRecords(it.root, it.rel, it.isDir)
 		it.ok = true
 	}
