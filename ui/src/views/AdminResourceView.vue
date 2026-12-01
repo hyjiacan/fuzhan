@@ -125,13 +125,13 @@
         <div class="io-numeric">
           <div class="io-row info">
             <span class="io-scope">服务器</span>
-            <span class="io-val"><b class="read">读 ↓</b> {{ fmtRate(server.disk_io_read) }}</span>
-            <span class="io-val"><b class="write">写 ↑</b> {{ fmtRate(server.disk_io_write) }}</span>
+            <span class="io-val"><b class="read">读 ↑</b> {{ fmtRate(server.disk_io_read) }}</span>
+            <span class="io-val"><b class="write">写 ↓</b> {{ fmtRate(server.disk_io_write) }}</span>
           </div>
           <div class="io-row">
             <span class="io-scope">本程序</span>
-            <span class="io-val"><b class="read">读 ↓</b> {{ fmtRate(program.disk_io_read) }}</span>
-            <span class="io-val"><b class="write">写 ↑</b> {{ fmtRate(program.disk_io_write) }}</span>
+            <span class="io-val"><b class="read">读 ↑</b> {{ fmtRate(program.disk_io_read) }}</span>
+            <span class="io-val"><b class="write">写 ↓</b> {{ fmtRate(program.disk_io_write) }}</span>
           </div>
         </div>
       </el-card>
