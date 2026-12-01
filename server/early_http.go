@@ -26,6 +26,10 @@ type earlyHTTPServer struct {
 
 	mu      sync.RWMutex
 	handler http.Handler
+
+	// baseCancel 取消所有请求的上下文（BaseContext 返回的父 ctx），
+	// 关闭时先取消它让在途长连接（如 MCP 的 SSE）主动返回，再走优雅关闭。
+	baseCancel context.CancelFunc
 }
 
 // initializingHandler 初始化期间的占位响应：所有请求统一返回 503 并提示稍后重试。
@@ -53,6 +57,11 @@ func (e *earlyHTTPServer) SetHandler(h http.Handler) {
 
 // Shutdown 优雅关闭提前占用的服务；超时则强制关闭，避免关闭流程被长连接拖住。
 func (e *earlyHTTPServer) Shutdown() {
+	// 先取消请求上下文，促使在途长连接（如 MCP 的 SSE）主动结束，
+	// 否则 Shutdown 会一直等到超时再强制断开。
+	if e.baseCancel != nil {
+		e.baseCancel()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := e.srv.Shutdown(ctx); err != nil {
@@ -68,8 +77,13 @@ func startEarlyHTTPServer(addr string) (*earlyHTTPServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &earlyHTTPServer{ln: ln, handler: initializingHandler}
-	e.srv = &http.Server{Handler: e}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+	e := &earlyHTTPServer{ln: ln, handler: initializingHandler, baseCancel: baseCancel}
+	e.srv = &http.Server{
+		Handler: e,
+		// 请求上下文统一挂到 baseCtx：Shutdown 时先取消，促使 SSE 长连接主动返回。
+		BaseContext: func(net.Listener) context.Context { return baseCtx },
+	}
 	go func() {
 		if serr := e.srv.Serve(ln); serr != nil && serr != http.ErrServerClosed {
 			utils.Error("HTTP 占位服务异常退出", utils.String("address", addr), utils.Err(serr))

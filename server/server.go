@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,6 +25,10 @@ import (
 
 // workerShutdownTimeout 关闭/热重启时等待 worker 退出的上限，超时后打印堆栈快照并强制继续
 const workerShutdownTimeout = 30 * time.Second
+
+// httpShutdownTimeout HTTP 服务器优雅关闭的等待上限；
+// 请求上下文随 worker 取消同步失效，正常 SSE 长连接会主动结束，此处仅作为兜底。
+const httpShutdownTimeout = 10 * time.Second
 
 // run 主循环：热重启驱动 Worker 生命周期，处理配置热更新与关闭信号
 func (rt *runCtx) run() {
@@ -204,10 +209,13 @@ func (rt *runCtx) run() {
 			srv := &http.Server{
 				Addr:    address,
 				Handler: r,
+				// 请求上下文挂到 workerCtx：关闭时 cancel() 会让在途请求（如 MCP 的 SSE 长连接）
+				// 的 ctx 同步失效，handler 主动返回，无需等满优雅关闭超时后被强制断开。
+				BaseContext: func(net.Listener) context.Context { return workerCtx },
 			}
 			go func() {
 				<-workerCtx.Done()
-				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 				defer shutdownCancel()
 				if err := srv.Shutdown(shutdownCtx); err != nil {
 					// 存在未在超时内排空的活跃长连接（如 SSE），强制关闭，避免关闭流程被拖住
