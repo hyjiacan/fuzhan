@@ -409,15 +409,8 @@ func (h *UploadSessionHandler) CleanupExpiredSessions() (int, error) {
 // ListUploadSessions 列出当前用户的上传会话
 func (h *UploadSessionHandler) ListUploadSessions(c *gin.Context) {
 	sessionType := c.Query("type")
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
-
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 50
-	}
+	q := utils.ParsePagination(c, 50, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	clientIP := utils.GetClientIP(c)
 

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,7 +19,7 @@ import (
 func FeatureGateMiddleware(enabled bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !enabled {
-			response.HandleNotFound(c, "接口未找到")
+			utils.HandleNotFound(c, "接口未找到")
 			c.Abort()
 			return
 		}
@@ -33,7 +32,7 @@ func FeatureGateMiddleware(enabled bool) gin.HandlerFunc {
 func FeatureGateFuncMiddleware(enabled func() bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if enabled != nil && !enabled() {
-			response.HandleNotFound(c, "接口未找到")
+			utils.HandleNotFound(c, "接口未找到")
 			c.Abort()
 			return
 		}
@@ -168,7 +167,7 @@ func IPAccessMiddleware(cfg *IPAccessConfig) gin.HandlerFunc {
 		// gin 的 c.ClientIP() 默认信任所有代理，直接使用存在白名单绕过风险。
 		clientIP := net.ParseIP(utils.GetRealIP(c.Request))
 		if clientIP == nil {
-			response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden, "无法解析客户端 IP")
+			utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden, "无法解析客户端 IP")
 			c.Abort()
 			return
 		}
@@ -191,14 +190,14 @@ func IPAccessMiddleware(cfg *IPAccessConfig) gin.HandlerFunc {
 				}
 			}
 			if !allowed {
-				response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden, "访问来源不在白名单中")
+				utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden, "访问来源不在白名单中")
 				c.Abort()
 				return
 			}
 		} else if cfg.Mode == "blacklist" {
 			for _, ipNet := range parsedNets {
 				if ipNet.Contains(clientIP) {
-					response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden, "IP 在黑名单中")
+					utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden, "IP 在黑名单中")
 					c.Abort()
 					return
 				}
@@ -455,7 +454,7 @@ func RateLimitMiddleware(rl *RateLimiter) gin.HandlerFunc {
 			}
 			c.Header("Retry-After", fmt.Sprintf("%d", retryAfterSec))
 			c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", cfg.RequestsPerMinute))
-			response.HandleCustomError(c, http.StatusTooManyRequests, 4001, "请求过于频繁，请稍后再试")
+			utils.HandleCustomError(c, http.StatusTooManyRequests, 4001, "请求过于频繁，请稍后再试")
 			c.Abort()
 			return
 		}

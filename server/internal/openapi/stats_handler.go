@@ -3,7 +3,7 @@ package openapi
 import (
 	"net/http"
 
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,5 +20,5 @@ func NewStatsHandler(stat *APICallStat) *StatsHandler {
 // GetStats GET /api/v1/web/admin/open-api/stats
 func (h *StatsHandler) GetStats(c *gin.Context) {
 	summary := h.stat.GetSummary()
-	response.HandleSuccess(c, http.StatusOK, "", summary)
+	utils.HandleSuccess(c, http.StatusOK, "", summary)
 }

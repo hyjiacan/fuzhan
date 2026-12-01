@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"fuzhan/internal/appconfig"
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -119,7 +119,7 @@ func (h *LogHandler) Files(c *gin.Context) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		// 日志目录不存在时返回空列表而非报错：允许前端在首次运行前打开页面
-		response.HandleSuccess(c, 200, "ok", gin.H{"files": []LogFileInfo{}, "directory": dir})
+		utils.HandleSuccess(c, 200, "ok", gin.H{"files": []LogFileInfo{}, "directory": dir})
 		return
 	}
 	items := make([]LogFileInfo, 0, len(entries))
@@ -144,7 +144,7 @@ func (h *LogHandler) Files(c *gin.Context) {
 		}
 		return items[i].Name > items[j].Name
 	})
-	response.HandleSuccess(c, 200, "ok", gin.H{"files": items, "directory": dir})
+	utils.HandleSuccess(c, 200, "ok", gin.H{"files": items, "directory": dir})
 }
 
 // logFileOrder 固定文件排序权重；轮转产物（无固定名）排在固定文件之后
@@ -169,20 +169,20 @@ func logFileOrder(name string) int {
 func (h *LogHandler) Tail(c *gin.Context) {
 	file := c.DefaultQuery("file", "app.log")
 	if !isAllowedLogFile(file) {
-		response.HandleBadRequest(c, "不支持的日志文件", nil)
+		utils.HandleBadRequest(c, "不支持的日志文件", nil)
 		return
 	}
 	path := filepath.Join(resolveLogDir(), file)
 	f, err := os.Open(path)
 	if err != nil {
-		response.HandleNotFound(c, "日志文件不存在或不可读")
+		utils.HandleNotFound(c, "日志文件不存在或不可读")
 		return
 	}
 	defer f.Close()
 
 	stat, err := f.Stat()
 	if err != nil {
-		response.HandleInternalServerError(c, "读取日志文件信息失败")
+		utils.HandleInternalServerError(c, "读取日志文件信息失败")
 		return
 	}
 
@@ -197,7 +197,7 @@ func (h *LogHandler) Tail(c *gin.Context) {
 	case c.Query("before") != "":
 		before, perr := strconv.ParseInt(c.Query("before"), 10, 64)
 		if perr != nil || before < 0 {
-			response.HandleBadRequest(c, "before 参数非法", nil)
+			utils.HandleBadRequest(c, "before 参数非法", nil)
 			return
 		}
 		if before > stat.Size() {
@@ -208,7 +208,7 @@ func (h *LogHandler) Tail(c *gin.Context) {
 	case c.Query("offset") != "":
 		offset, perr := strconv.ParseInt(c.Query("offset"), 10, 64)
 		if perr != nil || offset < 0 {
-			response.HandleBadRequest(c, "offset 参数非法", nil)
+			utils.HandleBadRequest(c, "offset 参数非法", nil)
 			return
 		}
 		// 文件被轮转或截断后偏移越界：从头重新读取，游标随之归零
@@ -220,13 +220,13 @@ func (h *LogHandler) Tail(c *gin.Context) {
 		lines, nextOffset, hasMore, err = scanLogKeepLast(f, stat.Size(), maxLines, match)
 	}
 	if err != nil {
-		response.HandleInternalServerError(c, "读取日志内容失败")
+		utils.HandleInternalServerError(c, "读取日志内容失败")
 		return
 	}
 	if lines == nil {
 		lines = []LogLine{}
 	}
-	response.HandleSuccess(c, 200, "ok", gin.H{
+	utils.HandleSuccess(c, 200, "ok", gin.H{
 		"lines":       lines,
 		"next_offset": nextOffset,
 		"has_more":    hasMore,
@@ -257,27 +257,27 @@ type logStreamFrame struct {
 func (h *LogHandler) Stream(c *gin.Context) {
 	file := c.DefaultQuery("file", "app.log")
 	if !isAllowedLogFile(file) {
-		response.HandleBadRequest(c, "不支持的日志文件", nil)
+		utils.HandleBadRequest(c, "不支持的日志文件", nil)
 		return
 	}
 	path := filepath.Join(resolveLogDir(), file)
 	f, err := os.Open(path)
 	if err != nil {
-		response.HandleNotFound(c, "日志文件不存在或不可读")
+		utils.HandleNotFound(c, "日志文件不存在或不可读")
 		return
 	}
 	defer f.Close()
 
 	stat, err := f.Stat()
 	if err != nil {
-		response.HandleInternalServerError(c, "读取日志文件信息失败")
+		utils.HandleInternalServerError(c, "读取日志文件信息失败")
 		return
 	}
 	offset := stat.Size()
 	if raw := c.Query("offset"); raw != "" {
 		parsed, perr := strconv.ParseInt(raw, 10, 64)
 		if perr != nil || parsed < 0 {
-			response.HandleBadRequest(c, "offset 参数非法", nil)
+			utils.HandleBadRequest(c, "offset 参数非法", nil)
 			return
 		}
 		offset = parsed

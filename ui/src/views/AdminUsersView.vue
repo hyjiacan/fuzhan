@@ -80,14 +80,15 @@
         />
       </div>
       <div class="pagination-wrap" v-if="total > 0">
-        <el-pagination
-          v-model:current-page="page"
+        <AppPagination
+          v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="loadUsers"
-          @size-change="onPageSizeChange"
+          :background="false"
+          @update:page="loadUsers"
+          @update:page-size="onPageSizeChange"
         />
       </div>
     </el-card>
@@ -388,7 +389,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { ref, computed, onMounted, h } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { ElMessage, ElMessageBox, ElButton, ElTag, ElProgress, ElTooltip, ElCheckbox } from 'element-plus'
 import { AuthApi, AdminApi } from '@/api'
 import { TableConst, TimeUtils, UserUtils } from '@/utils'
@@ -561,17 +563,7 @@ const formatSize = (bytes) => {
 }
 
 // el-table-v2 需要数值宽高，实时测量容器
-const tableWrapRef = ref(null)
-const tableWidth = ref(600)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = tableWrapRef.value
-  if (el) {
-    tableWidth.value = el.clientWidth || 600
-    tableHeight.value = el.clientHeight || 400
-  }
-}
+const { containerRef: tableWrapRef, tableWidth, tableHeight, updateTableSize } = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 400 })
 
 // 重置密码仅本地账号可用：非本地账号置灰，并用 tooltip 提示先转为本地
 const renderResetPasswordAction = (row) => {
@@ -1252,15 +1244,6 @@ onMounted(() => {
   loadUsers()
   // 冲突计数只在进入页面时拉取一次，翻页/搜索不再重复请求（裁决后会主动刷新）
   loadConflictCount()
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (tableWrapRef.value) {
-    tableResizeObs.observe(tableWrapRef.value)
-  }
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

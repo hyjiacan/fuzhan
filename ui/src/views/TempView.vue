@@ -88,13 +88,14 @@
         </el-table-v2>
       </div>
       <div v-if="tableData.length > pageSize" class="table-pagination">
-        <el-pagination
-          v-model:current-page="currentPage"
+        <AppPagination
+          v-model:page="currentPage"
           v-model:page-size="pageSize"
           :total="tableData.length"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next"
-          @size-change="currentPage = 1"
+          :background="false"
+          @update:page-size="currentPage = 1"
         />
       </div>
     </div>
@@ -149,6 +150,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, h, watch } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { ElMessage, ElButton, ElTag, ElIcon } from 'element-plus'
 import { TempApi } from '@/api'
 import { TableConst, NumberUtils, TimeUtils } from '@/utils'
@@ -215,17 +217,7 @@ const pageSize = ref(10)
 const currentPage = ref(1)
 
 // el-table-v2 需要数值宽高，实时测量容器
-const tableWrapRef = ref(null)
-const tableWidth = ref(600)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = tableWrapRef.value
-  if (el) {
-    tableWidth.value = el.clientWidth || 600
-    tableHeight.value = el.clientHeight || 400
-  }
-}
+const { containerRef: tableWrapRef, tableWidth, tableHeight } = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 400 })
 
 // 面包屑
 const breadcrumb = computed(() => {
@@ -568,16 +560,10 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   // 定时刷新「当前时间」，驱动过期状态重算（替代每单元格 new Date()）
   nowTimer = setInterval(() => { nowMs.value = Date.now() }, 30000)
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (tableWrapRef.value) {
-    tableResizeObs.observe(tableWrapRef.value)
-  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
-  tableResizeObs?.disconnect()
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
   if (nowTimer) clearInterval(nowTimer)
 })

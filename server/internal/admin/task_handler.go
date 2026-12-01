@@ -72,18 +72,8 @@ func (h *TaskHandler) GetTask(c *gin.Context) {
 // GetTaskHistory 获取任务历史（分页）
 func (h *TaskHandler) GetTaskHistory(c *gin.Context) {
 	taskType := c.Query("type")
-	pageStr := c.DefaultQuery("page", "1")
-	pageSizeStr := c.DefaultQuery("page_size", "20")
-
-	page, _ := strconv.Atoi(pageStr)
-	pageSize, _ := strconv.Atoi(pageSizeStr)
-
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	tasks, total, err := h.taskService.GetTaskHistory(taskType, page, pageSize)
 	if err != nil {

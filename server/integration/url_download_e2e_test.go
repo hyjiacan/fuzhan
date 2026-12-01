@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"fuzhan/internal/admin"
 	"fuzhan/internal/constants"
 	"fuzhan/internal/message"
 	"fuzhan/internal/models"
@@ -271,12 +270,12 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 	})
 
 	t.Run("管理员管理流程", func(t *testing.T) {
-		adminHandler := admin.NewURLDownloadHandler(db)
+		adminHandler := newAdminURLTaskHandler(db)
 
 		router := gin.New()
-		router.GET("/admin/url-tasks", adminHandler.ListURLTasks)
-		router.POST("/admin/url-tasks/:id/retry", adminHandler.RetryURLTask)
-		router.DELETE("/admin/url-tasks/:id", adminHandler.DeleteURLTask)
+		router.GET("/admin/url-tasks", adminHandler.AdminListURLTasks)
+		router.POST("/admin/url-tasks/:id/retry", adminHandler.AdminRetryURLTask)
+		router.DELETE("/admin/url-tasks/:id", adminHandler.AdminDeleteURLTask)
 
 		// 1. 列表查询 - 全部
 		t.Run("获取所有任务列表", func(t *testing.T) {
@@ -405,7 +404,7 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 
 	t.Run("空数据场景", func(t *testing.T) {
 		emptyDB := getE2EDB(t)
-		adminHandler := admin.NewURLDownloadHandler(emptyDB)
+		adminHandler := newAdminURLTaskHandler(emptyDB)
 		messageHandler := message.NewHandler(newMessageService(emptyDB))
 
 		router := gin.New()
@@ -413,7 +412,7 @@ func TestURLDownloadE2E_FullFlow(t *testing.T) {
 			c.Set(string(constants.ContextKeyUserUUID), "empty-user")
 			c.Next()
 		})
-		router.GET("/admin/url-tasks", adminHandler.ListURLTasks)
+		router.GET("/admin/url-tasks", adminHandler.AdminListURLTasks)
 		router.GET("/api/v1/web/messages", messageHandler.List)
 
 		t.Run("空任务列表", func(t *testing.T) {

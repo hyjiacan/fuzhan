@@ -38,13 +38,14 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination
-      v-model:current-page="pagination.page"
+    <AppPagination
+      v-model:page="pagination.page"
       v-model:page-size="pagination.pageSize"
       :page-sizes="pagination.pageSizes"
       :total="allTasks.length"
       layout="total, sizes, prev, pager, next, jumper"
-      @size-change="onSizeChange"
+      :background="false"
+      @update:page-size="onSizeChange"
     />
   </div>
 </template>

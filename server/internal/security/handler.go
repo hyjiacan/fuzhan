@@ -10,13 +10,11 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"time"
 
 	"fuzhan/internal/models"
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -32,14 +30,8 @@ func NewHandler(repo SecurityEventStore) *Handler {
 
 // parseFilter 解析通用分页/过滤参数
 func parseFilter(c *gin.Context) (repositories.SecurityEventFilter, int, int, error) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	f := repositories.SecurityEventFilter{
 		Severity:   c.Query("severity"),
@@ -81,16 +73,16 @@ func parseDate(s string) (time.Time, error) {
 func (h *Handler) ListEvents(c *gin.Context) {
 	f, page, pageSize, err := parseFilter(c)
 	if err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 	list, total, err := h.repo.List(f, page, pageSize)
 	if err != nil {
 		utils.Error("查询安全事件失败", utils.Err(err))
-		response.HandleInternalServerError(c, "查询安全事件失败")
+		utils.HandleInternalServerError(c, "查询安全事件失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"list":      list,
 		"total":     total,
 		"page":      page,
@@ -103,10 +95,10 @@ func (h *Handler) UnreadSummary(c *gin.Context) {
 	total, high, recent, err := h.repo.UnreadSummary(20)
 	if err != nil {
 		utils.Error("查询未读安全事件失败", utils.Err(err))
-		response.HandleInternalServerError(c, "查询未读安全事件失败")
+		utils.HandleInternalServerError(c, "查询未读安全事件失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"total":  total,
 		"high":   high,
 		"recent": recent,
@@ -123,7 +115,7 @@ type MarkReadRequest struct {
 func (h *Handler) MarkRead(c *gin.Context) {
 	var req MarkReadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求参数错误", nil)
+		utils.HandleBadRequest(c, "请求参数错误", nil)
 		return
 	}
 	var n int64
@@ -135,10 +127,10 @@ func (h *Handler) MarkRead(c *gin.Context) {
 	}
 	if err != nil {
 		utils.Error("标记安全事件已读失败", utils.Err(err))
-		response.HandleInternalServerError(c, "标记已读失败")
+		utils.HandleInternalServerError(c, "标记已读失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{"affected": n})
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"affected": n})
 }
 
 // trendPoint 单日各严重级别事件数
@@ -154,7 +146,7 @@ func (h *Handler) Stats(c *gin.Context) {
 	total, high, medium, low, err := h.repo.CountBySeverity()
 	if err != nil {
 		utils.Error("查询安全事件严重级别统计失败", utils.Err(err))
-		response.HandleInternalServerError(c, "统计失败")
+		utils.HandleInternalServerError(c, "统计失败")
 		return
 	}
 
@@ -167,7 +159,7 @@ func (h *Handler) Stats(c *gin.Context) {
 	topTypes := h.topCounts("event_type", 10, from, to, nil)
 	locks := h.recentLocks(10)
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"severity":  gin.H{"total": total, "high": high, "medium": medium, "low": low},
 		"trend":     trend,
 		"top_ips":   topIPs,

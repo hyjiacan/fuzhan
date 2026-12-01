@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -651,15 +650,8 @@ func (h *UploadSessionHandler) checkTaskOwnership(c *gin.Context, task *models.U
 // ListURLTasks 列出当前用户的 URL 下载任务
 func (h *UploadSessionHandler) ListURLTasks(c *gin.Context) {
 	storageType := c.Query("type")
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
-
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 50
-	}
+	q := utils.ParsePagination(c, 50, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	var userID, anonymousID *string
 	if uid, exists := c.Get("userUUID"); exists {
@@ -827,6 +819,92 @@ func (h *UploadSessionHandler) DeleteURLTask(c *gin.Context) {
 	}
 
 	middleware.LogOperation(c, "upload.url.delete", taskID, nil)
+	utils.HandleSuccess(c, http.StatusOK, "任务已删除", nil)
+}
+
+// AdminListURLTasks 管理员获取全部用户的 URL 下载任务列表（不受任务归属限制）
+func (h *UploadSessionHandler) AdminListURLTasks(c *gin.Context) {
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
+	status := c.Query("status")
+	var tasks []models.URLDownloadTask
+	var total int64
+	var err error
+	if status != "" {
+		tasks, total, err = h.urlTaskRepo.ListByStatus(status, page, pageSize)
+	} else {
+		tasks, total, err = h.urlTaskRepo.ListAll(page, pageSize)
+	}
+	if err != nil {
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, "查询任务列表失败: "+err.Error(), nil)
+		return
+	}
+	utils.HandleSuccess(c, http.StatusOK, "", utils.PageResult(tasks, total, q))
+}
+
+// AdminRetryURLTask 管理员重试失败的 URL 下载任务（仅 failed 状态，不校验任务归属）
+func (h *UploadSessionHandler) AdminRetryURLTask(c *gin.Context) {
+	id := c.Param("id")
+	if id == "" {
+		utils.HandleBadRequest(c, "任务ID不能为空", nil)
+		return
+	}
+	task, err := h.urlTaskRepo.GetByID(id)
+	if err != nil {
+		utils.HandleNotFound(c, "任务不存在")
+		return
+	}
+	if task.Status != models.URLDownloadStatusFailed {
+		utils.HandleBadRequest(c, "只有失败状态的任务可以重试", nil)
+		return
+	}
+	if task.TempFilePath != "" {
+		if err := os.Remove(task.TempFilePath); err != nil && !os.IsNotExist(err) {
+			utils.Warn("清理临时文件失败", utils.String("path", task.TempFilePath), utils.Err(err))
+		}
+	}
+	if err := h.urlTaskRepo.ResetToPending(id); err != nil {
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, "重置任务失败: "+err.Error(), nil)
+		return
+	}
+	// 唤醒后台调度器，避免依赖兜底定时器导致最多 1s 延迟
+	if h.dispatcher != nil {
+		h.dispatcher.Notify()
+	}
+	utils.HandleSuccess(c, http.StatusOK, "任务已重置，等待重新下载", nil)
+}
+
+// AdminDeleteURLTask 管理员删除 URL 下载任务（不校验任务归属）
+func (h *UploadSessionHandler) AdminDeleteURLTask(c *gin.Context) {
+	id := c.Param("id")
+	if id == "" {
+		utils.HandleBadRequest(c, "任务ID不能为空", nil)
+		return
+	}
+	task, err := h.urlTaskRepo.GetByID(id)
+	if err != nil {
+		utils.HandleNotFound(c, "任务不存在")
+		return
+	}
+	// 先中断执行中的任务，避免删除记录后 worker 继续写入产生孤儿文件
+	if h.dispatcher != nil {
+		h.dispatcher.CancelTask(id)
+	}
+	if task.TempFilePath != "" {
+		if err := os.Remove(task.TempFilePath); err != nil && !os.IsNotExist(err) {
+			utils.Warn("删除临时文件失败", utils.String("path", task.TempFilePath), utils.Err(err))
+		}
+	}
+	// TargetPath 已是绝对路径，直接删除
+	if task.StorageType == models.URLDownloadStorageTemp && task.TargetPath != "" {
+		if err := os.Remove(task.TargetPath); err != nil && !os.IsNotExist(err) {
+			utils.Warn("删除目标文件失败", utils.String("path", task.TargetPath), utils.Err(err))
+		}
+	}
+	if err := h.urlTaskRepo.Delete(id); err != nil {
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, "删除任务失败: "+err.Error(), nil)
+		return
+	}
 	utils.HandleSuccess(c, http.StatusOK, "任务已删除", nil)
 }
 

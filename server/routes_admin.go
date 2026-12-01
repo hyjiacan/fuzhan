@@ -10,7 +10,7 @@ import (
 func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 	adminHandler := rt.adminHandler
 	fileHandlers := rt.fileHandlers
-	adminURLDownloadHandler := rt.adminURLDownloadHandler
+	adminURLDownloadHandler := rt.uploadSessionHandler
 	taskHandler := rt.taskHandler
 	apiKeyHandler := rt.apiKeyHandler
 	indexHandler := rt.indexHandler
@@ -87,9 +87,9 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 	admin.DELETE("/files", fileHandlers.DeleteFileHandler)
 
 	// URL 下载任务管理路由
-	admin.GET("/url-tasks", timeoutNormal, adminURLDownloadHandler.ListURLTasks)
-	admin.POST("/url-tasks/:id/retry", timeoutNormal, adminURLDownloadHandler.RetryURLTask)
-	admin.DELETE("/url-tasks/:id", timeoutNormal, adminURLDownloadHandler.DeleteURLTask)
+	admin.GET("/url-tasks", timeoutNormal, adminURLDownloadHandler.AdminListURLTasks)
+	admin.POST("/url-tasks/:id/retry", timeoutNormal, adminURLDownloadHandler.AdminRetryURLTask)
+	admin.DELETE("/url-tasks/:id", timeoutNormal, adminURLDownloadHandler.AdminDeleteURLTask)
 
 	// 系统作业路由
 	admin.GET("/tasks", timeoutNormal, taskHandler.ListTasks)

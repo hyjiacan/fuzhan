@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -24,36 +24,36 @@ func NewApiKeyHandler(svc *ApiKeyService) *ApiKeyHandler {
 func (h *ApiKeyHandler) CreateApiKey(c *gin.Context) {
 	var req CreateApiKeyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	resp, err := h.svc.CreateApiKey(req)
 	if err != nil {
 		if errors.Is(err, ErrInvalidAllowedPaths) || errors.Is(err, ErrInvalidAllowedIPs) {
-			response.HandleBadRequest(c, "创建失败: "+err.Error(), nil)
+			utils.HandleBadRequest(c, "创建失败: "+err.Error(), nil)
 			return
 		}
-		response.HandleInternalServerError(c, "创建失败: "+err.Error())
+		utils.HandleInternalServerError(c, "创建失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusCreated, "API Key 已创建", resp)
+	utils.HandleSuccess(c, http.StatusCreated, "API Key 已创建", resp)
 }
 
 // ListApiKeys 分页查询 API Key 列表
 // GET /api/v1/web/admin/api-keys
 func (h *ApiKeyHandler) ListApiKeys(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	keys, total, err := h.svc.ListApiKeys(page, pageSize)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"keys":      keys,
 		"total":     total,
 		"page":      page,
@@ -66,17 +66,17 @@ func (h *ApiKeyHandler) ListApiKeys(c *gin.Context) {
 func (h *ApiKeyHandler) GetApiKey(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		response.HandleBadRequest(c, "无效的 ID", nil)
+		utils.HandleBadRequest(c, "无效的 ID", nil)
 		return
 	}
 
 	key, err := h.svc.GetApiKey(uint(id))
 	if err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", key)
+	utils.HandleSuccess(c, http.StatusOK, "", key)
 }
 
 // UpdateApiKey 编辑 API Key 属性
@@ -84,23 +84,23 @@ func (h *ApiKeyHandler) GetApiKey(c *gin.Context) {
 func (h *ApiKeyHandler) UpdateApiKey(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		response.HandleBadRequest(c, "无效的 ID", nil)
+		utils.HandleBadRequest(c, "无效的 ID", nil)
 		return
 	}
 
 	var req UpdateApiKeyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	key, err := h.svc.UpdateApiKey(uint(id), req)
 	if err != nil {
-		response.HandleBadRequest(c, "保存失败: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "保存失败: "+err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "API Key 已更新", key)
+	utils.HandleSuccess(c, http.StatusOK, "API Key 已更新", key)
 }
 
 // UpdateApiKeyStatus 更新 API Key 状态
@@ -108,7 +108,7 @@ func (h *ApiKeyHandler) UpdateApiKey(c *gin.Context) {
 func (h *ApiKeyHandler) UpdateApiKeyStatus(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		response.HandleBadRequest(c, "无效的 ID", nil)
+		utils.HandleBadRequest(c, "无效的 ID", nil)
 		return
 	}
 
@@ -116,16 +116,16 @@ func (h *ApiKeyHandler) UpdateApiKeyStatus(c *gin.Context) {
 		Status string `json:"status" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	if err := h.svc.UpdateApiKeyStatus(uint(id), req.Status); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "状态已更新", nil)
+	utils.HandleSuccess(c, http.StatusOK, "状态已更新", nil)
 }
 
 // DeleteApiKey 删除 API Key
@@ -133,14 +133,14 @@ func (h *ApiKeyHandler) UpdateApiKeyStatus(c *gin.Context) {
 func (h *ApiKeyHandler) DeleteApiKey(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		response.HandleBadRequest(c, "无效的 ID", nil)
+		utils.HandleBadRequest(c, "无效的 ID", nil)
 		return
 	}
 
 	if err := h.svc.DeleteApiKey(uint(id)); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "API Key 已删除", nil)
+	utils.HandleSuccess(c, http.StatusOK, "API Key 已删除", nil)
 }

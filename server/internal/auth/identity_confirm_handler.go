@@ -13,7 +13,6 @@ import (
 	"fuzhan/internal/models"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -111,7 +110,7 @@ func (h *Handler) identityConfirmTicket(c *gin.Context) (string, services.Identi
 func (h *Handler) IdentityConfirmStatus(c *gin.Context) {
 	_, ticket, ok := h.identityConfirmTicket(c)
 	if !ok {
-		response.HandleSuccess(c, http.StatusOK, "", gin.H{"pending": false})
+		utils.HandleSuccess(c, http.StatusOK, "", gin.H{"pending": false})
 		return
 	}
 	// provider_name 用于页面展示：优先使用配置里的提供方名称，缺省回退 provider 标识；
@@ -120,7 +119,7 @@ func (h *Handler) IdentityConfirmStatus(c *gin.Context) {
 	if providerDisplay == "" {
 		providerDisplay = ticket.ProviderID
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"pending":       true,
 		"username":      ticket.Username,
 		"auth_type":     ticket.AuthType,
@@ -137,26 +136,26 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 		Password string `json:"password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	token, _, ok := h.identityConfirmTicket(c)
 	if !ok {
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	// 票据签发后管理员可能已把处理方式切回 admin：确认入口需按当前配置复核。
 	if appconfig.GetConfig().Auth.EffectiveIdentityConflictMode() != appconfig.IdentityConflictModeSelfService {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	// Begin 原子占用票据：并发提交只有第一个请求能进入，避免同一票据被重复使用。
 	ticket, ok := h.identityConfirm.Begin(token)
 	if !ok {
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 
@@ -164,19 +163,19 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 	if err != nil || user == nil {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	if user.Role == "admin" {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleForbidden(c, identityConfirmAdminMessage)
+		utils.HandleForbidden(c, identityConfirmAdminMessage)
 		return
 	}
 	if user.Disabled || user.AuthSource != models.AuthSourceLocal || user.PasswordHash == "" {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 
@@ -199,7 +198,7 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 		} else {
 			middleware.ClearIdentityConfirmCookie(c)
 		}
-		response.HandleUnauthorized(c, identityConfirmPasswordError)
+		utils.HandleUnauthorized(c, identityConfirmPasswordError)
 		return
 	}
 
@@ -209,10 +208,10 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 		utils.Warn("身份确认绑定失败",
 			utils.String("username", user.Username), utils.Err(berr))
 		if status != 0 {
-			response.HandleCustomError(c, status, response.CodeBadRequest, message)
+			utils.HandleCustomError(c, status, utils.CodeBadRequest, message)
 			return
 		}
-		response.HandleInternalServerError(c, "绑定失败，请稍后重试")
+		utils.HandleInternalServerError(c, "绑定失败，请稍后重试")
 		return
 	}
 
@@ -224,7 +223,7 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 		h.recordLoginLog(c, "", user.Username, services.LoginMethodOAuth2, "failed", err.Error())
 		h.identityConfirm.Consume(token)
 		middleware.ClearIdentityConfirmCookie(c)
-		response.HandleUnauthorized(c, "身份已绑定成功，请重新使用外部认证登录")
+		utils.HandleUnauthorized(c, "身份已绑定成功，请重新使用外部认证登录")
 		return
 	}
 
@@ -236,7 +235,7 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 	recordAuthSuccess(c, resp.Username)
 	h.recordLoginLog(c, resp.UUID, resp.Username, services.LoginMethodOAuth2, "success", "")
 	middleware.SetAuthCookie(c, resp.Token)
-	response.HandleSuccess(c, http.StatusOK, "绑定成功", authSessionResponse(resp))
+	utils.HandleSuccess(c, http.StatusOK, "绑定成功", authSessionResponse(resp))
 }
 
 // CreateAccountIdentityConfirm 使用独立账号完成外部登录：
@@ -244,25 +243,25 @@ func (h *Handler) BindIdentityConfirm(c *gin.Context) {
 func (h *Handler) CreateAccountIdentityConfirm(c *gin.Context) {
 	token, _, ok := h.identityConfirmTicket(c)
 	if !ok {
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	// 同 BindIdentityConfirm：按当前配置复核，并用 Begin 原子占用票据防并发重复建号。
 	if appconfig.GetConfig().Auth.EffectiveIdentityConflictMode() != appconfig.IdentityConflictModeSelfService {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	ticket, ok := h.identityConfirm.Begin(token)
 	if !ok {
-		response.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
+		utils.HandleBadRequest(c, identityConfirmExpiredMessage, nil)
 		return
 	}
 	if ticket.Role == "admin" {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
-		response.HandleForbidden(c, identityConfirmAdminMessage)
+		utils.HandleForbidden(c, identityConfirmAdminMessage)
 		return
 	}
 
@@ -272,10 +271,10 @@ func (h *Handler) CreateAccountIdentityConfirm(c *gin.Context) {
 		middleware.ClearIdentityConfirmCookie(c)
 		h.identityConfirm.Consume(token)
 		if status != 0 {
-			response.HandleCustomError(c, status, response.CodeBadRequest, message)
+			utils.HandleCustomError(c, status, utils.CodeBadRequest, message)
 			return
 		}
-		response.HandleInternalServerError(c, "创建账号失败，请稍后重试")
+		utils.HandleInternalServerError(c, "创建账号失败，请稍后重试")
 		return
 	}
 
@@ -286,7 +285,7 @@ func (h *Handler) CreateAccountIdentityConfirm(c *gin.Context) {
 		h.recordLoginLog(c, "", user.Username, services.LoginMethodOAuth2, "failed", err.Error())
 		h.identityConfirm.Consume(token)
 		middleware.ClearIdentityConfirmCookie(c)
-		response.HandleUnauthorized(c, "账号已创建，请重新使用外部认证登录")
+		utils.HandleUnauthorized(c, "账号已创建，请重新使用外部认证登录")
 		return
 	}
 
@@ -296,7 +295,7 @@ func (h *Handler) CreateAccountIdentityConfirm(c *gin.Context) {
 	middleware.LogOperation(c, "auth.identity_confirm.create_account", user.Username, nil)
 	h.recordLoginLog(c, resp.UUID, resp.Username, services.LoginMethodOAuth2, "success", "")
 	middleware.SetAuthCookie(c, resp.Token)
-	response.HandleSuccess(c, http.StatusOK, "账号已创建并登录", authSessionResponse(resp))
+	utils.HandleSuccess(c, http.StatusOK, "账号已创建并登录", authSessionResponse(resp))
 }
 
 // BindLDAPIdentity 个人设置自助绑定 LDAP：用当前登录用户名去目录校验密码，
@@ -306,29 +305,29 @@ func (h *Handler) BindLDAPIdentity(c *gin.Context) {
 		Password string `json:"password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 	if !appconfig.GetConfig().Auth.LDAP.Enabled {
-		response.HandleBadRequest(c, "LDAP 认证未启用", nil)
+		utils.HandleBadRequest(c, "LDAP 认证未启用", nil)
 		return
 	}
 	if h.ldapService == nil || !h.ldapService.IsEnabled() {
-		response.HandleBadRequest(c, "LDAP 认证未启用", nil)
+		utils.HandleBadRequest(c, "LDAP 认证未启用", nil)
 		return
 	}
 
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, "用户未认证")
+		utils.HandleUnauthorized(c, "用户未认证")
 		return
 	}
 	if user.AuthSource != models.AuthSourceLocal {
-		response.HandleBadRequest(c, "仅本地账号可绑定 LDAP", nil)
+		utils.HandleBadRequest(c, "仅本地账号可绑定 LDAP", nil)
 		return
 	}
 	if user.Role == "admin" {
-		response.HandleBadRequest(c, "管理员账号不支持自助绑定认证来源", nil)
+		utils.HandleBadRequest(c, "管理员账号不支持自助绑定认证来源", nil)
 		return
 	}
 
@@ -347,11 +346,11 @@ func (h *Handler) BindLDAPIdentity(c *gin.Context) {
 			registerLoginFailureByUsername(ip, user.Username)
 			h.recordAuthFailure(c, "auth.bind.ldap", user.Username, false)
 			h.recordLoginLog(c, "", user.Username, services.LoginMethodLDAP, "failed", "目录账号密码错误")
-			response.HandleUnauthorized(c, "目录账号密码错误")
+			utils.HandleUnauthorized(c, "目录账号密码错误")
 			return
 		}
 		utils.Warn("LDAP 自助绑定目录校验失败", utils.String("username", user.Username), utils.Err(err))
-		response.HandleBadRequest(c, "认证源暂时不可用，请稍后重试", nil)
+		utils.HandleBadRequest(c, "认证源暂时不可用，请稍后重试", nil)
 		return
 	}
 
@@ -359,17 +358,17 @@ func (h *Handler) BindLDAPIdentity(c *gin.Context) {
 	if err != nil {
 		utils.Warn("LDAP 自助绑定失败", utils.String("username", user.Username), utils.Err(err))
 		if status != 0 {
-			response.HandleCustomError(c, status, response.CodeBadRequest, message)
+			utils.HandleCustomError(c, status, utils.CodeBadRequest, message)
 			return
 		}
-		response.HandleInternalServerError(c, "绑定失败，请稍后重试")
+		utils.HandleInternalServerError(c, "绑定失败，请稍后重试")
 		return
 	}
 
 	resetLoginFailures(ip)
 	resetLoginFailuresByUsername(ip, user.Username)
 	middleware.LogOperation(c, "auth.bind.ldap", user.Username, nil)
-	response.HandleSuccess(c, http.StatusOK, "绑定成功，本地密码已移除，请使用目录账号登录", nil)
+	utils.HandleSuccess(c, http.StatusOK, "绑定成功，本地密码已移除，请使用目录账号登录", nil)
 }
 
 // loadConfirmTargetUser 读取票据指向的同名本地账号。

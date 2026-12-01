@@ -179,6 +179,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { AdminApi } from '@/api'
@@ -224,10 +225,13 @@ const keywordInput = ref('')
 const keyword = ref('')
 const callerFilter = ref('')
 
-// 虚拟滚动
-const viewportRef = ref(null)
+// 虚拟滚动：viewport 高度随容器变化，用于计算可见行数
+const { containerRef: viewportRef, tableHeight: viewportHeight, updateTableSize } = useTableSize({
+  offsetHeight: 0,
+  minHeight: 0,
+  fallbackHeight: 0
+})
 const scrollTop = ref(0)
-const viewportHeight = ref(0)
 
 // 跟随状态
 const following = ref(true)
@@ -252,7 +256,6 @@ let reqSeq = 0
 let pollTimer = null
 let debounceTimer = null
 let highlightTimer = null
-let resizeObserver = null
 let sseCtrl = null
 let sseErrors = 0
 let streamRetryTimer = null
@@ -495,7 +498,7 @@ async function handleMount() {
     hasMoreOlder.value = !!data.has_more
     addLines((data.lines || []).map(normalizeLine), false)
     await nextTick()
-    measureViewport()
+    updateTableSize()
     scrollToBottom()
     if (locateInput.value) locate(locateInput.value)
   } catch (err) {
@@ -767,11 +770,6 @@ async function locate(target) {
 }
 
 // ============ 虚拟滚动 ============
-function measureViewport() {
-  const el = viewportRef.value
-  if (el) viewportHeight.value = el.clientHeight
-}
-
 function onScroll() {
   const el = viewportRef.value
   if (!el) return
@@ -883,8 +881,6 @@ function copyText(text) {
 
 // ============ 生命周期 ============
 onMounted(async () => {
-  resizeObserver = new ResizeObserver(measureViewport)
-  if (viewportRef.value) resizeObserver.observe(viewportRef.value)
   await loadFiles()
   if (files.value.length === 0) {
     loading.value = false
@@ -893,8 +889,7 @@ onMounted(async () => {
   await handleMount()
   // 视图就绪后再观察一次（viewport 在数据渲染后才稳定）
   await nextTick()
-  if (viewportRef.value && resizeObserver) resizeObserver.observe(viewportRef.value)
-  measureViewport()
+  updateTableSize()
 })
 
 onBeforeUnmount(() => {
@@ -903,7 +898,6 @@ onBeforeUnmount(() => {
   stopPolling()
   if (debounceTimer) clearTimeout(debounceTimer)
   if (highlightTimer) clearTimeout(highlightTimer)
-  if (resizeObserver) resizeObserver.disconnect()
   if (scrollRaf !== null) {
     cancelAnimationFrame(scrollRaf)
     scrollRaf = null

@@ -40,14 +40,15 @@
           </el-table-v2>
         </div>
         <div v-if="hotDownloads.length > 0" class="pagination-wrapper">
-          <el-pagination
-            v-model:current-page="currentPage"
+          <AppPagination
+            v-model:page="currentPage"
             v-model:page-size="pageSize"
             :total="total"
             :page-sizes="[10, 20, 50]"
             layout="total, sizes, prev, pager, next"
-            @current-change="onPageChange"
-            @size-change="onPageSizeChange"
+            :background="false"
+            @update:page="onPageChange"
+            @update:page-size="onPageSizeChange"
           />
           <span class="total-info">共 {{ total }} 个文件</span>
         </div>
@@ -57,7 +58,8 @@
 </template>
 
 <script setup>
-import { ref, h, onMounted, onUnmounted } from 'vue'
+import { ref, h, onMounted } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { MonitorApi } from '@/api'
@@ -88,24 +90,15 @@ const pageSize = ref(20)
 const loading = ref(false)
 
 // el-table-v2 需要数值宽高：宽度实时测量容器，高度按行数自适应
-const tableWrapRef = ref(null)
-const tableWidth = ref(600)
+const { containerRef: tableWrapRef, tableWidth } = useTableSize({ minHeight: 0, fallbackWidth: 600 })
 const MIN_TABLE_HEIGHT = 360
 const tableHeight = ref(MIN_TABLE_HEIGHT)
-let tableResizeObs = null
 
 // 根据当前行数计算高度：行数少则表格变矮，行数多则随内容增高
 const updateTableHeight = () => {
   const rows = hotDownloads.value.length
   tableHeight.value = rows * TableConst.ROW_HEIGHT
   if (tableHeight.value < MIN_TABLE_HEIGHT) tableHeight.value = MIN_TABLE_HEIGHT
-}
-
-const updateTableWidth = () => {
-  const el = tableWrapRef.value
-  if (el) {
-    tableWidth.value = el.clientWidth || 600
-  }
 }
 
 // 格式化
@@ -290,16 +283,6 @@ const loadHotDownloads = async () => {
 onMounted(() => {
   loadKeywords()
   loadHotDownloads()
-  updateTableHeight()
-  updateTableWidth()
-  tableResizeObs = new ResizeObserver(updateTableWidth)
-  if (tableWrapRef.value) {
-    tableResizeObs.observe(tableWrapRef.value)
-  }
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

@@ -5,7 +5,6 @@ import (
 
 	"fuzhan/internal/accessguard"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -18,7 +17,7 @@ func UploadRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := utils.GetClientIP(c)
 		if !accessguard.AcquireUpload(ip) {
-			response.HandleError(c, http.StatusTooManyRequests, response.CodeBadRequest, "上传操作过于频繁，请稍后再试", nil)
+			utils.HandleError(c, http.StatusTooManyRequests, utils.CodeBadRequest, "上传操作过于频繁，请稍后再试", nil)
 			c.Abort()
 			return
 		}

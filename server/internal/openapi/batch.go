@@ -17,7 +17,6 @@ import (
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/storage"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -83,7 +82,7 @@ func statsCacheKey(cleanPath string, top int64, allowed []string) string {
 func (h *Handler) publicScopeQuery(c *gin.Context, cleanPath string) (func() *gorm.DB, bool) {
 	allowedPaths := allowedPathEntries(c)
 	if !pathRelatedToAllowed(allowedPaths, cleanPath) {
-		response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden,
+		utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden,
 			"API Key 无权访问该路径: "+cleanPath)
 		return nil, false
 	}
@@ -123,7 +122,7 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Query("path")); raw != "" {
 		var err error
 		if cleanPath, err = normalizeOpenAPIPath(raw); err != nil {
-			response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+			utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 			return
 		}
 	}
@@ -142,7 +141,7 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 	// total 用于告知调用方是否被 limit 截断，必须保留；Count 只读索引，内存恒定。
 	var total int64
 	if err := query().WithContext(ctx).Count(&total).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件总数失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件总数失败: "+err.Error())
 		return
 	}
 
@@ -152,7 +151,7 @@ func (h *Handler) ExportFiles(c *gin.Context) {
 		Select("id, file_name, full_path, root_name, file_path, file_size, is_dir, mod_time, xxh3_hash, notes, download_count").
 		Order("root_name ASC, file_path ASC").Limit(int(limit)).Rows()
 	if err != nil {
-		response.HandleInternalServerError(c, "导出文件元数据失败: "+err.Error())
+		utils.HandleInternalServerError(c, "导出文件元数据失败: "+err.Error())
 		return
 	}
 	defer rows.Close()
@@ -212,7 +211,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Query("path")); raw != "" {
 		var err error
 		if cleanPath, err = normalizeOpenAPIPath(raw); err != nil {
-			response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+			utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 			return
 		}
 	}
@@ -229,7 +228,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 	// 聚合结果短时缓存：同一路径 + top + 可见范围在 60s 内直接复用，避免高频轮询重复全量统计。
 	cacheKey := statsCacheKey(cleanPath, top, allowedPathEntries(c))
 	if data, hit := h.loadStatsCache(cacheKey); hit {
-		response.HandleSuccess(c, http.StatusOK, "", data)
+		utils.HandleSuccess(c, http.StatusOK, "", data)
 		return
 	}
 	ctx := c.Request.Context()
@@ -245,7 +244,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 			"SUM(CASE WHEN is_dir THEN 0 ELSE 1 END) AS file_count, " +
 			"SUM(CASE WHEN is_dir THEN 1 ELSE 0 END) AS dir_count, " +
 			"COALESCE(SUM(file_size), 0) AS total_size").Scan(&agg).Error; err != nil {
-		response.HandleInternalServerError(c, "统计目录规模失败: "+err.Error())
+		utils.HandleInternalServerError(c, "统计目录规模失败: "+err.Error())
 		return
 	}
 
@@ -258,7 +257,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Select("file_name, file_size").Order("id ASC").
 		Limit(maxStatsScanLimit + 1).Find(&rows).Error; err != nil {
-		response.HandleInternalServerError(c, "统计扩展名分布失败: "+err.Error())
+		utils.HandleInternalServerError(c, "统计扩展名分布失败: "+err.Error())
 		return
 	}
 	partial := len(rows) > maxStatsScanLimit
@@ -299,13 +298,13 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 	var largest []models.FileRecordPublic
 	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Order("file_size DESC").Limit(int(top)).Find(&largest).Error; err != nil {
-		response.HandleInternalServerError(c, "统计大文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "统计大文件失败: "+err.Error())
 		return
 	}
 	var recent []models.FileRecordPublic
 	if err := query().WithContext(ctx).Where("is_dir = ?", false).
 		Order("mod_time DESC").Limit(int(top)).Find(&recent).Error; err != nil {
-		response.HandleInternalServerError(c, "统计最近修改文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "统计最近修改文件失败: "+err.Error())
 		return
 	}
 
@@ -335,7 +334,7 @@ func (h *Handler) StatsFiles(c *gin.Context) {
 		"recent_files":     toBrief(recent),
 	}
 	h.storeStatsCache(cacheKey, data)
-	response.HandleSuccess(c, http.StatusOK, "", data)
+	utils.HandleSuccess(c, http.StatusOK, "", data)
 }
 
 // fileExtKey 归一化文件扩展名：小写、去点；无扩展名统一归为「(无扩展名)」。
@@ -364,25 +363,25 @@ type BatchMoveRequest struct {
 func (h *Handler) BatchMove(c *gin.Context) {
 	var req BatchMoveRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个）与 target_dir", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个）与 target_dir", nil)
 		return
 	}
 	paths, msg := normalizeBatchPaths(req.Paths)
 	if msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 	targetDir, err := normalizeOpenAPIPath(req.TargetDir)
 	if err != nil {
-		response.HandleBadRequest(c, "target_dir 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "target_dir 参数非法: "+err.Error(), nil)
 		return
 	}
 	if len(splitPath(targetDir)) < 1 {
-		response.HandleBadRequest(c, "target_dir 格式错误: 需要 /rootName[/subdir]", nil)
+		utils.HandleBadRequest(c, "target_dir 格式错误: 需要 /rootName[/subdir]", nil)
 		return
 	}
 	if h.fileSvc == nil {
-		response.HandleInternalServerError(c, "文件服务不可用")
+		utils.HandleInternalServerError(c, "文件服务不可用")
 		return
 	}
 	// 目标目录必须在允许范围内；源路径逐条校验（越界记为该项失败，不中断整批）。
@@ -526,7 +525,7 @@ func (h *Handler) BatchMove(c *gin.Context) {
 	if !req.DryRun && succeeded > 0 {
 		middleware.LogOperation(c, "file.batch_move", targetDir, nil)
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"dry_run":    req.DryRun,
 		"target_dir": targetDir,
 		"total":      len(paths),
@@ -549,16 +548,16 @@ type BatchDeleteRequest struct {
 func (h *Handler) BatchDelete(c *gin.Context) {
 	var req BatchDeleteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个）", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个）", nil)
 		return
 	}
 	paths, msg := normalizeBatchPaths(req.Paths)
 	if msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 	if h.fileSvc == nil {
-		response.HandleInternalServerError(c, "文件服务不可用")
+		utils.HandleInternalServerError(c, "文件服务不可用")
 		return
 	}
 	allowed := allowedPathEntries(c)
@@ -697,7 +696,7 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 	if !req.DryRun && succeeded > 0 {
 		middleware.LogOperation(c, "file.batch_delete", fmt.Sprintf("%d 个对象", succeeded), nil)
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"dry_run":   req.DryRun,
 		"total":     len(paths),
 		"succeeded": succeeded,
@@ -723,12 +722,12 @@ type BatchNotesRequest struct {
 func (h *Handler) BatchNotes(c *gin.Context) {
 	var req BatchNotesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个），mode 仅支持 replace / append", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: 需要 paths（1-500 个），mode 仅支持 replace / append", nil)
 		return
 	}
 	paths, msg := normalizeBatchPaths(req.Paths)
 	if msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 	mode := strings.TrimSpace(req.Mode)
@@ -737,11 +736,11 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 	}
 	notes := req.Notes
 	if utf8.RuneCountInString(notes) > maxBatchNotesRunes {
-		response.HandleBadRequest(c, fmt.Sprintf("notes 长度不能超过 %d 个字符", maxBatchNotesRunes), nil)
+		utils.HandleBadRequest(c, fmt.Sprintf("notes 长度不能超过 %d 个字符", maxBatchNotesRunes), nil)
 		return
 	}
 	if h.indexSvc == nil {
-		response.HandleInternalServerError(c, "索引服务不可用")
+		utils.HandleInternalServerError(c, "索引服务不可用")
 		return
 	}
 	allowed := allowedPathEntries(c)
@@ -799,7 +798,7 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 		if err := h.db.WithContext(ctx).
 			Where("root_name IN ? AND file_path IN ? AND status = ?", roots, rels, models.FileStatusActive).
 			Find(&found).Error; err != nil {
-			response.HandleInternalServerError(c, "查询文件记录失败: "+err.Error())
+			utils.HandleInternalServerError(c, "查询文件记录失败: "+err.Error())
 			return
 		}
 		for i := range found {
@@ -868,7 +867,7 @@ func (h *Handler) BatchNotes(c *gin.Context) {
 	if !req.DryRun && succeeded > 0 {
 		middleware.LogOperation(c, "file.batch_notes", fmt.Sprintf("%d 个对象", succeeded), nil)
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"dry_run":   req.DryRun,
 		"mode":      mode,
 		"total":     len(paths),

@@ -8,7 +8,6 @@ import (
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/version"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -134,7 +133,7 @@ func (hh *HealthHandler) Health(c *gin.Context) {
 		Timestamp: utils.Now().Format(time.RFC3339),
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "服务运行正常", resp)
+	utils.HandleSuccess(c, http.StatusOK, "服务运行正常", resp)
 }
 
 // ReadyResponse 就绪检查响应结构体
@@ -189,5 +188,5 @@ func (hh *HealthHandler) Ready(c *gin.Context) {
 		Version: version.Version,
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "就绪检查完成", resp)
+	utils.HandleSuccess(c, http.StatusOK, "就绪检查完成", resp)
 }

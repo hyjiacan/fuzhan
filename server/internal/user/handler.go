@@ -3,7 +3,6 @@ package user
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -35,15 +34,8 @@ func currentUser(c *gin.Context) string {
 
 // pageParams 解析分页参数，返回规范化后的 page/pageSize
 func pageParams(c *gin.Context) (int, int) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if page < 1 {
-		page = 1
-	}
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
-	return page, pageSize
+	q := utils.ParsePagination(c, 20, 100)
+	return q.Page, q.PageSize
 }
 
 // parseTimeParam 解析时间范围参数，兼容 RFC3339（前端 toISOString）与常见日期格式；

@@ -73,14 +73,15 @@
       </el-table>
       <el-empty v-if="!loading && onlineList.length === 0" description="当前没有在线 IP" :image-size="80" />
       <div class="pagination-wrap" v-if="total > 0">
-        <el-pagination
-          v-model:current-page="page"
+        <AppPagination
+          v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="loadData"
-          @size-change="onPageSizeChange"
+          :background="false"
+          @update:page="loadData"
+          @update:page-size="onPageSizeChange"
         />
       </div>
     </div>
@@ -88,10 +89,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { AdminApi } from '@/api'
 import { ChannelUtils } from '@/utils'
+import { useTableSize } from '@/composables/useTableSize'
 
 // ============ 状态 ============
 const loading = ref(false)
@@ -105,17 +107,8 @@ const total = ref(0)
 const CHANNEL_META = ChannelUtils.META
 
 // 普通 el-table 需要通过容器测量提供 max-height，实现受控的高度内滚动
-const wrapRef = ref(null)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = wrapRef.value
-  if (el) {
-    const height = el.clientHeight || 400
-    // 预留分页高度，避免表格把分页挤出可视区
-    tableHeight.value = height > 60 ? height - 61 : height
-  }
-}
+// 预留 61px 分页高度，避免表格把分页挤出可视区
+const { containerRef: wrapRef, tableHeight } = useTableSize({ offsetHeight: 61, minHeight: 0, fallbackHeight: 400 })
 
 // ============ 格式化 ============
 const formatDuration = (seconds) => {
@@ -164,16 +157,7 @@ const onPageSizeChange = () => {
 
 // 手动刷新：进入页面时加载一次，之后由用户点击「刷新」按钮触发（不再自动轮询）
 onMounted(() => {
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (wrapRef.value) {
-    tableResizeObs.observe(wrapRef.value)
-  }
   loadData()
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

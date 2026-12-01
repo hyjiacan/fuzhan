@@ -75,14 +75,15 @@
             />
           </div>
           <div class="pagination-wrap" v-if="zombieTotal > 0">
-            <el-pagination
-              v-model:current-page="zombiePage"
+            <AppPagination
+              v-model:page="zombiePage"
               v-model:page-size="zombiePageSize"
               :total="zombieTotal"
               :page-sizes="[10, 20, 50, 100]"
               layout="total, sizes, prev, pager, next"
-              @current-change="onZombiePageChange"
-              @size-change="onZombiePageSizeChange"
+              :background="false"
+              @update:page="onZombiePageChange"
+              @update:page-size="onZombiePageSizeChange"
             />
           </div>
         </el-card>
@@ -153,14 +154,15 @@
             />
           </div>
           <div class="pagination-wrap" v-if="urlTotal > urlPageSize">
-            <el-pagination
-              v-model:current-page="urlPage"
+            <AppPagination
+              v-model:page="urlPage"
               v-model:page-size="urlPageSize"
               :total="urlTotal"
               :page-sizes="[10, 20, 50, 100]"
               layout="total, sizes, prev, pager, next"
-              @current-change="loadURLTasks"
-              @size-change="onURLPageSizeChange"
+              :background="false"
+              @update:page="loadURLTasks"
+              @update:page-size="onURLPageSizeChange"
             />
           </div>
         </el-card>
@@ -197,7 +199,8 @@
 
 <script setup>
 import { TableConst } from '@/utils'
-import { ref, h, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, h, onMounted, nextTick } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { useZombieSessions } from './admin/useZombieSessions'
 import { useUrlTasks } from './admin/useUrlTasks'
 import { formatSize } from './admin/uploadHelpers'
@@ -216,24 +219,18 @@ const TrashIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox:
 ])
 
 // ============ 尺寸测量 ============
-const zombieWrapRef = ref(null)
-const urlWrapRef = ref(null)
-const zombieTableWidth = ref(600)
-const zombieTableHeight = ref(300)
-const urlTableWidth = ref(600)
-const urlTableHeight = ref(300)
-let tableResizeObs = null
+// 两个 tab 容器分别监听，隐藏 tab 宽度为 0 时回落到默认值
+const zombieSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const urlSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const zombieWrapRef = zombieSize.containerRef
+const urlWrapRef = urlSize.containerRef
+const zombieTableWidth = zombieSize.tableWidth
+const zombieTableHeight = zombieSize.tableHeight
+const urlTableWidth = urlSize.tableWidth
+const urlTableHeight = urlSize.tableHeight
 const updateTableSize = () => {
-  const z = zombieWrapRef.value
-  if (z && z.clientWidth > 0) {
-    zombieTableWidth.value = z.clientWidth
-    zombieTableHeight.value = z.clientHeight || 300
-  }
-  const u = urlWrapRef.value
-  if (u && u.clientWidth > 0) {
-    urlTableWidth.value = u.clientWidth
-    urlTableHeight.value = u.clientHeight || 300
-  }
+  zombieSize.updateTableSize()
+  urlSize.updateTableSize()
 }
 
 // ============ 僵尸文件部分 ============
@@ -259,16 +256,8 @@ const {
 } = url
 
 onMounted(() => {
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (zombieWrapRef.value) tableResizeObs.observe(zombieWrapRef.value)
-  if (urlWrapRef.value) tableResizeObs.observe(urlWrapRef.value)
   loadZombieSessions()
   loadURLTasks(() => nextTick(updateTableSize))
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

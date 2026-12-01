@@ -90,12 +90,13 @@
           />
         </div>
         <div class="pagination-wrap pagination-wrap--center" v-if="uploadTotal > 0">
-          <el-pagination
-            v-model:current-page="uploadPage"
+          <AppPagination
+            v-model:page="uploadPage"
             :page-size="pageSize"
             :total="uploadTotal"
             layout="prev, pager, next"
-            @current-change="() => loadRecords('upload')"
+            :background="false"
+            @update:page="() => loadRecords('upload')"
           />
         </div>
       </el-tab-pane>
@@ -112,12 +113,13 @@
           />
         </div>
         <div class="pagination-wrap pagination-wrap--center" v-if="downloadTotal > 0">
-          <el-pagination
-            v-model:current-page="downloadPage"
+          <AppPagination
+            v-model:page="downloadPage"
             :page-size="pageSize"
             :total="downloadTotal"
             layout="prev, pager, next"
-            @current-change="() => loadRecords('download')"
+            :background="false"
+            @update:page="() => loadRecords('download')"
           />
         </div>
       </el-tab-pane>
@@ -134,12 +136,13 @@
           />
         </div>
         <div class="pagination-wrap pagination-wrap--center" v-if="searchTotal > 0">
-          <el-pagination
-            v-model:current-page="searchPage"
+          <AppPagination
+            v-model:page="searchPage"
             :page-size="pageSize"
             :total="searchTotal"
             layout="prev, pager, next"
-            @current-change="() => loadRecords('search')"
+            :background="false"
+            @update:page="() => loadRecords('search')"
           />
         </div>
       </el-tab-pane>
@@ -156,12 +159,13 @@
           />
         </div>
         <div class="pagination-wrap pagination-wrap--center" v-if="previewTotal > 0">
-          <el-pagination
-            v-model:current-page="previewPage"
+          <AppPagination
+            v-model:page="previewPage"
             :page-size="pageSize"
             :total="previewTotal"
             layout="prev, pager, next"
-            @current-change="() => loadRecords('preview')"
+            :background="false"
+            @update:page="() => loadRecords('preview')"
           />
         </div>
       </el-tab-pane>
@@ -178,12 +182,13 @@
           />
         </div>
         <div class="pagination-wrap pagination-wrap--center" v-if="deleteTotal > 0">
-          <el-pagination
-            v-model:current-page="deletePage"
+          <AppPagination
+            v-model:page="deletePage"
             :page-size="pageSize"
             :total="deleteTotal"
             layout="prev, pager, next"
-            @current-change="() => loadRecords('delete')"
+            :background="false"
+            @update:page="() => loadRecords('delete')"
           />
         </div>
       </el-tab-pane>
@@ -192,7 +197,8 @@
 </template>
 
 <script setup>
-import { ref, h, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, h, onMounted, nextTick, watch } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElButton, ElTag } from 'element-plus'
 import { FileApi, AdminApi } from '@/api'
@@ -247,49 +253,34 @@ const DeleteIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox
 ])
 
 // ============ el-table-v2 尺寸测量 ============
-const uploadWrapRef = ref(null)
-const downloadWrapRef = ref(null)
-const searchWrapRef = ref(null)
-const previewWrapRef = ref(null)
-const deleteWrapRef = ref(null)
-const uploadWidth = ref(600)
-const uploadHeight = ref(300)
-const downloadWidth = ref(600)
-const downloadHeight = ref(300)
-const searchWidth = ref(600)
-const searchHeight = ref(300)
-const previewWidth = ref(600)
-const previewHeight = ref(300)
-const deleteWidth = ref(600)
-const deleteHeight = ref(300)
-let tableResizeObs = null
+// 5 个 tab 各有一个容器，分别监听；隐藏 tab 尺寸为 0 时回落到默认值
+const uploadSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const downloadSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const searchSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const previewSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const deleteSize = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 300 })
+const uploadWrapRef = uploadSize.containerRef
+const downloadWrapRef = downloadSize.containerRef
+const searchWrapRef = searchSize.containerRef
+const previewWrapRef = previewSize.containerRef
+const deleteWrapRef = deleteSize.containerRef
+const uploadWidth = uploadSize.tableWidth
+const uploadHeight = uploadSize.tableHeight
+const downloadWidth = downloadSize.tableWidth
+const downloadHeight = downloadSize.tableHeight
+const searchWidth = searchSize.tableWidth
+const searchHeight = searchSize.tableHeight
+const previewWidth = previewSize.tableWidth
+const previewHeight = previewSize.tableHeight
+const deleteWidth = deleteSize.tableWidth
+const deleteHeight = deleteSize.tableHeight
 
 const updateTableSize = () => {
-  const u = uploadWrapRef.value
-  if (u && u.clientWidth > 0) {
-    uploadWidth.value = u.clientWidth
-    uploadHeight.value = u.clientHeight || 300
-  }
-  const d = downloadWrapRef.value
-  if (d && d.clientWidth > 0) {
-    downloadWidth.value = d.clientWidth
-    downloadHeight.value = d.clientHeight || 300
-  }
-  const s = searchWrapRef.value
-  if (s && s.clientWidth > 0) {
-    searchWidth.value = s.clientWidth
-    searchHeight.value = s.clientHeight || 300
-  }
-  const p = previewWrapRef.value
-  if (p && p.clientWidth > 0) {
-    previewWidth.value = p.clientWidth
-    previewHeight.value = p.clientHeight || 300
-  }
-  const del = deleteWrapRef.value
-  if (del && del.clientWidth > 0) {
-    deleteWidth.value = del.clientWidth
-    deleteHeight.value = del.clientHeight || 300
-  }
+  uploadSize.updateTableSize()
+  downloadSize.updateTableSize()
+  searchSize.updateTableSize()
+  previewSize.updateTableSize()
+  deleteSize.updateTableSize()
 }
 
 // ============ 表格列定义 ============
@@ -592,22 +583,11 @@ const handleClearRecords = async (action) => {
 // ============ 初始化 ============
 
 onMounted(() => {
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (uploadWrapRef.value) tableResizeObs.observe(uploadWrapRef.value)
-  if (downloadWrapRef.value) tableResizeObs.observe(downloadWrapRef.value)
-  if (searchWrapRef.value) tableResizeObs.observe(searchWrapRef.value)
-  if (previewWrapRef.value) tableResizeObs.observe(previewWrapRef.value)
-  if (deleteWrapRef.value) tableResizeObs.observe(deleteWrapRef.value)
   // 支持从看板等入口通过 ?tab=xxx 直接定位到对应 tab
   const tabQuery = route.query.tab
   const initialTab = ['upload', 'download', 'search', 'preview', 'delete'].includes(tabQuery) ? tabQuery : 'upload'
   activeTab.value = initialTab
   loadRecords(initialTab)
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 
 watch(activeTab, () => {

@@ -2,7 +2,6 @@ package file
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -59,8 +58,8 @@ func NewRecentHandler(recordRepo repositories.AuditStore, db *gorm.DB) *RecentHa
 // GetRecent 获取最近上传记录（不限IP，用于最近上传页面）
 // 支持分页参数 page 和 pageSize
 func (h *RecentHandler) GetRecent(c *gin.Context) {
-	pageStr := c.DefaultQuery("page", "1")
-	pageSizeStr := c.DefaultQuery("page_size", "20")
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 	action := c.Query("action")
 	channel := c.Query("channel")
 
@@ -78,16 +77,6 @@ func (h *RecentHandler) GetRecent(c *gin.Context) {
 	if !isValidChannel(channel) {
 		utils.HandleErrorCompat(c, http.StatusBadRequest, "非法的channel参数，有效值: web, ftp, webdav, openapi, unknown", nil)
 		return
-	}
-
-	page, _ := strconv.Atoi(pageStr)
-	if page < 1 {
-		page = 1
-	}
-
-	pageSize, _ := strconv.Atoi(pageSizeStr)
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
 	}
 
 	records, total, err := h.recordRepo.ListRecentAllPaginated(page, pageSize, action, channel)

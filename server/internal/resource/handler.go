@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,7 +29,7 @@ func NewHandler(collector *Collector) *Handler {
 
 // Snapshot 实时快照 + 最近内存采样曲线
 func (h *Handler) Snapshot(c *gin.Context) {
-	response.HandleSuccess(c, http.StatusOK, "", h.collector.Snapshot())
+	utils.HandleSuccess(c, http.StatusOK, "", h.collector.Snapshot())
 }
 
 // Stream 以 SSE 推送实时快照：连接建立时先发一帧当前快照，此后每次采样广播一帧。
@@ -50,7 +49,7 @@ func (h *Handler) Stream(c *gin.Context) {
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
 		utils.Warn("当前环境不支持 SSE（响应写入器不支持 Flush）")
-		response.HandleInternalServerError(c, "当前环境不支持实时推送")
+		utils.HandleInternalServerError(c, "当前环境不支持实时推送")
 		return
 	}
 
@@ -102,13 +101,13 @@ func writeSSEFrame(c *gin.Context, flusher http.Flusher, rt Realtime) bool {
 func (h *Handler) History(c *gin.Context) {
 	scope := c.DefaultQuery("scope", ScopeServer)
 	if scope != ScopeServer && scope != ScopeProgram {
-		response.HandleBadRequest(c, "无效的 scope，应为 server 或 program", nil)
+		utils.HandleBadRequest(c, "无效的 scope，应为 server 或 program", nil)
 		return
 	}
 	r := c.DefaultQuery("range", "24h")
 	dur := parseRange(r)
 	if dur <= 0 {
-		response.HandleBadRequest(c, "无效的 range，可选 1h/6h/24h/7d", nil)
+		utils.HandleBadRequest(c, "无效的 range，可选 1h/6h/24h/7d", nil)
 		return
 	}
 	now := utils.Now()
@@ -116,11 +115,11 @@ func (h *Handler) History(c *gin.Context) {
 	pts, err := h.collector.History(scope, from, now)
 	if err != nil {
 		utils.Warn("查询资源监控历史失败", utils.String("scope", scope), utils.Err(err))
-		response.HandleInternalServerError(c, "查询资源监控历史失败")
+		utils.HandleInternalServerError(c, "查询资源监控历史失败")
 		return
 	}
 	pts = downsample(pts)
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"scope":  scope,
 		"range":  r,
 		"points": pts,

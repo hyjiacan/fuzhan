@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"fuzhan/internal/admin"
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/file"
 	"fuzhan/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -25,6 +25,11 @@ func getAdminURLDownloadTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("迁移数据库失败: %v", err)
 	}
 	return db
+}
+
+// newAdminURLTaskHandler 构造仅用于管理端 URL 任务测试的处理器（未用到的依赖传 nil）
+func newAdminURLTaskHandler(db *gorm.DB) *file.UploadSessionHandler {
+	return file.NewUploadSessionHandler(nil, db, 0, nil, nil, nil)
 }
 
 func seedURLDownloadTasks(t *testing.T, db *gorm.DB) {
@@ -70,10 +75,10 @@ func seedURLDownloadTasks(t *testing.T, db *gorm.DB) {
 func TestAdminURLDownloadHandler_ListAll(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks?page=1&page_size=10", nil)
 	w := httptest.NewRecorder()
@@ -111,10 +116,10 @@ func TestAdminURLDownloadHandler_ListAll(t *testing.T) {
 func TestAdminURLDownloadHandler_ListByStatus(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks?status=failed", nil)
 	w := httptest.NewRecorder()
@@ -150,10 +155,10 @@ func TestAdminURLDownloadHandler_ListByStatus(t *testing.T) {
 func TestAdminURLDownloadHandler_ListPagination(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	// 每页 2 条
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks?page=1&page_size=2", nil)
@@ -191,10 +196,10 @@ func TestAdminURLDownloadHandler_ListPagination(t *testing.T) {
 func TestAdminURLDownloadHandler_ListDefaultParams(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks", nil)
 	w := httptest.NewRecorder()
@@ -219,10 +224,10 @@ func TestAdminURLDownloadHandler_ListDefaultParams(t *testing.T) {
 func TestAdminURLDownloadHandler_RetrySuccess(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.POST("/admin/url-tasks/:id/retry", handler.RetryURLTask)
+	router.POST("/admin/url-tasks/:id/retry", handler.AdminRetryURLTask)
 
 	req := httptest.NewRequest(http.MethodPost, "/admin/url-tasks/task-003/retry", nil)
 	w := httptest.NewRecorder()
@@ -256,10 +261,10 @@ func TestAdminURLDownloadHandler_RetrySuccess(t *testing.T) {
 func TestAdminURLDownloadHandler_RetryNonFailed(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.POST("/admin/url-tasks/:id/retry", handler.RetryURLTask)
+	router.POST("/admin/url-tasks/:id/retry", handler.AdminRetryURLTask)
 
 	// 尝试重试 pending 状态的任务
 	req := httptest.NewRequest(http.MethodPost, "/admin/url-tasks/task-001/retry", nil)
@@ -285,10 +290,10 @@ func TestAdminURLDownloadHandler_RetryNonFailed(t *testing.T) {
 // TestAdminURLDownloadHandler_RetryNotFound 测试重试不存在的任务
 func TestAdminURLDownloadHandler_RetryNotFound(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.POST("/admin/url-tasks/:id/retry", handler.RetryURLTask)
+	router.POST("/admin/url-tasks/:id/retry", handler.AdminRetryURLTask)
 
 	req := httptest.NewRequest(http.MethodPost, "/admin/url-tasks/non-existent/retry", nil)
 	w := httptest.NewRecorder()
@@ -303,10 +308,10 @@ func TestAdminURLDownloadHandler_RetryNotFound(t *testing.T) {
 func TestAdminURLDownloadHandler_DeleteSuccess(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.DELETE("/admin/url-tasks/:id", handler.DeleteURLTask)
+	router.DELETE("/admin/url-tasks/:id", handler.AdminDeleteURLTask)
 
 	req := httptest.NewRequest(http.MethodDelete, "/admin/url-tasks/task-001", nil)
 	w := httptest.NewRecorder()
@@ -337,10 +342,10 @@ func TestAdminURLDownloadHandler_DeleteSuccess(t *testing.T) {
 // TestAdminURLDownloadHandler_DeleteNotFound 测试删除不存在的任务
 func TestAdminURLDownloadHandler_DeleteNotFound(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.DELETE("/admin/url-tasks/:id", handler.DeleteURLTask)
+	router.DELETE("/admin/url-tasks/:id", handler.AdminDeleteURLTask)
 
 	req := httptest.NewRequest(http.MethodDelete, "/admin/url-tasks/non-existent", nil)
 	w := httptest.NewRecorder()
@@ -378,10 +383,10 @@ func TestAdminURLDownloadHandler_DeleteWithTempFile(t *testing.T) {
 	// 设置临时文件目录（为测试目录，不影响）
 	appconfig.GlobalConfig.Storage.Temp.Path = tmpDir
 
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.DELETE("/admin/url-tasks/:id", handler.DeleteURLTask)
+	router.DELETE("/admin/url-tasks/:id", handler.AdminDeleteURLTask)
 
 	req := httptest.NewRequest(http.MethodDelete, "/admin/url-tasks/task-with-temp", nil)
 	w := httptest.NewRecorder()
@@ -419,10 +424,10 @@ func TestAdminURLDownloadHandler_RetryCleansTempFile(t *testing.T) {
 		t.Fatalf("创建测试数据失败: %v", err)
 	}
 
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.POST("/admin/url-tasks/:id/retry", handler.RetryURLTask)
+	router.POST("/admin/url-tasks/:id/retry", handler.AdminRetryURLTask)
 
 	req := httptest.NewRequest(http.MethodPost, "/admin/url-tasks/task-retry-clean/retry", nil)
 	w := httptest.NewRecorder()
@@ -454,10 +459,10 @@ func TestAdminURLDownloadHandler_RetryCleansTempFile(t *testing.T) {
 func TestAdminURLDownloadHandler_InvalidQueryParams(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	// pageSize 超过上限
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks?page=1&page_size=200", nil)
@@ -498,10 +503,10 @@ func TestAdminURLDownloadHandler_InvalidQueryParams(t *testing.T) {
 func TestAdminURLDownloadHandler_EmptyStatusFilter(t *testing.T) {
 	db := getAdminURLDownloadTestDB(t)
 	seedURLDownloadTasks(t, db)
-	handler := admin.NewURLDownloadHandler(db)
+	handler := newAdminURLTaskHandler(db)
 
 	router := gin.New()
-	router.GET("/admin/url-tasks", handler.ListURLTasks)
+	router.GET("/admin/url-tasks", handler.AdminListURLTasks)
 
 	// 用不存在的状态过滤
 	req := httptest.NewRequest(http.MethodGet, "/admin/url-tasks?status=invalid_status", nil)

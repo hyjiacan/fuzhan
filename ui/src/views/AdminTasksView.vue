@@ -151,13 +151,14 @@
       </div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end;">
-          <el-pagination
+          <AppPagination
             v-if="totalPages > 1"
-            v-model:current-page="currentPage"
+            v-model:page="currentPage"
             :total="totalCount"
             :page-size="pageSize"
             layout="prev, pager, next"
-            @current-change="onPageChange"
+            :background="false"
+            @update:page="onPageChange"
           />
         </div>
       </template>

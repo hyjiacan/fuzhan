@@ -22,7 +22,6 @@ import (
 	"fuzhan/internal/storage"
 	"fuzhan/internal/utils"
 	"fuzhan/pkg/pathutils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -30,7 +29,7 @@ import (
 // GetScopeCatalog 返回可授予的 OpenAPI 接口权限目录（管理端按分组渲染）
 // GET /api/v1/web/admin/open-api/scopes
 func (h *Handler) GetScopeCatalog(c *gin.Context) {
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{"scopes": models.OpenAPIScopeCatalog()})
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"scopes": models.OpenAPIScopeCatalog()})
 }
 
 // escapeLike 转义 LIKE 通配符（% _ 及转义符自身），须配合 SQL 的 ESCAPE '\' 使用，
@@ -114,14 +113,14 @@ func optionalIntQuery(c *gin.Context, name string, def, min, max int64) (int64, 
 	}
 	v, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
-		response.HandleBadRequest(c, name+" 必须为整数", nil)
+		utils.HandleBadRequest(c, name+" 必须为整数", nil)
 		return 0, false
 	}
 	if v < min || (max > 0 && v > max) {
 		if max > 0 {
-			response.HandleBadRequest(c, fmt.Sprintf("%s 取值范围为 %d-%d", name, min, max), nil)
+			utils.HandleBadRequest(c, fmt.Sprintf("%s 取值范围为 %d-%d", name, min, max), nil)
 		} else {
-			response.HandleBadRequest(c, fmt.Sprintf("%s 不能小于 %d", name, min), nil)
+			utils.HandleBadRequest(c, fmt.Sprintf("%s 不能小于 %d", name, min), nil)
 		}
 		return 0, false
 	}
@@ -139,7 +138,7 @@ func optionalEnumQuery(c *gin.Context, name, def string, allowed ...string) (str
 			return raw, true
 		}
 	}
-	response.HandleBadRequest(c, fmt.Sprintf("%s 仅支持 %s", name, strings.Join(allowed, " / ")), nil)
+	utils.HandleBadRequest(c, fmt.Sprintf("%s 仅支持 %s", name, strings.Join(allowed, " / ")), nil)
 	return "", false
 }
 
@@ -179,13 +178,13 @@ func handleFileServiceError(c *gin.Context, err error) {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "不存在"):
-		response.HandleNotFound(c, msg)
+		utils.HandleNotFound(c, msg)
 	case strings.Contains(msg, "已存在"):
-		response.HandleErrorCompat(c, http.StatusConflict, msg, nil)
+		utils.HandleErrorCompat(c, http.StatusConflict, msg, nil)
 	case strings.Contains(msg, "无法访问"), strings.Contains(msg, "失败"):
-		response.HandleInternalServerError(c, msg)
+		utils.HandleInternalServerError(c, msg)
 	default:
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 	}
 }
 
@@ -223,16 +222,16 @@ func handleUploadChunkError(c *gin.Context, err error) {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "会话不存在"):
-		response.HandleNotFound(c, msg)
+		utils.HandleNotFound(c, msg)
 	case strings.Contains(msg, "会话已过期"):
-		response.HandleErrorCompat(c, http.StatusConflict, msg+", 请重新 init", nil)
+		utils.HandleErrorCompat(c, http.StatusConflict, msg+", 请重新 init", nil)
 	case strings.Contains(msg, "无效的分片索引"), strings.Contains(msg, "无效的分片大小"),
 		strings.Contains(msg, "xxh3校验"):
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 	case strings.Contains(msg, "超过限制"):
-		response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, msg, nil)
+		utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, msg, nil)
 	default:
-		response.HandleInternalServerError(c, msg)
+		utils.HandleInternalServerError(c, msg)
 	}
 }
 
@@ -244,7 +243,7 @@ func (h *Handler) ListFiles(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Param("path")); raw != "" {
 		var err error
 		if cleanPath, err = normalizeOpenAPIPath(raw); err != nil {
-			response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+			utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 			return
 		}
 	}
@@ -272,7 +271,7 @@ func (h *Handler) ListFiles(c *gin.Context) {
 	// 路径授权：允许列出允许范围的上级目录，但只返回允许范围内的条目。
 	allowedPaths := allowedPathEntries(c)
 	if !pathRelatedToAllowed(allowedPaths, cleanPath) {
-		response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden,
+		utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden,
 			"API Key 无权访问该路径: "+cleanPath)
 		return
 	}
@@ -297,7 +296,7 @@ func (h *Handler) ListFiles(c *gin.Context) {
 
 	var total int64
 	if err := dbQuery.Count(&total).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件列表失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件列表失败: "+err.Error())
 		return
 	}
 
@@ -312,7 +311,7 @@ func (h *Handler) ListFiles(c *gin.Context) {
 	var records []models.FileRecordPublic
 	if err := dbQuery.Order(orderField + " " + orderDir).
 		Offset(int(offset)).Limit(int(pageSize)).Find(&records).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件列表失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件列表失败: "+err.Error())
 		return
 	}
 
@@ -330,7 +329,7 @@ func (h *Handler) ListFiles(c *gin.Context) {
 		})
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"path":  cleanPath,
 		"files": files,
 		"pagination": gin.H{
@@ -349,7 +348,7 @@ func (h *Handler) SearchFiles(c *gin.Context) {
 	rawQuery := c.Query("query")
 	keywords := strings.Fields(rawQuery)
 	if len(keywords) == 0 {
-		response.HandleBadRequest(c, "缺少搜索关键词 query", nil)
+		utils.HandleBadRequest(c, "缺少搜索关键词 query", nil)
 		return
 	}
 
@@ -363,7 +362,7 @@ func (h *Handler) SearchFiles(c *gin.Context) {
 	}
 	exts, err := parseSearchExtensions(c.Query("ext"))
 	if err != nil {
-		response.HandleBadRequest(c, "ext 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "ext 参数非法: "+err.Error(), nil)
 		return
 	}
 
@@ -397,7 +396,7 @@ func (h *Handler) SearchFiles(c *gin.Context) {
 
 	var total int64
 	if err := dbQuery.Count(&total).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件失败: "+err.Error())
 		return
 	}
 
@@ -405,7 +404,7 @@ func (h *Handler) SearchFiles(c *gin.Context) {
 	var records []models.FileRecordPublic
 	if err := dbQuery.Order("file_name ASC").
 		Offset(int(offset)).Limit(int(pageSize)).Find(&records).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件失败: "+err.Error())
 		return
 	}
 
@@ -430,7 +429,7 @@ func (h *Handler) SearchFiles(c *gin.Context) {
 		suggestions = h.buildSearchSuggestions(rawQuery, 10)
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"results":     files,
 		"suggestions": suggestions,
 		"pagination": gin.H{
@@ -523,18 +522,18 @@ func (h *Handler) buildSearchSuggestions(q string, limit int) []string {
 func (h *Handler) DownloadFile(c *gin.Context) {
 	pathStr := strings.TrimSpace(c.Param("path"))
 	if pathStr == "" {
-		response.HandleBadRequest(c, "缺少路径参数", nil)
+		utils.HandleBadRequest(c, "缺少路径参数", nil)
 		return
 	}
 	cleanPath, err := normalizeOpenAPIPath(pathStr)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return
 	}
 
 	parts := splitPath(cleanPath)
 	if len(parts) < 2 {
-		response.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
+		utils.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
 		return
 	}
 	if !requirePathAllowed(c, cleanPath) {
@@ -553,21 +552,21 @@ func (h *Handler) DownloadFile(c *gin.Context) {
 	if err := h.db.Where("root_name = ? AND file_path = ? AND status = ?",
 		rootName, relPath, models.FileStatusActive).First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.HandleNotFound(c, "文件不存在: "+rootName+relPath)
+			utils.HandleNotFound(c, "文件不存在: "+rootName+relPath)
 			return
 		}
-		response.HandleInternalServerError(c, "查询文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件失败: "+err.Error())
 		return
 	}
 
 	if record.IsDir {
-		response.HandleBadRequest(c, "不能下载目录", nil)
+		utils.HandleBadRequest(c, "不能下载目录", nil)
 		return
 	}
 
 	rootPath, ok := h.rootNames[rootName]
 	if !ok {
-		response.HandleNotFound(c, "根目录配置不存在: "+rootName)
+		utils.HandleNotFound(c, "根目录配置不存在: "+rootName)
 		return
 	}
 
@@ -655,11 +654,11 @@ func (h *Handler) ListDuplicates(c *gin.Context) {
 
 	groups, total, err := h.indexSvc.ListDuplicateGroups(query)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询重复文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询重复文件失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"groups": duplicateGroupsJSON(groups),
 		"pagination": gin.H{
 			"page":      page,
@@ -736,17 +735,17 @@ func dependencyTreeJSON(node *index.DependencyTreeNode) gin.H {
 func (h *Handler) GetFileInfo(c *gin.Context) {
 	pathStr := strings.TrimSpace(c.Param("path"))
 	if pathStr == "" {
-		response.HandleBadRequest(c, "缺少路径参数", nil)
+		utils.HandleBadRequest(c, "缺少路径参数", nil)
 		return
 	}
 	cleanPath, err := normalizeOpenAPIPath(pathStr)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return
 	}
 	parts := splitPath(cleanPath)
 	if len(parts) < 2 {
-		response.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
+		utils.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
 		return
 	}
 	// 路径授权：在查询前校验，范围外无论是否存在都返回 403。
@@ -760,10 +759,10 @@ func (h *Handler) GetFileInfo(c *gin.Context) {
 	if err := h.db.Where("root_name = ? AND file_path = ? AND status = ?",
 		rootName, relPath, models.FileStatusActive).First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.HandleNotFound(c, "文件记录不存在: "+rootName+relPath)
+			utils.HandleNotFound(c, "文件记录不存在: "+rootName+relPath)
 			return
 		}
-		response.HandleInternalServerError(c, "查询文件记录失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件记录失败: "+err.Error())
 		return
 	}
 
@@ -775,7 +774,7 @@ func (h *Handler) GetFileInfo(c *gin.Context) {
 		}
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"id":             record.ID,
 		"name":           record.FileName,
 		"path":           record.FullPath,
@@ -809,7 +808,7 @@ type CheckFilesExistRequest struct {
 func (h *Handler) CheckFilesExist(c *gin.Context) {
 	var req CheckFilesExistRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: 需要提供 xxh3 数组（1-100 个）", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: 需要提供 xxh3 数组（1-100 个）", nil)
 		return
 	}
 
@@ -819,11 +818,11 @@ func (h *Handler) CheckFilesExist(c *gin.Context) {
 	for _, raw := range req.Xxh3 {
 		hash := strings.ToLower(strings.TrimSpace(raw))
 		if hash == "" {
-			response.HandleBadRequest(c, "xxh3 不能包含空值", nil)
+			utils.HandleBadRequest(c, "xxh3 不能包含空值", nil)
 			return
 		}
 		if !validHexHash(hash) {
-			response.HandleBadRequest(c, "xxh3 哈希格式非法: "+hash+"（需 16 位十六进制）", nil)
+			utils.HandleBadRequest(c, "xxh3 哈希格式非法: "+hash+"（需 16 位十六进制）", nil)
 			return
 		}
 		if seen[hash] {
@@ -837,7 +836,7 @@ func (h *Handler) CheckFilesExist(c *gin.Context) {
 	if err := applyAllowedPathFilter(h.db.Where("status = ? AND is_dir = ? AND xxh3_hash IN ?",
 		models.FileStatusActive, false, hashes), allowedPathEntries(c)).
 		Order("id ASC").Find(&records).Error; err != nil {
-		response.HandleInternalServerError(c, "查询文件存在性失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询文件存在性失败: "+err.Error())
 		return
 	}
 
@@ -879,7 +878,7 @@ func (h *Handler) CheckFilesExist(c *gin.Context) {
 		results = append(results, item)
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{"results": results})
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"results": results})
 }
 
 // ==================== 文件重命名/移动 API ====================
@@ -896,48 +895,48 @@ type RenameFileRequest struct {
 func (h *Handler) RenameFile(c *gin.Context) {
 	var req RenameFileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: path 必填", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: path 必填", nil)
 		return
 	}
 
 	oldPath, err := normalizeOpenAPIPath(req.Path)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return
 	}
 	if len(splitPath(oldPath)) < 2 {
-		response.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
+		utils.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
 		return
 	}
 	newName := strings.TrimSpace(req.NewName)
 	newPathRaw := strings.TrimSpace(req.NewPath)
 	if newName == "" && newPathRaw == "" {
-		response.HandleBadRequest(c, "new_name 或 new_path 至少需要提供一项", nil)
+		utils.HandleBadRequest(c, "new_name 或 new_path 至少需要提供一项", nil)
 		return
 	}
 	if newName != "" && len(newName) > 255 {
-		response.HandleBadRequest(c, "new_name 长度不能超过 255", nil)
+		utils.HandleBadRequest(c, "new_name 长度不能超过 255", nil)
 		return
 	}
 	newPath := ""
 	if newPathRaw != "" {
 		newPath, err = normalizeOpenAPIPath(newPathRaw)
 		if err != nil {
-			response.HandleBadRequest(c, "new_path 参数非法: "+err.Error(), nil)
+			utils.HandleBadRequest(c, "new_path 参数非法: "+err.Error(), nil)
 			return
 		}
 		if len(splitPath(newPath)) < 2 {
-			response.HandleBadRequest(c, "new_path 格式错误: 需要 /rootName/path/to/file", nil)
+			utils.HandleBadRequest(c, "new_path 格式错误: 需要 /rootName/path/to/file", nil)
 			return
 		}
 	}
 	if h.fileSvc == nil {
-		response.HandleInternalServerError(c, "文件服务不可用")
+		utils.HandleInternalServerError(c, "文件服务不可用")
 		return
 	}
 
 	if newPath != "" && newName != "" && filepath.Base(newPath) != newName {
-		response.HandleBadRequest(c, "new_name 与 new_path 的文件名不一致", nil)
+		utils.HandleBadRequest(c, "new_name 与 new_path 的文件名不一致", nil)
 		return
 	}
 
@@ -981,7 +980,7 @@ func (h *Handler) RenameFile(c *gin.Context) {
 	}
 
 	rootName, _ := splitRootPath(newPath)
-	response.HandleSuccess(c, http.StatusOK, "重命名成功", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "重命名成功", gin.H{
 		"old_path": oldPath,
 		"path":     newPath,
 		"name":     filepath.Base(newPath),
@@ -1028,40 +1027,40 @@ type DeleteFileQuery struct {
 func (h *Handler) DeleteFile(c *gin.Context) {
 	var req DeleteFileQuery
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.HandleBadRequest(c, "缺少文件路径 path", nil)
+		utils.HandleBadRequest(c, "缺少文件路径 path", nil)
 		return
 	}
 	cleanPath, err := normalizeOpenAPIPath(req.Path)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return
 	}
 	rootName, relPath := splitRootPath(cleanPath)
 	if rootName == "" || relPath == "" {
-		response.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
+		utils.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
 		return
 	}
 	if !requirePathAllowed(c, cleanPath) {
 		return
 	}
 	if h.fileSvc == nil {
-		response.HandleInternalServerError(c, "文件服务不可用")
+		utils.HandleInternalServerError(c, "文件服务不可用")
 		return
 	}
 
 	// 删除前判断目标类型与文件大小：类型决定所需 scope，大小供响应与索引清理使用。
 	st, ok := h.storageFor(rootName)
 	if !ok {
-		response.HandleNotFound(c, "根目录不存在: "+rootName)
+		utils.HandleNotFound(c, "根目录不存在: "+rootName)
 		return
 	}
 	info, err := st.Stat(c.Request.Context(), strings.TrimPrefix(relPath, "/"))
 	if err != nil {
 		if storage.IsNotExist(err) {
-			response.HandleNotFound(c, "文件或目录不存在: "+cleanPath)
+			utils.HandleNotFound(c, "文件或目录不存在: "+cleanPath)
 			return
 		}
-		response.HandleInternalServerError(c, "检查目标失败: "+err.Error())
+		utils.HandleInternalServerError(c, "检查目标失败: "+err.Error())
 		return
 	}
 	isDir := info.IsDir
@@ -1080,7 +1079,7 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 	// 目录级豁免不适用于此处：路由层已按 API Key scope 拦截，
 	// scope 属于密钥授权粒度，而非全局安全限制。
 	if !hasContextScope(c, requiredScope) {
-		response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden,
+		utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden,
 			fmt.Sprintf("权限不足：删除%s需要 scope: %s", targetKind, requiredScope))
 		return
 	}
@@ -1093,7 +1092,7 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 	h.purgePublicRecords(rootName, relPath, isDir)
 
 	middleware.LogOperation(c, "file.delete", cleanPath, nil)
-	response.HandleSuccess(c, http.StatusOK, "删除成功", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "删除成功", gin.H{
 		"path":      cleanPath,
 		"deleted":   true,
 		"is_dir":    isDir,
@@ -1110,7 +1109,7 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 //   - overwrite: 目标已存在时是否覆盖，需具备 open_api:files:overwrite 权限
 func (h *Handler) UploadFile(c *gin.Context) {
 	if !appconfig.GlobalConfig.Upload.Enabled {
-		response.HandleForbidden(c, "公共目录上传功能已关闭")
+		utils.HandleForbidden(c, "公共目录上传功能已关闭")
 		return
 	}
 
@@ -1122,26 +1121,26 @@ func (h *Handler) UploadFile(c *gin.Context) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, "上传内容超出大小限制", nil)
+			utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, "上传内容超出大小限制", nil)
 			return
 		}
-		response.HandleBadRequest(c, "缺少上传文件: 请使用 multipart/form-data 的 file 字段", nil)
+		utils.HandleBadRequest(c, "缺少上传文件: 请使用 multipart/form-data 的 file 字段", nil)
 		return
 	}
 
 	targetDir := strings.TrimSpace(c.PostForm("path"))
 	if targetDir == "" {
-		response.HandleBadRequest(c, "缺少目标目录 path", nil)
+		utils.HandleBadRequest(c, "缺少目标目录 path", nil)
 		return
 	}
 	cleanTargetDir, err := normalizeOpenAPIPath(targetDir)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return
 	}
 	parts := splitPath(cleanTargetDir)
 	if len(parts) == 0 {
-		response.HandleBadRequest(c, "path 格式错误: 需要 /rootName[/subdir]", nil)
+		utils.HandleBadRequest(c, "path 格式错误: 需要 /rootName[/subdir]", nil)
 		return
 	}
 	if !requirePathAllowed(c, cleanTargetDir) {
@@ -1150,25 +1149,25 @@ func (h *Handler) UploadFile(c *gin.Context) {
 
 	rootName := parts[0]
 	if _, ok := h.rootNames[rootName]; !ok {
-		response.HandleNotFound(c, "根目录不存在: "+rootName)
+		utils.HandleNotFound(c, "根目录不存在: "+rootName)
 		return
 	}
 	if !appconfig.PublicDirUploadAllowed(rootName) {
-		response.HandleForbidden(c, "该目录不允许上传")
+		utils.HandleForbidden(c, "该目录不允许上传")
 		return
 	}
 
 	filename := sanitizeUploadFileName(fileHeader.Filename)
 	if filename == "" {
-		response.HandleBadRequest(c, "文件名无效", nil)
+		utils.HandleBadRequest(c, "文件名无效", nil)
 		return
 	}
 	if !pathutils.IsFileAllowed(appconfig.GlobalConfig.Storage.AllowedExtensions, filename) {
-		response.HandleBadRequest(c, "不允许的文件类型: "+filepath.Ext(filename), nil)
+		utils.HandleBadRequest(c, "不允许的文件类型: "+filepath.Ext(filename), nil)
 		return
 	}
 	if maxSize := appconfig.GlobalConfig.Upload.MaxFileSize; maxSize > 0 && fileHeader.Size > maxSize {
-		response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
+		utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("文件大小超出限制（最大 %d 字节）", maxSize), nil)
 		return
 	}
@@ -1181,14 +1180,14 @@ func (h *Handler) UploadFile(c *gin.Context) {
 
 	st, ok := h.storageFor(rootName)
 	if !ok {
-		response.HandleNotFound(c, "根目录存储不可用: "+rootName)
+		utils.HandleNotFound(c, "根目录存储不可用: "+rootName)
 		return
 	}
 
 	// 本地后端禁止上传写入符号链接路径（含 Windows 目录联接），避免穿透根目录
 	if rootPath := h.rootNames[rootName]; st.Kind() == "local" && rootPath != "" {
 		if err := utils.EnsureNoSymlinkPath(rootPath, filepath.Join(rootPath, filepath.FromSlash(relPath))); err != nil {
-			response.HandleBadRequest(c, err.Error(), nil)
+			utils.HandleBadRequest(c, err.Error(), nil)
 			return
 		}
 	}
@@ -1200,56 +1199,56 @@ func (h *Handler) UploadFile(c *gin.Context) {
 	if _, err := st.Stat(ctx, relPath); err == nil {
 		existing = true
 	} else if !storage.IsNotExist(err) {
-		response.HandleInternalServerError(c, "检查目标文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "检查目标文件失败: "+err.Error())
 		return
 	}
 
 	overwrite, err := parseBoolForm(c, "overwrite")
 	if err != nil {
-		response.HandleBadRequest(c, "overwrite 仅支持 true / false", nil)
+		utils.HandleBadRequest(c, "overwrite 仅支持 true / false", nil)
 		return
 	}
 	if existing {
 		// 目录配置 allow_overwrite 时，覆盖不再需要显式 overwrite 参数与覆盖 scope
 		dirAllowsOverwrite := appconfig.PublicDirOverwriteAllowed(rootName)
 		if !overwrite && !dirAllowsOverwrite {
-			response.HandleErrorCompat(c, http.StatusConflict,
+			utils.HandleErrorCompat(c, http.StatusConflict,
 				"目标文件已存在；如需覆盖请传 overwrite=true", nil)
 			return
 		}
 		if !dirAllowsOverwrite && !hasContextScope(c, models.ScopeFilesOverwrite) {
-			response.HandleForbidden(c, "覆盖已有文件需要 open_api:files:overwrite 权限")
+			utils.HandleForbidden(c, "覆盖已有文件需要 open_api:files:overwrite 权限")
 			return
 		}
 	}
 
 	src, err := fileHeader.Open()
 	if err != nil {
-		response.HandleInternalServerError(c, "读取上传文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "读取上传文件失败: "+err.Error())
 		return
 	}
 	defer src.Close()
 
 	if relDir != "" {
 		if err := st.MkdirAll(ctx, relDir); err != nil {
-			response.HandleInternalServerError(c, "创建目标目录失败: "+err.Error())
+			utils.HandleInternalServerError(c, "创建目标目录失败: "+err.Error())
 			return
 		}
 	}
 	dst, err := st.OpenWriter(ctx, relPath)
 	if err != nil {
-		response.HandleInternalServerError(c, "打开目标文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "打开目标文件失败: "+err.Error())
 		return
 	}
 	if _, err := io.Copy(dst, src); err != nil {
 		_ = dst.Close()
 		_ = st.Remove(ctx, relPath)
-		response.HandleInternalServerError(c, "写入文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "写入文件失败: "+err.Error())
 		return
 	}
 	if err := dst.Close(); err != nil {
 		_ = st.Remove(ctx, relPath)
-		response.HandleInternalServerError(c, "保存文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "保存文件失败: "+err.Error())
 		return
 	}
 
@@ -1309,7 +1308,7 @@ func (h *Handler) UploadFile(c *gin.Context) {
 		}
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"id":          record.ID,
 		"name":        filename,
 		"path":        fullPath,
@@ -1334,18 +1333,18 @@ type InitChunkUploadRequest struct {
 // InitChunkUpload POST /api/v1/open/files/upload/init
 func (h *Handler) InitChunkUpload(c *gin.Context) {
 	if !appconfig.GlobalConfig.Upload.Enabled {
-		response.HandleForbidden(c, "公共目录上传功能已关闭")
+		utils.HandleForbidden(c, "公共目录上传功能已关闭")
 		return
 	}
 
 	var req InitChunkUploadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
 		return
 	}
 
 	if strings.TrimSpace(req.Path) == "" {
-		response.HandleBadRequest(c, "缺少目标目录 path", nil)
+		utils.HandleBadRequest(c, "缺少目标目录 path", nil)
 		return
 	}
 	rootName, dir, ok := h.parseTargetDir(c, req.Path)
@@ -1355,15 +1354,15 @@ func (h *Handler) InitChunkUpload(c *gin.Context) {
 
 	filename := sanitizeUploadFileName(req.Filename)
 	if filename == "" {
-		response.HandleBadRequest(c, "文件名无效", nil)
+		utils.HandleBadRequest(c, "文件名无效", nil)
 		return
 	}
 	if !pathutils.IsFileAllowed(appconfig.GlobalConfig.Storage.AllowedExtensions, filename) {
-		response.HandleBadRequest(c, "不允许的文件类型: "+filepath.Ext(filename), nil)
+		utils.HandleBadRequest(c, "不允许的文件类型: "+filepath.Ext(filename), nil)
 		return
 	}
 	if maxSize := appconfig.GlobalConfig.Upload.MaxFileSize; maxSize > 0 && req.FileSize > maxSize {
-		response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
+		utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("文件大小超出限制（最大 %d 字节）", maxSize), nil)
 		return
 	}
@@ -1378,11 +1377,11 @@ func (h *Handler) InitChunkUpload(c *gin.Context) {
 		ClientIP:   utils.GetClientIP(c),
 	})
 	if err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusCreated, "会话创建成功", gin.H{
+	utils.HandleSuccess(c, http.StatusCreated, "会话创建成功", gin.H{
 		"upload_id":    session.ID,
 		"chunk_size":   session.ChunkSize,
 		"total_chunks": session.TotalChunks,
@@ -1398,17 +1397,17 @@ func (h *Handler) UploadFileChunk(c *gin.Context) {
 	uploadIDStr := c.PostForm("upload_id")
 	uploadID, err := strconv.ParseUint(uploadIDStr, 10, 64)
 	if err != nil || uploadID == 0 {
-		response.HandleBadRequest(c, "无效的会话ID", nil)
+		utils.HandleBadRequest(c, "无效的会话ID", nil)
 		return
 	}
 	chunkIndex, err := strconv.Atoi(c.PostForm("chunk_index"))
 	if err != nil || chunkIndex < 0 {
-		response.HandleBadRequest(c, "无效的分片索引", nil)
+		utils.HandleBadRequest(c, "无效的分片索引", nil)
 		return
 	}
 	checksum := strings.TrimSpace(c.PostForm("checksum"))
 	if !validChunkChecksum(checksum) {
-		response.HandleBadRequest(c, "checksum 必须为 1-16 位十六进制字符串", nil)
+		utils.HandleBadRequest(c, "checksum 必须为 1-16 位十六进制字符串", nil)
 		return
 	}
 
@@ -1417,7 +1416,7 @@ func (h *Handler) UploadFileChunk(c *gin.Context) {
 		return
 	}
 	if chunkIndex >= session.TotalChunks {
-		response.HandleBadRequest(c, fmt.Sprintf("分片索引超出范围: 0-%d", session.TotalChunks-1), nil)
+		utils.HandleBadRequest(c, fmt.Sprintf("分片索引超出范围: 0-%d", session.TotalChunks-1), nil)
 		return
 	}
 
@@ -1428,10 +1427,10 @@ func (h *Handler) UploadFileChunk(c *gin.Context) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, "分片大小超出限制", nil)
+			utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge, "分片大小超出限制", nil)
 			return
 		}
-		response.HandleBadRequest(c, "未找到分片文件: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "未找到分片文件: "+err.Error(), nil)
 		return
 	}
 
@@ -1441,14 +1440,14 @@ func (h *Handler) UploadFileChunk(c *gin.Context) {
 		expectedChunkSize = session.FileSize - int64(chunkIndex)*session.ChunkSize
 	}
 	if chunk.Size > expectedChunkSize {
-		response.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
+		utils.HandleErrorCompat(c, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("分片大小 %d 超过限制 %d", chunk.Size, expectedChunkSize), nil)
 		return
 	}
 
 	src, err := chunk.Open()
 	if err != nil {
-		response.HandleInternalServerError(c, "打开分片文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "打开分片文件失败: "+err.Error())
 		return
 	}
 	defer src.Close()
@@ -1464,14 +1463,14 @@ func (h *Handler) UploadFileChunk(c *gin.Context) {
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "分片上传成功", gin.H{"chunk_index": chunkIndex})
+	utils.HandleSuccess(c, http.StatusOK, "分片上传成功", gin.H{"chunk_index": chunkIndex})
 }
 
 // GetChunkUploadStatus GET /api/v1/open/files/upload/:id
 func (h *Handler) GetChunkUploadStatus(c *gin.Context) {
 	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || uploadID == 0 {
-		response.HandleBadRequest(c, "无效的会话ID", nil)
+		utils.HandleBadRequest(c, "无效的会话ID", nil)
 		return
 	}
 	if _, ok := h.ownedUploadSession(c, uint(uploadID)); !ok {
@@ -1480,11 +1479,11 @@ func (h *Handler) GetChunkUploadStatus(c *gin.Context) {
 
 	status, err := h.uploadSvc.GetStatus(uint(uploadID))
 	if err != nil {
-		response.HandleNotFound(c, "上传会话不存在")
+		utils.HandleNotFound(c, "上传会话不存在")
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"upload_id":        status.ID,
 		"file_name":        status.FileName,
 		"file_size":        status.FileSize,
@@ -1508,7 +1507,7 @@ type FinalizeChunkUploadRequest struct {
 func (h *Handler) FinalizeChunkUpload(c *gin.Context) {
 	var req FinalizeChunkUploadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: upload_id 必填且为整数", nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: upload_id 必填且为整数", nil)
 		return
 	}
 
@@ -1527,17 +1526,17 @@ func (h *Handler) FinalizeChunkUpload(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrFileExists):
 			if req.Overwrite && !canOverwrite {
-				response.HandleForbidden(c, "覆盖已有文件需要 open_api:files:overwrite 权限")
+				utils.HandleForbidden(c, "覆盖已有文件需要 open_api:files:overwrite 权限")
 			} else {
-				response.HandleErrorCompat(c, http.StatusConflict, "目标文件已存在；如需覆盖请传 overwrite=true", nil)
+				utils.HandleErrorCompat(c, http.StatusConflict, "目标文件已存在；如需覆盖请传 overwrite=true", nil)
 			}
 		case strings.Contains(err.Error(), "不存在"):
-			response.HandleNotFound(c, err.Error())
+			utils.HandleNotFound(c, err.Error())
 		case strings.Contains(err.Error(), "分片未全部上传"), strings.Contains(err.Error(), "分片索引不完整"),
 			strings.Contains(err.Error(), "会话已过期"):
-			response.HandleErrorCompat(c, http.StatusConflict, err.Error(), nil)
+			utils.HandleErrorCompat(c, http.StatusConflict, err.Error(), nil)
 		default:
-			response.HandleErrorCompat(c, http.StatusInternalServerError, err.Error(), nil)
+			utils.HandleErrorCompat(c, http.StatusInternalServerError, err.Error(), nil)
 		}
 		return
 	}
@@ -1545,7 +1544,7 @@ func (h *Handler) FinalizeChunkUpload(c *gin.Context) {
 	fullPath := "/" + session.TargetRoot + "/" + strings.TrimPrefix(result.TargetPath, "/")
 	fileID, _ := h.resolvePublicFileID(session.TargetRoot, fullPath)
 
-	response.HandleSuccess(c, http.StatusOK, "文件上传完成", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "文件上传完成", gin.H{
 		"id":          fileID,
 		"name":        result.FileName,
 		"path":        fullPath,
@@ -1560,7 +1559,7 @@ func (h *Handler) FinalizeChunkUpload(c *gin.Context) {
 func (h *Handler) parseTargetDir(c *gin.Context, targetDir string) (string, string, bool) {
 	cleanPath, err := normalizeOpenAPIPath(targetDir)
 	if err != nil {
-		response.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "path 参数非法: "+err.Error(), nil)
 		return "", "", false
 	}
 	if !requirePathAllowed(c, cleanPath) {
@@ -1568,16 +1567,16 @@ func (h *Handler) parseTargetDir(c *gin.Context, targetDir string) (string, stri
 	}
 	parts := splitPath(cleanPath)
 	if len(parts) == 0 {
-		response.HandleBadRequest(c, "path 格式错误: 需要 /rootName[/subdir]", nil)
+		utils.HandleBadRequest(c, "path 格式错误: 需要 /rootName[/subdir]", nil)
 		return "", "", false
 	}
 	rootName := parts[0]
 	if _, ok := h.rootNames[rootName]; !ok {
-		response.HandleNotFound(c, "根目录不存在: "+rootName)
+		utils.HandleNotFound(c, "根目录不存在: "+rootName)
 		return "", "", false
 	}
 	if !appconfig.PublicDirUploadAllowed(rootName) {
-		response.HandleForbidden(c, "该目录不允许上传")
+		utils.HandleForbidden(c, "该目录不允许上传")
 		return "", "", false
 	}
 	dir := ""
@@ -1591,12 +1590,12 @@ func (h *Handler) parseTargetDir(c *gin.Context, targetDir string) (string, stri
 func (h *Handler) ownedUploadSession(c *gin.Context, uploadID uint) (*models.UploadSession, bool) {
 	var session models.UploadSession
 	if err := h.db.Where("id = ?", uploadID).First(&session).Error; err != nil {
-		response.HandleNotFound(c, "上传会话不存在")
+		utils.HandleNotFound(c, "上传会话不存在")
 		return nil, false
 	}
 	identity := h.uploadIdentity(c)
 	if identity == "" || session.UserID != identity {
-		response.HandleForbidden(c, "无权操作该上传会话")
+		utils.HandleForbidden(c, "无权操作该上传会话")
 		return nil, false
 	}
 	// 路径授权：会话目标目录必须在允许范围内（防止借用 Web 会话创建的任务越权落盘）。

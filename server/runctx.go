@@ -66,7 +66,6 @@ type runCtx struct {
 	adminHandler             *admin.Handler
 	securityHandler          *security.Handler
 	messageHandler           *message.Handler
-	adminURLDownloadHandler  *admin.URLDownloadHandler
 	taskHandler              *admin.TaskHandler
 	logHandler               *admin.LogHandler
 	tempHandler              *temph.Handler

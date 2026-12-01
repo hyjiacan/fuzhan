@@ -11,7 +11,6 @@ import (
 	"fuzhan/internal/online"
 	"fuzhan/internal/security"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
@@ -84,7 +83,7 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		}) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"success": false,
-				"code":    response.CodeBadRequest,
+				"code":    utils.CodeBadRequest,
 				"message": "请求过于频繁，已被限流拦截",
 			})
 			return

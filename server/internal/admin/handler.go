@@ -3,15 +3,15 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"fuzhan/internal/appconfig"
 	"fuzhan/internal/access/webdav"
+	"fuzhan/internal/appconfig"
 	"fuzhan/internal/behavioranalytics"
 	"fuzhan/internal/constants"
 	"fuzhan/internal/middleware"
@@ -20,7 +20,6 @@ import (
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -65,14 +64,8 @@ func (h *Handler) OnlineIPs(c *gin.Context) {
 	now := utils.Now()
 	entries := online.Default.Snapshot(now)
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	total := len(entries)
 	start := (page - 1) * pageSize
@@ -85,7 +78,7 @@ func (h *Handler) OnlineIPs(c *gin.Context) {
 	}
 	paged := entries[start:end]
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"online":               paged,
 		"total":                total,
 		"page":                 page,
@@ -119,8 +112,8 @@ var (
 
 // UsersHandler 处理获取用户列表
 func (h *Handler) UsersHandler(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	q := utils.ParsePagination(c, 20, math.MaxInt)
+	page, pageSize := q.Page, q.PageSize
 	filter := services.UserListFilter{
 		Query:         c.Query("query"),
 		Source:        strings.TrimSpace(c.Query("source")),
@@ -129,26 +122,26 @@ func (h *Handler) UsersHandler(c *gin.Context) {
 	}
 
 	if filter.Source != "" && !validUserSources[filter.Source] {
-		response.HandleBadRequest(c, "source 参数无效，可选值：local、ldap、oauth2", nil)
+		utils.HandleBadRequest(c, "source 参数无效，可选值：local、ldap、oauth2", nil)
 		return
 	}
 	if filter.CreatedVia != "" && !validUserCreatedVia[filter.CreatedVia] {
-		response.HandleBadRequest(c, "created_via 参数无效，可选值：self_register、admin_create、ldap_jit、oauth2_jit、legacy", nil)
+		utils.HandleBadRequest(c, "created_via 参数无效，可选值：self_register、admin_create、ldap_jit、oauth2_jit、legacy", nil)
 		return
 	}
 	if filter.IdentityState != "" && !validIdentityStates[filter.IdentityState] {
-		response.HandleBadRequest(c, "identity_state 参数无效，可选值：ok、orphaned、provider_mismatch、inconsistent", nil)
+		utils.HandleBadRequest(c, "identity_state 参数无效，可选值：ok、orphaned、provider_mismatch、inconsistent", nil)
 		return
 	}
 
 	result, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, filter)
 	if err != nil {
 		utils.Error("获取用户列表失败", utils.String("query", filter.Query), utils.Err(err))
-		response.HandleInternalServerError(c, "获取用户列表失败")
+		utils.HandleInternalServerError(c, "获取用户列表失败")
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", result)
+	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
 // CreateUserHandler 处理管理员主动创建用户
@@ -161,7 +154,7 @@ func (h *Handler) CreateUserHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.create", req.Username, err)
-		response.HandleBadRequest(c, "用户名需3-32个字符且密码至少8位", nil)
+		utils.HandleBadRequest(c, "用户名需3-32个字符且密码至少8位", nil)
 		return
 	}
 
@@ -171,15 +164,15 @@ func (h *Handler) CreateUserHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.create", req.Username, err)
 		msg := err.Error()
 		if strings.Contains(msg, "无权操作") || strings.Contains(msg, "用户名") || strings.Contains(msg, "角色") || strings.Contains(msg, "姓名") {
-			response.HandleBadRequest(c, msg, nil)
+			utils.HandleBadRequest(c, msg, nil)
 			return
 		}
-		response.HandleInternalServerError(c, msg)
+		utils.HandleInternalServerError(c, msg)
 		return
 	}
 
 	middleware.LogOperation(c, "admin.user.create", req.Username, nil)
-	response.HandleSuccess(c, http.StatusCreated, "用户创建成功", gin.H{
+	utils.HandleSuccess(c, http.StatusCreated, "用户创建成功", gin.H{
 		"uuid":         user.UUID,
 		"username":     user.Username,
 		"display_name": user.DisplayName,
@@ -192,7 +185,7 @@ func (h *Handler) ResetPasswordHandler(c *gin.Context) {
 	uuid := c.Param("id")
 	if uuid == "" {
 		middleware.LogOperation(c, "admin.user.reset_password", uuid, fmt.Errorf("uuid empty"))
-		response.HandleBadRequest(c, "用户ID不能为空", nil)
+		utils.HandleBadRequest(c, "用户ID不能为空", nil)
 		return
 	}
 
@@ -201,7 +194,7 @@ func (h *Handler) ResetPasswordHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.reset_password", uuid, err)
-		response.HandleBadRequest(c, "新密码至少8位", nil)
+		utils.HandleBadRequest(c, "新密码至少8位", nil)
 		return
 	}
 
@@ -211,21 +204,21 @@ func (h *Handler) ResetPasswordHandler(c *gin.Context) {
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
 			middleware.LogOperation(c, "admin.user.reset_password", uuid, err)
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		if strings.Contains(msg, "不存在") {
 			middleware.LogOperation(c, "admin.user.reset_password", uuid, err)
-			response.HandleBadRequest(c, msg, nil)
+			utils.HandleBadRequest(c, msg, nil)
 			return
 		}
 		middleware.LogOperation(c, "admin.user.reset_password", uuid, err)
-		response.HandleInternalServerError(c, msg)
+		utils.HandleInternalServerError(c, msg)
 		return
 	}
 
 	middleware.LogOperation(c, "admin.user.reset_password", uuid, nil)
-	response.HandleSuccess(c, http.StatusOK, "密码重置成功", nil)
+	utils.HandleSuccess(c, http.StatusOK, "密码重置成功", nil)
 }
 
 // BindExternalIdentityHandler 处理管理员绑定外部身份
@@ -233,7 +226,7 @@ func (h *Handler) BindExternalIdentityHandler(c *gin.Context) {
 	uuid := c.Param("id")
 	if uuid == "" {
 		middleware.LogOperation(c, "admin.user.bind_auth", uuid, fmt.Errorf("uuid empty"))
-		response.HandleBadRequest(c, "用户ID不能为空", nil)
+		utils.HandleBadRequest(c, "用户ID不能为空", nil)
 		return
 	}
 
@@ -244,7 +237,7 @@ func (h *Handler) BindExternalIdentityHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.bind_auth", uuid, err)
-		response.HandleBadRequest(c, "请求参数错误：auth_type 与 external_id 必填", nil)
+		utils.HandleBadRequest(c, "请求参数错误：auth_type 与 external_id 必填", nil)
 		return
 	}
 
@@ -253,16 +246,16 @@ func (h *Handler) BindExternalIdentityHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.bind_auth", uuid, err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("绑定外部身份失败", utils.String("target_uuid", uuid), utils.Err(err))
-		response.HandleInternalServerError(c, "绑定外部身份失败")
+		utils.HandleInternalServerError(c, "绑定外部身份失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.user.bind_auth", uuid, nil)
-	response.HandleSuccess(c, http.StatusOK, "外部身份绑定成功", nil)
+	utils.HandleSuccess(c, http.StatusOK, "外部身份绑定成功", nil)
 }
 
 // ConvertUserToLocalHandler 处理将外部认证账号转为本地账号
@@ -270,7 +263,7 @@ func (h *Handler) ConvertUserToLocalHandler(c *gin.Context) {
 	uuid := c.Param("id")
 	if uuid == "" {
 		middleware.LogOperation(c, "admin.user.convert_local", uuid, fmt.Errorf("uuid empty"))
-		response.HandleBadRequest(c, "用户ID不能为空", nil)
+		utils.HandleBadRequest(c, "用户ID不能为空", nil)
 		return
 	}
 
@@ -279,7 +272,7 @@ func (h *Handler) ConvertUserToLocalHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.convert_local", uuid, err)
-		response.HandleBadRequest(c, "新密码至少8位", nil)
+		utils.HandleBadRequest(c, "新密码至少8位", nil)
 		return
 	}
 
@@ -288,16 +281,16 @@ func (h *Handler) ConvertUserToLocalHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.convert_local", uuid, err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("转为本地账号失败", utils.String("target_uuid", uuid), utils.Err(err))
-		response.HandleInternalServerError(c, "转为本地账号失败")
+		utils.HandleInternalServerError(c, "转为本地账号失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.user.convert_local", uuid, nil)
-	response.HandleSuccess(c, http.StatusOK, "已转为本地账号", nil)
+	utils.HandleSuccess(c, http.StatusOK, "已转为本地账号", nil)
 }
 
 // maxIdentityConflictBatch 单次批量处理身份冲突的数量上限
@@ -309,26 +302,20 @@ func (h *Handler) IdentityConflictsHandler(c *gin.Context) {
 	switch status {
 	case "pending", "resolved", "all":
 	default:
-		response.HandleBadRequest(c, "status 参数无效，可选值：pending、resolved、all", nil)
+		utils.HandleBadRequest(c, "status 参数无效，可选值：pending、resolved、all", nil)
 		return
 	}
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 200 {
-		pageSize = 20
-	}
+	q := utils.ParsePagination(c, 20, 200)
+	page, pageSize := q.Page, q.PageSize
 
 	result, err := h.adminService.ListIdentityConflicts(status, page, pageSize)
 	if err != nil {
 		utils.Error("获取身份冲突列表失败", utils.Err(err))
-		response.HandleInternalServerError(c, "获取身份冲突列表失败")
+		utils.HandleInternalServerError(c, "获取身份冲突列表失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", result)
+	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
 // BatchBindIdentityConflictsHandler 处理批量把外部身份绑定到同名本地账号
@@ -344,16 +331,16 @@ func (h *Handler) BatchBindIdentityConflictsHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.identity_conflicts.batch_bind", fmt.Sprintf("%d 条", len(ids)), err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("批量绑定外部身份失败", utils.Err(err))
-		response.HandleInternalServerError(c, "批量绑定外部身份失败")
+		utils.HandleInternalServerError(c, "批量绑定外部身份失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.identity_conflicts.batch_bind", fmt.Sprintf("%d 条", len(ids)), nil)
-	response.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
+	utils.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
 }
 
 // BatchIgnoreIdentityConflictsHandler 处理批量忽略身份冲突
@@ -369,16 +356,16 @@ func (h *Handler) BatchIgnoreIdentityConflictsHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.identity_conflicts.batch_ignore", fmt.Sprintf("%d 条", len(ids)), err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("批量忽略身份冲突失败", utils.Err(err))
-		response.HandleInternalServerError(c, "批量忽略身份冲突失败")
+		utils.HandleInternalServerError(c, "批量忽略身份冲突失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.identity_conflicts.batch_ignore", fmt.Sprintf("%d 条", len(ids)), nil)
-	response.HandleSuccess(c, http.StatusOK, "已忽略身份冲突", gin.H{"ignored": count})
+	utils.HandleSuccess(c, http.StatusOK, "已忽略身份冲突", gin.H{"ignored": count})
 }
 
 // bindIdentityConflictIDs 解析并校验批量操作的 ids（非空且不超过上限）
@@ -387,11 +374,11 @@ func bindIdentityConflictIDs(c *gin.Context) ([]uint, bool) {
 		IDs []uint `json:"ids" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
-		response.HandleBadRequest(c, "请求参数错误：ids 不能为空", nil)
+		utils.HandleBadRequest(c, "请求参数错误：ids 不能为空", nil)
 		return nil, false
 	}
 	if len(req.IDs) > maxIdentityConflictBatch {
-		response.HandleBadRequest(c, fmt.Sprintf("单次最多处理 %d 条身份冲突", maxIdentityConflictBatch), nil)
+		utils.HandleBadRequest(c, fmt.Sprintf("单次最多处理 %d 条身份冲突", maxIdentityConflictBatch), nil)
 		return nil, false
 	}
 	return req.IDs, true
@@ -402,7 +389,7 @@ func (h *Handler) SetUserDisabledHandler(c *gin.Context) {
 	uuid := c.Param("id")
 	if uuid == "" {
 		middleware.LogOperation(c, "admin.user.set_disabled", uuid, fmt.Errorf("uuid empty"))
-		response.HandleBadRequest(c, "用户ID不能为空", nil)
+		utils.HandleBadRequest(c, "用户ID不能为空", nil)
 		return
 	}
 
@@ -411,7 +398,7 @@ func (h *Handler) SetUserDisabledHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.set_disabled", uuid, err)
-		response.HandleBadRequest(c, "请求参数错误", nil)
+		utils.HandleBadRequest(c, "请求参数错误", nil)
 		return
 	}
 
@@ -419,11 +406,11 @@ func (h *Handler) SetUserDisabledHandler(c *gin.Context) {
 		msg := err.Error()
 		if strings.Contains(msg, "不存在") {
 			middleware.LogOperation(c, "admin.user.set_disabled", uuid, err)
-			response.HandleBadRequest(c, msg, nil)
+			utils.HandleBadRequest(c, msg, nil)
 			return
 		}
 		middleware.LogOperation(c, "admin.user.set_disabled", uuid, err)
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 
@@ -437,7 +424,7 @@ func (h *Handler) SetUserDisabledHandler(c *gin.Context) {
 	middleware.InvalidateUserDisabledCache(uuid)
 	webdav.InvalidateUserAuthCache(uuid)
 	middleware.LogOperation(c, op, uuid, nil)
-	response.HandleSuccess(c, http.StatusOK, msg, nil)
+	utils.HandleSuccess(c, http.StatusOK, msg, nil)
 }
 
 // DeleteUserHandler 处理删除用户
@@ -445,7 +432,7 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 	uuid := c.Param("id")
 	if uuid == "" {
 		middleware.LogOperation(c, "admin.user.delete", uuid, fmt.Errorf("uuid empty"))
-		response.HandleBadRequest(c, "用户ID不能为空", nil)
+		utils.HandleBadRequest(c, "用户ID不能为空", nil)
 		return
 	}
 
@@ -453,11 +440,11 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 		msg := err.Error()
 		if strings.Contains(msg, "不存在") {
 			middleware.LogOperation(c, "admin.user.delete", uuid, err)
-			response.HandleBadRequest(c, msg, nil)
+			utils.HandleBadRequest(c, msg, nil)
 			return
 		}
 		middleware.LogOperation(c, "admin.user.delete", uuid, err)
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 
@@ -465,7 +452,7 @@ func (h *Handler) DeleteUserHandler(c *gin.Context) {
 	middleware.InvalidateUserDisabledCache(uuid)
 	webdav.InvalidateUserAuthCache(uuid)
 	middleware.LogOperation(c, "admin.user.delete", uuid, nil)
-	response.HandleSuccess(c, http.StatusOK, "用户已删除", nil)
+	utils.HandleSuccess(c, http.StatusOK, "用户已删除", nil)
 }
 
 // maxUserBatch 单次批量操作用户的数量上限
@@ -502,12 +489,12 @@ func bindUserBatchUUIDs(c *gin.Context) ([]string, bool) {
 		UUIDs []string `json:"uuids" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求参数错误：uuids 不能为空", nil)
+		utils.HandleBadRequest(c, "请求参数错误：uuids 不能为空", nil)
 		return nil, false
 	}
 	uuids, msg := normalizeUserBatchUUIDs(req.UUIDs)
 	if msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return nil, false
 	}
 	return uuids, true
@@ -526,11 +513,11 @@ func (h *Handler) BatchDeleteUsersHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.batch_delete", fmt.Sprintf("%d 个", len(uuids)), err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("批量删除用户失败", utils.Err(err))
-		response.HandleInternalServerError(c, "批量删除用户失败")
+		utils.HandleInternalServerError(c, "批量删除用户失败")
 		return
 	}
 
@@ -542,7 +529,7 @@ func (h *Handler) BatchDeleteUsersHandler(c *gin.Context) {
 		}
 	}
 	middleware.LogOperation(c, "admin.user.batch_delete", fmt.Sprintf("%d 个", len(uuids)), nil)
-	response.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
+	utils.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
 }
 
 // BatchDisableUsersHandler 处理批量禁用用户
@@ -558,11 +545,11 @@ func (h *Handler) BatchDisableUsersHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.batch_disable", fmt.Sprintf("%d 个", len(uuids)), err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("批量禁用用户失败", utils.Err(err))
-		response.HandleInternalServerError(c, "批量禁用用户失败")
+		utils.HandleInternalServerError(c, "批量禁用用户失败")
 		return
 	}
 
@@ -573,7 +560,7 @@ func (h *Handler) BatchDisableUsersHandler(c *gin.Context) {
 		}
 	}
 	middleware.LogOperation(c, "admin.user.batch_disable", fmt.Sprintf("%d 个", len(uuids)), nil)
-	response.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
+	utils.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
 }
 
 // BatchConvertUsersToLocalHandler 处理批量把外部账号转为本地账号
@@ -583,12 +570,12 @@ func (h *Handler) BatchConvertUsersToLocalHandler(c *gin.Context) {
 		NewPassword string   `json:"new_password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求参数错误：uuids 与 new_password 必填", nil)
+		utils.HandleBadRequest(c, "请求参数错误：uuids 与 new_password 必填", nil)
 		return
 	}
 	uuids, msg := normalizeUserBatchUUIDs(req.UUIDs)
 	if msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 
@@ -598,31 +585,31 @@ func (h *Handler) BatchConvertUsersToLocalHandler(c *gin.Context) {
 		middleware.LogOperation(c, "admin.user.batch_convert_local", fmt.Sprintf("%d 个", len(uuids)), err)
 		var identityErr *services.UserIdentityError
 		if errors.As(err, &identityErr) {
-			response.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
+			utils.HandleErrorCompat(c, identityErr.Status, identityErr.Message, nil)
 			return
 		}
 		utils.Error("批量转为本地账号失败", utils.Err(err))
-		response.HandleInternalServerError(c, "批量转为本地账号失败")
+		utils.HandleInternalServerError(c, "批量转为本地账号失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.user.batch_convert_local", fmt.Sprintf("%d 个", len(uuids)), nil)
-	response.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
+	utils.HandleSuccess(c, http.StatusOK, "处理完成", gin.H{"results": results})
 }
 
 // SessionsHandler 处理获取上传会话列表
 func (h *Handler) SessionsHandler(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	q := utils.ParsePagination(c, 20, math.MaxInt)
+	page, pageSize := q.Page, q.PageSize
 
 	result, err := h.adminService.ListSessions(page, pageSize)
 	if err != nil {
 		utils.Error("获取会话列表失败", utils.Err(err))
-		response.HandleInternalServerError(c, "获取会话列表失败")
+		utils.HandleInternalServerError(c, "获取会话列表失败")
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", result)
+	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
 // CleanupSessionsHandler 清理指定的会话
@@ -632,19 +619,19 @@ func (h *Handler) CleanupSessionsHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.session.cleanup", fmt.Sprintf("%v", req.SessionIDs), err)
-		response.HandleBadRequest(c, "请求格式错误", nil)
+		utils.HandleBadRequest(c, "请求格式错误", nil)
 		return
 	}
 
 	cleanedCount, err := h.adminService.CleanupSessions(req.SessionIDs)
 	if err != nil {
 		middleware.LogOperation(c, "admin.session.cleanup", fmt.Sprintf("%v", req.SessionIDs), err)
-		response.HandleInternalServerError(c, "清理会话失败")
+		utils.HandleInternalServerError(c, "清理会话失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.session.cleanup", fmt.Sprintf("cleaned %d sessions", cleanedCount), nil)
-	response.HandleSuccess(c, http.StatusOK, fmt.Sprintf("成功清理 %d 个会话", cleanedCount), nil)
+	utils.HandleSuccess(c, http.StatusOK, fmt.Sprintf("成功清理 %d 个会话", cleanedCount), nil)
 }
 
 // CleanupAllZombieSessionsHandler 一键清理全部僵尸会话（由后端重新查询决定清理哪些）
@@ -652,12 +639,12 @@ func (h *Handler) CleanupAllZombieSessionsHandler(c *gin.Context) {
 	cleanedCount, err := h.adminService.CleanupAllZombieSessions()
 	if err != nil {
 		middleware.LogOperation(c, "admin.session.cleanup_all", "all", err)
-		response.HandleInternalServerError(c, "清理会话失败")
+		utils.HandleInternalServerError(c, "清理会话失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.session.cleanup_all", fmt.Sprintf("cleaned %d sessions", cleanedCount), nil)
-	response.HandleSuccess(c, http.StatusOK, fmt.Sprintf("成功清理 %d 个会话", cleanedCount), nil)
+	utils.HandleSuccess(c, http.StatusOK, fmt.Sprintf("成功清理 %d 个会话", cleanedCount), nil)
 }
 
 // UploadCertHandler 处理上传 TLS 证书文件
@@ -665,7 +652,7 @@ func (h *Handler) UploadCertHandler(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil {
 		middleware.LogOperation(c, "admin.cert.upload", fmt.Sprintf("%s", file.Filename), fmt.Errorf("no file"))
-		response.HandleBadRequest(c, "未上传文件", nil)
+		utils.HandleBadRequest(c, "未上传文件", nil)
 		return
 	}
 
@@ -673,7 +660,7 @@ func (h *Handler) UploadCertHandler(c *gin.Context) {
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	if ext != ".pem" && ext != ".crt" {
 		middleware.LogOperation(c, "admin.cert.upload", file.Filename, fmt.Errorf("invalid extension: %s", ext))
-		response.HandleBadRequest(c, "仅支持 .pem 或 .crt 格式的证书文件", nil)
+		utils.HandleBadRequest(c, "仅支持 .pem 或 .crt 格式的证书文件", nil)
 		return
 	}
 
@@ -681,7 +668,7 @@ func (h *Handler) UploadCertHandler(c *gin.Context) {
 	certsDir := filepath.Join(appconfig.WorkDir, "certs")
 	if err := os.MkdirAll(certsDir, 0755); err != nil {
 		middleware.LogOperation(c, "admin.cert.upload", certsDir, err)
-		response.HandleInternalServerError(c, "创建证书目录失败")
+		utils.HandleInternalServerError(c, "创建证书目录失败")
 		return
 	}
 
@@ -696,12 +683,12 @@ func (h *Handler) UploadCertHandler(c *gin.Context) {
 	// 保存文件
 	if err := c.SaveUploadedFile(file, destPath); err != nil {
 		middleware.LogOperation(c, "admin.cert.upload", destPath, err)
-		response.HandleInternalServerError(c, "保存证书文件失败")
+		utils.HandleInternalServerError(c, "保存证书文件失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.cert.upload", destPath, nil)
-	response.HandleSuccess(c, http.StatusOK, "证书上传成功", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "证书上传成功", gin.H{
 		"path": destPath,
 	})
 }
@@ -711,7 +698,7 @@ func (h *Handler) UploadKeyHandler(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil {
 		middleware.LogOperation(c, "admin.key.upload", fmt.Sprintf("%s", file.Filename), fmt.Errorf("no file"))
-		response.HandleBadRequest(c, "未上传文件", nil)
+		utils.HandleBadRequest(c, "未上传文件", nil)
 		return
 	}
 
@@ -719,7 +706,7 @@ func (h *Handler) UploadKeyHandler(c *gin.Context) {
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	if ext != ".key" {
 		middleware.LogOperation(c, "admin.key.upload", file.Filename, fmt.Errorf("invalid extension: %s", ext))
-		response.HandleBadRequest(c, "仅支持 .key 格式的密钥文件", nil)
+		utils.HandleBadRequest(c, "仅支持 .key 格式的密钥文件", nil)
 		return
 	}
 
@@ -727,7 +714,7 @@ func (h *Handler) UploadKeyHandler(c *gin.Context) {
 	certsDir := filepath.Join(appconfig.WorkDir, "certs")
 	if err := os.MkdirAll(certsDir, 0755); err != nil {
 		middleware.LogOperation(c, "admin.key.upload", certsDir, err)
-		response.HandleInternalServerError(c, "创建证书目录失败")
+		utils.HandleInternalServerError(c, "创建证书目录失败")
 		return
 	}
 
@@ -742,12 +729,12 @@ func (h *Handler) UploadKeyHandler(c *gin.Context) {
 	// 保存文件
 	if err := c.SaveUploadedFile(file, destPath); err != nil {
 		middleware.LogOperation(c, "admin.key.upload", destPath, err)
-		response.HandleInternalServerError(c, "保存密钥文件失败")
+		utils.HandleInternalServerError(c, "保存密钥文件失败")
 		return
 	}
 
 	middleware.LogOperation(c, "admin.key.upload", destPath, nil)
-	response.HandleSuccess(c, http.StatusOK, "密钥上传成功", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "密钥上传成功", gin.H{
 		"path": destPath,
 	})
 }
@@ -759,13 +746,13 @@ func (h *Handler) ClearRecordsHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.records.clear", req.Action, err)
-		response.HandleBadRequest(c, "请提供要清空的记录类型 (search/upload/download/preview/delete)", nil)
+		utils.HandleBadRequest(c, "请提供要清空的记录类型 (search/upload/download/preview/delete)", nil)
 		return
 	}
 
 	if !validRecordActions[req.Action] {
 		middleware.LogOperation(c, "admin.records.clear", req.Action, fmt.Errorf("invalid action"))
-		response.HandleBadRequest(c, "无效的记录类型，有效值: search, upload, download, preview, delete", nil)
+		utils.HandleBadRequest(c, "无效的记录类型，有效值: search, upload, download, preview, delete", nil)
 		return
 	}
 
@@ -776,7 +763,7 @@ func (h *Handler) ClearRecordsHandler(c *gin.Context) {
 	if err != nil {
 		middleware.LogOperation(c, "admin.records.clear", req.Action, err)
 		utils.Error("收集下载计数重算目标失败", utils.String("action", req.Action), utils.Err(err))
-		response.HandleInternalServerError(c, "清空记录失败")
+		utils.HandleInternalServerError(c, "清空记录失败")
 		return
 	}
 
@@ -784,7 +771,7 @@ func (h *Handler) ClearRecordsHandler(c *gin.Context) {
 	if err != nil {
 		middleware.LogOperation(c, "admin.records.clear", req.Action, err)
 		utils.Error("清空操作记录失败", utils.String("action", req.Action), utils.Err(err))
-		response.HandleInternalServerError(c, "清空记录失败")
+		utils.HandleInternalServerError(c, "清空记录失败")
 		return
 	}
 
@@ -794,7 +781,7 @@ func (h *Handler) ClearRecordsHandler(c *gin.Context) {
 	h.invalidateAnalyticsCache()
 
 	middleware.LogOperation(c, "admin.records.clear", req.Action, nil)
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"action": req.Action,
 		"count":  count,
 	})
@@ -808,13 +795,13 @@ func (h *Handler) DeleteRecordHandler(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), err)
-		response.HandleBadRequest(c, "请提供记录ID和记录类型 (search/upload/download/preview/delete)", nil)
+		utils.HandleBadRequest(c, "请提供记录ID和记录类型 (search/upload/download/preview/delete)", nil)
 		return
 	}
 
 	if !validRecordActions[req.Action] {
 		middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), fmt.Errorf("invalid action"))
-		response.HandleBadRequest(c, "无效的记录类型，有效值: search, upload, download, preview, delete", nil)
+		utils.HandleBadRequest(c, "无效的记录类型，有效值: search, upload, download, preview, delete", nil)
 		return
 	}
 
@@ -824,7 +811,7 @@ func (h *Handler) DeleteRecordHandler(c *gin.Context) {
 	if err != nil {
 		middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), err)
 		utils.Error("收集下载计数重算目标失败", utils.Int64("id", int64(req.ID)), utils.String("action", req.Action), utils.Err(err))
-		response.HandleInternalServerError(c, "删除记录失败")
+		utils.HandleInternalServerError(c, "删除记录失败")
 		return
 	}
 
@@ -832,12 +819,12 @@ func (h *Handler) DeleteRecordHandler(c *gin.Context) {
 	if err != nil {
 		middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), err)
 		utils.Error("删除操作记录失败", utils.Int64("id", int64(req.ID)), utils.String("action", req.Action), utils.Err(err))
-		response.HandleInternalServerError(c, "删除记录失败")
+		utils.HandleInternalServerError(c, "删除记录失败")
 		return
 	}
 	if count == 0 {
 		middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), fmt.Errorf("record not found"))
-		response.HandleBadRequest(c, "记录不存在或类型不匹配", nil)
+		utils.HandleBadRequest(c, "记录不存在或类型不匹配", nil)
 		return
 	}
 
@@ -847,7 +834,7 @@ func (h *Handler) DeleteRecordHandler(c *gin.Context) {
 	h.invalidateAnalyticsCache()
 
 	middleware.LogOperation(c, "admin.records.delete", fmt.Sprintf("%d/%s", req.ID, req.Action), nil)
-	response.HandleSuccess(c, http.StatusOK, "删除成功", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "删除成功", gin.H{
 		"id":     req.ID,
 		"action": req.Action,
 	})

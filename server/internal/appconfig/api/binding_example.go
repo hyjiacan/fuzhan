@@ -5,7 +5,7 @@ import (
 
 	appconfig "fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -22,13 +22,13 @@ func (beh *BindingExampleHandler) UploadWithBinding(c *gin.Context) {
 	var req models.UploadRequest
 	if err := c.ShouldBind(&req); err != nil {
 		if validationErrors, ok := err.(appconfig.ValidationErrors); ok {
-			response.HandleBadRequest(c, "请求数据验证失败", validationErrors)
+			utils.HandleBadRequest(c, "请求数据验证失败", validationErrors)
 			return
 		}
-		response.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "上传请求处理成功", map[string]interface{}{
+	utils.HandleSuccess(c, http.StatusOK, "上传请求处理成功", map[string]interface{}{
 		"dir":       req.Dir,
 		"filename":  req.Filename,
 		"root_name": req.RootName,
@@ -41,13 +41,13 @@ func (beh *BindingExampleHandler) RenameFileWithBinding(c *gin.Context) {
 	var req models.RenameFileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		if validationErrors, ok := err.(appconfig.ValidationErrors); ok {
-			response.HandleBadRequest(c, "请求数据验证失败", validationErrors)
+			utils.HandleBadRequest(c, "请求数据验证失败", validationErrors)
 			return
 		}
-		response.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "重命名请求处理成功", map[string]interface{}{
+	utils.HandleSuccess(c, http.StatusOK, "重命名请求处理成功", map[string]interface{}{
 		"path":     req.Path,
 		"new_name": req.NewName,
 	})

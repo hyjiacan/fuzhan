@@ -17,7 +17,6 @@ import (
 	"fuzhan/internal/security"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -55,7 +54,7 @@ func recordAuthSuccess(c *gin.Context, username string) {
 
 // handleLoginBlocked 输出爆破防护拦截结果
 func handleLoginBlocked(c *gin.Context) {
-	response.HandleError(c, http.StatusTooManyRequests, response.CodeBadRequest, "尝试过于频繁，请稍后再试", nil)
+	utils.HandleError(c, http.StatusTooManyRequests, utils.CodeBadRequest, "尝试过于频繁，请稍后再试", nil)
 }
 
 // Handler 认证处理器
@@ -212,7 +211,7 @@ func verifyCaptcha(c *gin.Context, id, answer string) bool {
 		if decision := security.NoteLoginFailure(utils.GetClientIP(c), "", c.Request.UserAgent(), false); decision != nil {
 			recordAuthEvent(c, decision.EventType, "auth.captcha", utils.GetClientIP(c), decision.Severity, decision.Reason)
 		}
-		response.HandleBadRequest(c, "验证码错误或已过期，请重试", gin.H{"code": "captcha_invalid"})
+		utils.HandleBadRequest(c, "验证码错误或已过期，请重试", gin.H{"code": "captcha_invalid"})
 		return false
 	}
 	return true
@@ -224,10 +223,10 @@ func (h *Handler) GetCaptcha(c *gin.Context) {
 	id, dataURI, err := captcha.Generate()
 	if err != nil {
 		utils.Warn("生成图形验证码失败", utils.Err(err))
-		response.HandleInternalServerError(c, "验证码生成失败")
+		utils.HandleInternalServerError(c, "验证码生成失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"captcha_id": id,
 		"image":      dataURI,
 	})
@@ -237,7 +236,7 @@ func (h *Handler) GetCaptcha(c *gin.Context) {
 func (h *Handler) Register(c *gin.Context) {
 	var req services.RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 	if !verifyCaptcha(c, req.CaptchaID, req.CaptchaAnswer) {
@@ -256,7 +255,7 @@ func (h *Handler) Register(c *gin.Context) {
 		middleware.LogOperation(c, "auth.register", req.Username, err)
 		h.recordAuthFailure(c, "auth.register", req.Username, false)
 		h.recordLoginLog(c, "", req.Username, services.LoginMethodRegister, "failed", err.Error())
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 	resetLoginFailures(utils.GetClientIP(c))
@@ -266,14 +265,14 @@ func (h *Handler) Register(c *gin.Context) {
 	// 注册即登录（与轻量版一致）：把 JWT 写入 HttpOnly Cookie，
 	// 使 Vue 与 lite 两端登录态统一，均由同源 Cookie 承载。
 	middleware.SetAuthCookie(c, resp.Token)
-	response.HandleSuccess(c, http.StatusCreated, "注册成功", authSessionResponse(resp))
+	utils.HandleSuccess(c, http.StatusCreated, "注册成功", authSessionResponse(resp))
 }
 
 // Login 用户登录
 func (h *Handler) Login(c *gin.Context) {
 	var req services.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 	if !verifyCaptcha(c, req.CaptchaID, req.CaptchaAnswer) {
@@ -295,7 +294,7 @@ func (h *Handler) Login(c *gin.Context) {
 		h.recordAuthFailure(c, "auth.login", req.Username, h.authService.IsAdminUsername(req.Username))
 		// 失败时无法可靠判定账号来源，按登录入口记录
 		h.recordLoginLog(c, "", req.Username, services.LoginMethodPasswordForm, "failed", err.Error())
-		response.HandleUnauthorized(c, services.UserFacingLoginError(err))
+		utils.HandleUnauthorized(c, services.UserFacingLoginError(err))
 		return
 	}
 	resetLoginFailures(utils.GetClientIP(c))
@@ -308,14 +307,14 @@ func (h *Handler) Login(c *gin.Context) {
 	middleware.SetAuthCookie(c, resp.Token)
 	// 本地账号登录成功后再探测目录同名账号，命中则附带一次性冲突提示（不阻断登录）
 	h.detectDirectoryUsernameConflict(resp, method)
-	response.HandleSuccess(c, http.StatusOK, "登录成功", authSessionResponse(resp))
+	utils.HandleSuccess(c, http.StatusOK, "登录成功", authSessionResponse(resp))
 }
 
 // Logout 登出：清除 HttpOnly Cookie，同时清理前端由服务端维护的会话凭证。
 // Cookie 为 HttpOnly，前端脚本无法直接删除，必须由后端清除。
 func (h *Handler) Logout(c *gin.Context) {
 	middleware.ClearAuthCookie(c)
-	response.HandleSuccess(c, http.StatusOK, "已退出登录", nil)
+	utils.HandleSuccess(c, http.StatusOK, "已退出登录", nil)
 }
 
 // Refresh 令牌刷新：仅供已认证用户调用（路由受 AuthRequired 保护），
@@ -324,7 +323,7 @@ func (h *Handler) Logout(c *gin.Context) {
 func (h *Handler) Refresh(c *gin.Context) {
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 	data := gin.H{
@@ -339,14 +338,14 @@ func (h *Handler) Refresh(c *gin.Context) {
 		// 令牌被刷新时只同步 HttpOnly Cookie，凭证不回传响应体（不暴露给脚本）。
 		middleware.SetAuthCookie(c, newToken)
 	}
-	response.HandleSuccess(c, http.StatusOK, "", data)
+	utils.HandleSuccess(c, http.StatusOK, "", data)
 }
 
 // GetCurrentUser 获取当前用户信息
 func (h *Handler) GetCurrentUser(c *gin.Context) {
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 	newToken := h.refreshTokenIfNeeded(c)
@@ -362,7 +361,7 @@ func (h *Handler) GetCurrentUser(c *gin.Context) {
 		// 令牌被刷新时只同步 HttpOnly Cookie，不回传响应体（凭证不对脚本暴露）。
 		middleware.SetAuthCookie(c, newToken)
 	}
-	response.HandleSuccess(c, http.StatusOK, "", data)
+	utils.HandleSuccess(c, http.StatusOK, "", data)
 }
 
 // AckIdentityNotice 用户确认「管理员已为你完成外部身份绑定」提示，清除待提示标记。
@@ -370,16 +369,16 @@ func (h *Handler) GetCurrentUser(c *gin.Context) {
 func (h *Handler) AckIdentityNotice(c *gin.Context) {
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 	if err := h.db.Model(&models.User{}).Where("id = ?", user.ID).
 		UpdateColumn("identity_notice_pending", false).Error; err != nil {
 		utils.Warn("清除身份绑定提示标记失败", utils.String("user", user.Username), utils.Err(err))
-		response.HandleInternalServerError(c, "操作失败，请稍后重试")
+		utils.HandleInternalServerError(c, "操作失败，请稍后重试")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", nil)
+	utils.HandleSuccess(c, http.StatusOK, "", nil)
 }
 
 // ChangePasswordRequest 修改密码请求
@@ -392,23 +391,23 @@ type ChangePasswordRequest struct {
 func (h *Handler) ChangePassword(c *gin.Context) {
 	var req ChangePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 
 	if err := h.authService.ChangePassword(user.UUID, req.OldPassword, req.NewPassword); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
 	middleware.LogOperation(c, "auth.change_password", user.Username, nil)
-	response.HandleSuccess(c, http.StatusOK, "密码修改成功", nil)
+	utils.HandleSuccess(c, http.StatusOK, "密码修改成功", nil)
 }
 
 // DeleteAccountRequest 注销账号请求（需再次输入当前密码确认）
@@ -420,18 +419,18 @@ type DeleteAccountRequest struct {
 func (h *Handler) DeleteAccount(c *gin.Context) {
 	var req DeleteAccountRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	user, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 
 	if err := h.authService.DeleteAccount(user.UUID, req.Password); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
@@ -439,7 +438,7 @@ func (h *Handler) DeleteAccount(c *gin.Context) {
 	webdav.InvalidateUserAuthCache(user.UUID)
 	middleware.LogOperation(c, "auth.delete_account", user.Username, nil)
 	middleware.ClearAuthCookie(c)
-	response.HandleSuccess(c, http.StatusOK, "账号已注销", nil)
+	utils.HandleSuccess(c, http.StatusOK, "账号已注销", nil)
 }
 
 // UpdateProfileRequest 修改个人资料请求（用户名不可修改）
@@ -452,25 +451,25 @@ type UpdateProfileRequest struct {
 func (h *Handler) UpdateProfile(c *gin.Context) {
 	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	current, err := h.authService.GetCurrentUser(c)
 	if err != nil {
-		response.HandleUnauthorized(c, err.Error())
+		utils.HandleUnauthorized(c, err.Error())
 		return
 	}
 
 	user, err := h.authService.UpdateProfile(current.UUID, req.DisplayName, req.Nickname)
 	if err != nil {
 		middleware.LogOperation(c, "auth.update_profile", current.Username, err)
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
 	middleware.LogOperation(c, "auth.update_profile", user.Username, nil)
-	response.HandleSuccess(c, http.StatusOK, "资料已更新", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "资料已更新", gin.H{
 		"uuid":         user.UUID,
 		"username":     user.Username,
 		"display_name": user.DisplayName,
@@ -484,22 +483,22 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 // 不返回提供方名称等后端实现细节，避免界面暴露具体认证源。
 func (h *Handler) OAuth2Status(c *gin.Context) {
 	enabled := h.oauth2Service != nil && h.oauth2Service.IsEnabled()
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{"enabled": enabled})
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"enabled": enabled})
 }
 
 // OAuth2Authorize 生成外部认证授权地址，交由前端跳转（便于统一处理错误提示）
 func (h *Handler) OAuth2Authorize(c *gin.Context) {
 	if h.oauth2Service == nil || !h.oauth2Service.IsEnabled() {
-		response.HandleBadRequest(c, "OAuth2 认证未启用", nil)
+		utils.HandleBadRequest(c, "OAuth2 认证未启用", nil)
 		return
 	}
 	authURL, state, err := h.oauth2Service.AuthorizeURL(h.oauth2CallbackURL(c))
 	if err != nil {
 		utils.Warn("生成 OAuth2 授权地址失败", utils.Err(err))
-		response.HandleInternalServerError(c, "外部认证暂时不可用，请稍后重试")
+		utils.HandleInternalServerError(c, "外部认证暂时不可用，请稍后重试")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"authorize_url": authURL,
 		"state":         state,
 	})

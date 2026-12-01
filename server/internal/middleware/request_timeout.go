@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -51,7 +50,7 @@ func RequestTimeout(d time.Duration) gin.HandlerFunc {
 		if !c.Writer.Written() {
 			// 尚未写出任何响应：返回 504，避免请求无限期占用连接。
 			utils.Warn("请求处理超时，已返回 504", fields...)
-			response.HandleError(c, http.StatusGatewayTimeout, response.CodeInternalError, "请求超时", nil)
+			utils.HandleError(c, http.StatusGatewayTimeout, utils.CodeInternalError, "请求超时", nil)
 			return
 		}
 

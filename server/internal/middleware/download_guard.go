@@ -6,7 +6,6 @@ import (
 	"fuzhan/internal/accessguard"
 	"fuzhan/internal/constants"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,7 +20,7 @@ func DownloadRateLimit() gin.HandlerFunc {
 			return
 		}
 		if !accessguard.Acquire(accessguard.SCOPE_DOWNLOAD, utils.GetClientIP(c)) {
-			response.HandleError(c, http.StatusTooManyRequests, response.CodeBadRequest, "下载过于频繁，请稍后再试", nil)
+			utils.HandleError(c, http.StatusTooManyRequests, utils.CodeBadRequest, "下载过于频繁，请稍后再试", nil)
 			c.Abort()
 			return
 		}
@@ -33,7 +32,7 @@ func DownloadRateLimit() gin.HandlerFunc {
 func CaptchaRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !accessguard.AcquireCaptcha(utils.GetClientIP(c)) {
-			response.HandleError(c, http.StatusTooManyRequests, response.CodeBadRequest, "验证码获取过于频繁，请稍后再试", nil)
+			utils.HandleError(c, http.StatusTooManyRequests, utils.CodeBadRequest, "验证码获取过于频繁，请稍后再试", nil)
 			c.Abort()
 			return
 		}
@@ -46,7 +45,7 @@ func CaptchaRateLimit() gin.HandlerFunc {
 func TicketRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !accessguard.Acquire(accessguard.SCOPE_TICKET, utils.GetClientIP(c)) {
-			response.HandleError(c, http.StatusTooManyRequests, response.CodeBadRequest, "获取下载地址过于频繁，请稍后再试", nil)
+			utils.HandleError(c, http.StatusTooManyRequests, utils.CodeBadRequest, "获取下载地址过于频繁，请稍后再试", nil)
 			c.Abort()
 			return
 		}

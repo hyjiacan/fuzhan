@@ -11,7 +11,6 @@ import (
 
 	"fuzhan/internal/constants"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,17 +41,17 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) ListRecords(c *gin.Context) {
 	var query ListRecordsQuery
 	if err := c.ShouldBindQuery(&query); err != nil {
-		response.HandleBadRequest(c, "请求参数格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求参数格式错误", err.Error())
 		return
 	}
 
 	records, total, err := h.svc.ListRecords(c.Request.Context(), query)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"records":   records,
 		"total":     total,
 		"page":      query.Page,
@@ -65,11 +64,11 @@ func (h *Handler) ListRecords(c *gin.Context) {
 func (h *Handler) GetStats(c *gin.Context) {
 	stats, err := h.svc.GetStats(c.Request.Context())
 	if err != nil {
-		response.HandleInternalServerError(c, "获取统计失败: "+err.Error())
+		utils.HandleInternalServerError(c, "获取统计失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", stats)
+	utils.HandleSuccess(c, http.StatusOK, "", stats)
 }
 
 // TriggerScan 触发全量扫描
@@ -80,17 +79,17 @@ func (h *Handler) TriggerScan(c *gin.Context) {
 
 	progress := h.svc.GetScanProgressByScope(scope)
 	if progress.Status == ScanStatusRunning {
-		response.HandleCustomError(c, http.StatusConflict, response.CodeInternalError,
+		utils.HandleCustomError(c, http.StatusConflict, utils.CodeInternalError,
 			string(scope)+" 扫描正在进行中")
 		return
 	}
 
 	if err := h.svc.StartScanByScope(scope, "manual"); err != nil {
-		response.HandleInternalServerError(c, "启动扫描失败: "+err.Error())
+		utils.HandleInternalServerError(c, "启动扫描失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, string(scope)+" 扫描已启动", nil)
+	utils.HandleSuccess(c, http.StatusOK, string(scope)+" 扫描已启动", nil)
 }
 
 // GetScanProgress 获取扫描进度
@@ -105,7 +104,7 @@ func (h *Handler) GetScanProgress(c *gin.Context) {
 		view.CurrentFile = ""
 		view.ErrorMessage = ""
 	}
-	response.HandleSuccess(c, http.StatusOK, "", view)
+	utils.HandleSuccess(c, http.StatusOK, "", view)
 }
 
 // GetScanStatus 获取扫描状态（供 Footer 状态栏轮询）
@@ -113,7 +112,7 @@ func (h *Handler) GetScanProgress(c *gin.Context) {
 // 无需 admin 权限，前端 Footer 需要公开访问
 func (h *Handler) GetScanStatus(c *gin.Context) {
 	status := h.svc.GetScanStatus()
-	response.HandleSuccess(c, http.StatusOK, "", status)
+	utils.HandleSuccess(c, http.StatusOK, "", status)
 }
 
 // TriggerFullScan 触发全量扫描（所有 scope）
@@ -129,7 +128,7 @@ func (h *Handler) TriggerFullScan(c *gin.Context) {
 	}
 
 	if len(runningScopes) > 0 {
-		response.HandleCustomError(c, http.StatusConflict, response.CodeInternalError,
+		utils.HandleCustomError(c, http.StatusConflict, utils.CodeInternalError,
 			fmt.Sprintf("扫描正在进行中: %v", runningScopes))
 		return
 	}
@@ -166,7 +165,7 @@ func (h *Handler) TriggerFullScan(c *gin.Context) {
 		}
 	}()
 
-	response.HandleSuccess(c, http.StatusOK, "全量扫描已启动 (public → temp)", nil)
+	utils.HandleSuccess(c, http.StatusOK, "全量扫描已启动 (public → temp)", nil)
 }
 
 // TriggerConsistencyCheck 触发一致性校验
@@ -177,11 +176,11 @@ func (h *Handler) TriggerConsistencyCheck(c *gin.Context) {
 
 	report, err := h.svc.RunConsistencyCheck(ctx)
 	if err != nil {
-		response.HandleInternalServerError(c, "一致性校验失败: "+err.Error())
+		utils.HandleInternalServerError(c, "一致性校验失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", report)
+	utils.HandleSuccess(c, http.StatusOK, "", report)
 }
 
 // ListDuplicates 查询重复文件分组
@@ -190,17 +189,17 @@ func (h *Handler) TriggerConsistencyCheck(c *gin.Context) {
 func (h *Handler) ListDuplicates(c *gin.Context) {
 	var query DuplicateQuery
 	if err := c.ShouldBindQuery(&query); err != nil {
-		response.HandleBadRequest(c, "请求参数格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求参数格式错误", err.Error())
 		return
 	}
 
 	groups, total, err := h.svc.ListDuplicateGroups(query)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询重复文件失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询重复文件失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"groups":    groups,
 		"total":     total,
 		"page":      query.Page,
@@ -214,27 +213,27 @@ func (h *Handler) UpdateNotes(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	var req UpdateNotesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	if msg := validateNotes(req.Notes); msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 
 	if err := h.svc.UpdateNotes(uint(id), req.Notes); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "备注已更新", nil)
+	utils.HandleSuccess(c, http.StatusOK, "备注已更新", nil)
 }
 
 // FindFileRecord 根据路径查找文件记录
@@ -243,7 +242,7 @@ func (h *Handler) FindFileRecord(c *gin.Context) {
 	cleanPath := strings.Trim(strings.ReplaceAll(c.Param("path"), "\\", "/"), "/")
 	parts := strings.Split(cleanPath, "/")
 	if len(parts) < 2 {
-		response.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
+		utils.HandleBadRequest(c, "路径格式错误: 需要 /rootName/path/to/file", nil)
 		return
 	}
 	rootName := parts[0]
@@ -252,15 +251,15 @@ func (h *Handler) FindFileRecord(c *gin.Context) {
 
 	record, err := h.svc.FindRecordByPath(c.Request.Context(), fileName, rootName, filePath)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
 	}
 	if record == nil {
-		response.HandleSuccess(c, http.StatusOK, "", gin.H{"record": nil})
+		utils.HandleSuccess(c, http.StatusOK, "", gin.H{"record": nil})
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"record": record,
 	})
 }
@@ -274,17 +273,17 @@ func (h *Handler) SearchFileRecords(c *gin.Context) {
 		query = strings.ToValidUTF8(query[:200], "")
 	}
 	if query == "" {
-		response.HandleBadRequest(c, "搜索关键词不能为空", nil)
+		utils.HandleBadRequest(c, "搜索关键词不能为空", nil)
 		return
 	}
 
 	records, err := h.svc.SearchFileRecords(c.Request.Context(), query, 20)
 	if err != nil {
-		response.HandleInternalServerError(c, "搜索失败: "+err.Error())
+		utils.HandleInternalServerError(c, "搜索失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"records": records,
 	})
 }
@@ -295,27 +294,27 @@ func (h *Handler) PublicUpdateNotes(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	var req UpdateNotesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	if msg := validateNotes(req.Notes); msg != "" {
-		response.HandleBadRequest(c, msg, nil)
+		utils.HandleBadRequest(c, msg, nil)
 		return
 	}
 
 	if err := h.svc.UpdateNotes(uint(id), req.Notes); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "备注已更新", nil)
+	utils.HandleSuccess(c, http.StatusOK, "备注已更新", nil)
 }
 
 // PublicGetNotes 公开获取文件备注
@@ -324,17 +323,17 @@ func (h *Handler) PublicGetNotes(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	record, err := h.svc.GetRecord(uint(id))
 	if err != nil {
-		response.HandleNotFound(c, "文件记录不存在")
+		utils.HandleNotFound(c, "文件记录不存在")
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"id":    record.ID,
 		"notes": record.Notes,
 	})
@@ -346,16 +345,16 @@ func (h *Handler) DeleteRecord(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	if err := h.svc.DeleteRecord(uint(id)); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "记录已删除", nil)
+	utils.HandleSuccess(c, http.StatusOK, "记录已删除", nil)
 }
 
 // KeepDuplicate 保留指定文件，自动删除同哈希的其他重复文件
@@ -364,15 +363,15 @@ func (h *Handler) KeepDuplicate(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	result, err := h.svc.KeepDuplicate(uint(id))
 	if err != nil {
-		response.HandleInternalServerError(c, "保留失败: "+err.Error())
+		utils.HandleInternalServerError(c, "保留失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, fmt.Sprintf("已保留文件，删除了 %d 个重复文件", len(result.DeletedFiles)), result)
+	utils.HandleSuccess(c, http.StatusOK, fmt.Sprintf("已保留文件，删除了 %d 个重复文件", len(result.DeletedFiles)), result)
 }

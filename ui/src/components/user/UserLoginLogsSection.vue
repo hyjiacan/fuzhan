@@ -79,14 +79,15 @@
         <el-table-column prop="user_agent" label="浏览器 / 设备" show-overflow-tooltip />
       </el-table>
 
-      <el-pagination
+      <AppPagination
         v-if="total > 0"
         class="pagination"
-        layout="total, prev, pager, next"
-        :total="total"
+        :page="page"
         :page-size="pageSize"
-        :current-page="page"
-        @current-change="handlePageChange"
+        :total="total"
+        layout="total, prev, pager, next"
+        :background="false"
+        @update:page="handlePageChange"
       />
     </el-card>
   </div>

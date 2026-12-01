@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     AppFooter: typeof import('./components/common/AppFooter.vue')['default']
     AppHeader: typeof import('./components/common/AppHeader.vue')['default']
+    AppPagination: typeof import('./components/common/AppPagination.vue')['default']
     AppShell: typeof import('./components/common/AppShell.vue')['default']
     CaptchaInput: typeof import('./components/auth/CaptchaInput.vue')['default']
     CronEditor: typeof import('./components/common/CronEditor.vue')['default']

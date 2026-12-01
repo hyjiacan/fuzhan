@@ -101,14 +101,15 @@
       </el-empty>
       <el-empty v-else-if="!loading && list.length === 0" description="暂无消息" :image-size="80" />
       <div class="pagination-wrap" v-if="total > 0">
-        <el-pagination
-          v-model:current-page="page"
+        <AppPagination
+          v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="loadList"
-          @size-change="onPageSizeChange"
+          :background="false"
+          @update:page="loadList"
+          @update:page-size="onPageSizeChange"
         />
       </div>
     </div>
@@ -148,7 +149,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { useRoute, useRouter } from 'vue-router'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { MessageApi } from '@/api'
@@ -300,26 +302,11 @@ const formatTime = (iso) => {
 }
 
 // ============ 表格高度 ============
-const wrapRef = ref(null)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = wrapRef.value
-  if (el) {
-    const height = el.clientHeight || 400
-    tableHeight.value = height > 60 ? height - 61 : height
-  }
-}
+// 预留 61px 分页高度，避免表格把分页挤出可视区
+const { containerRef: wrapRef, tableHeight } = useTableSize({ offsetHeight: 61, minHeight: 0, fallbackHeight: 400 })
 
 onMounted(() => {
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (wrapRef.value) tableResizeObs.observe(wrapRef.value)
   loadAll()
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

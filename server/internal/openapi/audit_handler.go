@@ -7,7 +7,6 @@ import (
 
 	"fuzhan/internal/repositories"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,16 +27,16 @@ func (h *ApiKeyCallHandler) ListCalls(c *gin.Context) {
 	if !ok {
 		return
 	}
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	q := utils.ParsePagination(c, 20, 100)
+	page, pageSize := q.Page, q.PageSize
 
 	list, total, err := h.repo.List(f, page, pageSize)
 	if err != nil {
 		utils.Error("查询 API Key 调用审计失败", utils.Err(err))
-		response.HandleInternalServerError(c, "查询 API Key 调用审计失败")
+		utils.HandleInternalServerError(c, "查询 API Key 调用审计失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"list": list,
 		"pagination": gin.H{
 			"page":      page,
@@ -55,7 +54,7 @@ func (h *ApiKeyCallHandler) AggregateCalls(c *gin.Context) {
 	}
 	granularity := c.DefaultQuery("granularity", "hour")
 	if granularity != "hour" && granularity != "day" {
-		response.HandleBadRequest(c, "granularity 仅支持 hour 或 day", nil)
+		utils.HandleBadRequest(c, "granularity 仅支持 hour 或 day", nil)
 		return
 	}
 	topN, _ := strconv.Atoi(c.DefaultQuery("top_n", "20"))
@@ -63,10 +62,10 @@ func (h *ApiKeyCallHandler) AggregateCalls(c *gin.Context) {
 	agg, err := h.repo.Aggregate(f, granularity, topN)
 	if err != nil {
 		utils.Error("聚合 API Key 调用审计失败", utils.Err(err))
-		response.HandleInternalServerError(c, "聚合 API Key 调用审计失败")
+		utils.HandleInternalServerError(c, "聚合 API Key 调用审计失败")
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"granularity": granularity,
 		"summary": gin.H{
 			"total":     agg.Total,
@@ -95,7 +94,7 @@ func (h *ApiKeyCallHandler) parseFilter(c *gin.Context) (repositories.ApiKeyCall
 	if from := c.Query("from"); from != "" {
 		t, err := parseTime(from)
 		if err != nil {
-			response.HandleBadRequest(c, "开始时间格式错误", nil)
+			utils.HandleBadRequest(c, "开始时间格式错误", nil)
 			return f, false
 		}
 		f.From = t
@@ -103,7 +102,7 @@ func (h *ApiKeyCallHandler) parseFilter(c *gin.Context) (repositories.ApiKeyCall
 	if to := c.Query("to"); to != "" {
 		t, err := parseTime(to)
 		if err != nil {
-			response.HandleBadRequest(c, "结束时间格式错误", nil)
+			utils.HandleBadRequest(c, "结束时间格式错误", nil)
 			return f, false
 		}
 		f.To = t

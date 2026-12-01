@@ -166,16 +166,17 @@
           <template #default="{ row }">{{ row.user_id || '-' }}</template>
         </el-table-column>
       </el-table>
-      <el-pagination
+      <AppPagination
         v-if="downloadRecordsTotal > 0"
-        style="margin-top: 12px; justify-content: flex-end"
-        v-model:current-page="downloadRecordsPage"
+        style="margin-top: 12px"
+        v-model:page="downloadRecordsPage"
         v-model:page-size="downloadRecordsPageSize"
         :total="downloadRecordsTotal"
         :page-sizes="[10, 20, 50, 100]"
         layout="total, sizes, prev, pager, next"
-        @current-change="loadDownloadRecords"
-        @size-change="handleDownloadRecordsSizeChange"
+        :background="false"
+        @update:page="loadDownloadRecords"
+        @update:page-size="handleDownloadRecordsSizeChange"
       />
       <template #footer>
         <el-button @click="downloadRecordsVisible = false">关闭</el-button>
@@ -375,13 +376,11 @@ watch(
 onMounted(() => {
   actions.updateMoveDialogWidth()
   window.addEventListener('resize', actions.updateMoveDialogWidth)
-  table.setupTableResize()
 })
 
 onUnmounted(() => {
   actions.stopPollProgress()
   window.removeEventListener('resize', actions.updateMoveDialogWidth)
-  table.teardownTableResize()
 })
 </script>
 

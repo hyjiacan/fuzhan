@@ -169,6 +169,7 @@
 
 <script setup>
 import { ref, computed, h, onMounted, onUnmounted, watch } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
@@ -500,17 +501,7 @@ const onUploadError = () => {
 }
 
 // el-table-v2 需要数值宽高，实时测量容器
-const tableWrapRef = ref(null)
-const tableWidth = ref(600)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = tableWrapRef.value
-  if (el) {
-    tableWidth.value = el.clientWidth || 600
-    tableHeight.value = el.clientHeight || 400
-  }
-}
+const { containerRef: tableWrapRef, tableWidth, tableHeight } = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 400 })
 
 // 获取面包屑链接地址（对每段路径分别编码，避免斜杠被编码）
 const getBreadcrumbHref = (item) => {
@@ -523,12 +514,6 @@ const getBreadcrumbHref = (item) => {
 // Lifecycle
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
-
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (tableWrapRef.value) {
-    tableResizeObs.observe(tableWrapRef.value)
-  }
 
   // 等待 main.js 中的初始化检查完成（避免重复调用 setup/status）
   if (!initializationComplete) {
@@ -574,7 +559,6 @@ const handleKeydown = (e) => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
-  tableResizeObs?.disconnect()
   clearTimeout(refreshTimer)
 })
 

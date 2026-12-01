@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { AdminApi } from '@/api'
 import { PathUtils, compareFileNames } from '@/utils'
 import { isDir } from './fileTableColumns'
+import { useTableSize } from '@/composables/useTableSize'
 
 /**
  * 文件列表核心状态与导航：当前目录、面包屑、勾选、表格尺寸。
@@ -55,17 +56,7 @@ export const useFilesTable = (router) => {
   }
 
   // el-table-v2 需要数值宽高，实时测量容器
-  const tableWrapRef = ref(null)
-  const tableWidth = ref(600)
-  const tableHeight = ref(400)
-  let tableResizeObs = null
-  const updateTableSize = () => {
-    const el = tableWrapRef.value
-    if (el) {
-      tableWidth.value = el.clientWidth || 600
-      tableHeight.value = el.clientHeight || 400
-    }
-  }
+  const { containerRef: tableWrapRef, tableWidth, tableHeight, updateTableSize } = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 400 })
 
   // 进入目录
   const enterDir = (row) => {
@@ -148,19 +139,6 @@ export const useFilesTable = (router) => {
     await loadCurrentDir()
   }
 
-  const setupTableResize = () => {
-    updateTableSize()
-    tableResizeObs = new ResizeObserver(updateTableSize)
-    if (tableWrapRef.value) {
-      tableResizeObs.observe(tableWrapRef.value)
-    }
-  }
-
-  const teardownTableResize = () => {
-    tableResizeObs?.disconnect()
-    tableResizeObs = null
-  }
-
   return {
     loading, fileList, rootOptions, selectedRoot,
     currentPath, breadcrumb, currentFile, isAtRoot,
@@ -168,7 +146,6 @@ export const useFilesTable = (router) => {
     toggleSelectAll, handleSingleCheck, setListSource,
     tableWrapRef, tableWidth, tableHeight, updateTableSize,
     enterDir, navigateToBreadcrumb, updateBreadcrumb,
-    getCurrentPathFromRoute, loadCurrentDir, handleRouteChange,
-    setupTableResize, teardownTableResize
+    getCurrentPathFromRoute, loadCurrentDir, handleRouteChange
   }
 }

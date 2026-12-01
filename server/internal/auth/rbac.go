@@ -7,7 +7,6 @@ import (
 
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,7 +29,7 @@ func (s *RBACService) RequireScope(requiredScope string) gin.HandlerFunc {
 		// 鉴权闸门（OpenAPI AuthGate）已校验并写入 scopes 时直接复用，避免重复校验。
 		if _, ok := c.Get("scopes"); ok {
 			if !s.HasContextScope(c, requiredScope) {
-				response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden, "权限不足，需要 scope: "+requiredScope)
+				utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden, "权限不足，需要 scope: "+requiredScope)
 				c.Abort()
 				return
 			}
@@ -43,7 +42,7 @@ func (s *RBACService) RequireScope(requiredScope string) gin.HandlerFunc {
 		authHeader := c.GetHeader("Authorization")
 
 		if authHeader == "" {
-			response.HandleCustomError(c, http.StatusUnauthorized, response.CodeUnauthorized, "缺少认证信息")
+			utils.HandleCustomError(c, http.StatusUnauthorized, utils.CodeUnauthorized, "缺少认证信息")
 			c.Abort()
 			return
 		}
@@ -61,14 +60,14 @@ func (s *RBACService) RequireScope(requiredScope string) gin.HandlerFunc {
 		// 验证 API Key
 		identity, err := s.apiKeySvc.ValidateApiKey(token, utils.GetRealIP(c.Request))
 		if err != nil {
-			response.HandleCustomError(c, http.StatusUnauthorized, response.CodeUnauthorized, "API Key 无效: "+err.Error())
+			utils.HandleCustomError(c, http.StatusUnauthorized, utils.CodeUnauthorized, "API Key 无效: "+err.Error())
 			c.Abort()
 			return
 		}
 
 		// 检查 scope 权限
 		if !s.hasRequiredScope(identity.Scopes, requiredScope) {
-			response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden, "权限不足，需要 scope: "+requiredScope)
+			utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden, "权限不足，需要 scope: "+requiredScope)
 			c.Abort()
 			return
 		}

@@ -356,9 +356,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	behaviorAnalyticsService := behavioranalytics.NewService(db)
 	adminHandler := admin.NewHandler(adminService, db, behaviorAnalyticsService)
 	securityHandler := security.NewHandler(secRepo)
-	adminURLDownloadHandler := admin.NewURLDownloadHandler(db)
-	// 注入调度器钩子：管理员重试可立即唤醒队列，删除可中断执行中的下载
-	adminURLDownloadHandler.SetTaskHooks(urlDispatcher.Notify, urlDispatcher.CancelTask)
 	taskHandler := admin.NewTaskHandler(taskService)
 	logHandler := admin.NewLogHandler()
 	// 将任务记录服务注入索引服务，使扫描/哈希等任务自动写入 task_records
@@ -513,7 +510,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		adminHandler:             adminHandler,
 		securityHandler:          securityHandler,
 		messageHandler:           messageHandler,
-		adminURLDownloadHandler:  adminURLDownloadHandler,
 		taskHandler:              taskHandler,
 		logHandler:               logHandler,
 		tempHandler:              tempHandler,

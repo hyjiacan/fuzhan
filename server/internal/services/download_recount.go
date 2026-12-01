@@ -78,16 +78,8 @@ func RecountAllPublicDownloadCounts(db *gorm.DB) {
 	}
 
 	// 2) 按路径分组回写
-	type pathCount struct {
-		FullPath string
-		N        int64
-	}
-	var rows []pathCount
-	if err := db.Table(opTable).
-		Select("full_path, COUNT(*) AS n").
-		Where("dl_counted = 1 AND deleted_at IS NULL AND full_path IS NOT NULL AND full_path <> ''").
-		Group("full_path").
-		Scan(&rows).Error; err != nil {
+	rows, err := collectPublicDownloadCounts(db)
+	if err != nil {
 		utils.Warn("统计各文件下载次数失败", utils.Err(err))
 		return
 	}
@@ -96,34 +88,11 @@ func RecountAllPublicDownloadCounts(db *gorm.DB) {
 		return
 	}
 
-	paths := make([]string, 0, len(rows))
-	counts := make([]int64, 0, len(rows))
-	for _, r := range rows {
-		paths = append(paths, r.FullPath)
-		counts = append(counts, r.N)
-	}
-
-	for i := 0; i < len(paths); i += downloadCountBatchSize {
-		end := i + downloadCountBatchSize
-		if end > len(paths) {
-			end = len(paths)
-		}
-		batchPaths := paths[i:end]
-		batchCounts := counts[i:end]
-
-		sql := "UPDATE " + table + " SET download_count = CASE full_path"
-		args := make([]interface{}, 0, len(batchPaths)*2+3)
-		for j, p := range batchPaths {
-			sql += " WHEN ? THEN ?"
-			args = append(args, p, batchCounts[j])
-		}
-		sql += " END WHERE status = ? AND is_dir = ? AND full_path IN (?)"
-		args = append(args, models.FileStatusActive, false, batchPaths)
-		if err := db.Exec(sql, args...).Error; err != nil {
-			utils.Error("批量回写下载次数失败", utils.Int("rows", len(batchPaths)), utils.Err(err))
-		}
-	}
-	utils.Info("公共文件下载次数全量对齐完成", utils.Int("paths", len(paths)))
+	_, _ = writePublicDownloadCounts(db, rows, downloadCountBatchSize, false, func(batchLen int, batchErr error) bool {
+		utils.Error("批量回写下载次数失败", utils.Int("rows", batchLen), utils.Err(batchErr))
+		return true
+	})
+	utils.Info("公共文件下载次数全量对齐完成", utils.Int("paths", len(rows)))
 }
 
 // RecountTempDownloadCounts 按给定临时文件 ID 集合重算 temp_files.download_count。

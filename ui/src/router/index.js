@@ -25,7 +25,6 @@ const UserRecordsSection = () => import(/* webpackChunkName: "views-user-records
 const AdminDashboardView = () => import(/* webpackChunkName: "views-admin-dashboard" */ '../views/AdminDashboardView.vue')
 const AdminFilesView = () => import(/* webpackChunkName: "views-admin-files" */ '../views/AdminFilesView.vue')
 const AdminUsersView = () => import('../views/AdminUsersView.vue')
-const AdminApiKeyView = () => import(/* webpackChunkName: "views-admin-api-key" */ '../views/AdminApiKeyView.vue')
 const AdminUploadsView = () => import(/* webpackChunkName: "views-admin-uploads" */ '../views/AdminUploadsView.vue')
 const AdminTasksView = () => import(/* webpackChunkName: "views-admin-tasks" */ '../views/AdminTasksView.vue')
 const AdminOpenApiView = () => import(/* webpackChunkName: "views-admin-openapi" */ '../views/AdminOpenApiView.vue')
@@ -233,11 +232,6 @@ const router = createRouter({
           name: 'admin-logs',
           component: AdminLogsView,
           meta: { title: '日志' }
-        },
-        {
-          path: 'api-keys',
-          name: 'admin-api-keys',
-          component: AdminApiKeyView
         },
         {
           path: 'webhook',

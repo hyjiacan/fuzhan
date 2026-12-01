@@ -8,7 +8,6 @@ import (
 	"fuzhan/internal/downloadticket"
 	"fuzhan/internal/services"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -49,14 +48,14 @@ type DownloadTicketRequest struct {
 func (dh *DownloadHandlers) IssueTicket(c *gin.Context) {
 	var req DownloadTicketRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
 		return
 	}
 	path := strings.TrimSpace(req.Path)
 	// 只允许已知下载端点，并要求目标文件真实存在；票据绑定的是解析后的文件身份，
 	// 而不是请求里的路径字符串（同名重传、跨端点复用都会被拒绝）。
 	if _, _, ok := downloadticket.SplitRequestPath(path); !ok {
-		response.HandleBadRequest(c, "无效的下载路径", nil)
+		utils.HandleBadRequest(c, "无效的下载路径", nil)
 		return
 	}
 
@@ -67,7 +66,7 @@ func (dh *DownloadHandlers) IssueTicket(c *gin.Context) {
 
 	key, err := dh.DownloadService.ResolveResource(path)
 	if err != nil {
-		response.HandleBadRequest(c, "文件不存在或路径无效: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "文件不存在或路径无效: "+err.Error(), nil)
 		return
 	}
 

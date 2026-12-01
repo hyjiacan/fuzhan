@@ -6,7 +6,7 @@ import (
 
 	"fuzhan/internal/index"
 	"fuzhan/internal/models"
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -66,7 +66,7 @@ func requirePathAllowed(c *gin.Context, cleanPath string) bool {
 	if pathWithinAllowed(allowedPathEntries(c), cleanPath) {
 		return true
 	}
-	response.HandleCustomError(c, http.StatusForbidden, response.CodeForbidden,
+	utils.HandleCustomError(c, http.StatusForbidden, utils.CodeForbidden,
 		"API Key 无权操作该路径: "+cleanPath)
 	return false
 }

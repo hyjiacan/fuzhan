@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"fuzhan/pkg/response"
+	"fuzhan/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -29,16 +29,16 @@ func (h *DependencyHandler) CreateDependency(c *gin.Context) {
 		Description  string `json:"description"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	if err := h.svc.CreateDependency(req.FileRecordID, req.DependsOnID, req.Relation, req.Description); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusCreated, "依赖关系已创建", nil)
+	utils.HandleSuccess(c, http.StatusCreated, "依赖关系已创建", nil)
 }
 
 // ListDependencies 分页查询所有依赖关系
@@ -46,17 +46,17 @@ func (h *DependencyHandler) CreateDependency(c *gin.Context) {
 func (h *DependencyHandler) ListDependencies(c *gin.Context) {
 	var query DependencyListQuery
 	if err := c.ShouldBindQuery(&query); err != nil {
-		response.HandleBadRequest(c, "请求参数格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求参数格式错误", err.Error())
 		return
 	}
 
 	deps, total, err := h.svc.ListDependencies(query)
 	if err != nil {
-		response.HandleInternalServerError(c, "查询失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"dependencies": deps,
 		"total":        total,
 		"page":         query.Page,
@@ -70,17 +70,17 @@ func (h *DependencyHandler) GetDependenciesByRecord(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	upstream, downstream, err := h.svc.ListDependenciesByRecord(uint(id))
 	if err != nil {
-		response.HandleInternalServerError(c, "查询失败: "+err.Error())
+		utils.HandleInternalServerError(c, "查询失败: "+err.Error())
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"upstream":   upstream,
 		"downstream": downstream,
 	})
@@ -92,21 +92,21 @@ func (h *DependencyHandler) GetDependencyTree(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的记录ID", nil)
+		utils.HandleBadRequest(c, "无效的记录ID", nil)
 		return
 	}
 
 	tree, err := h.svc.GetDependencyTree(uint(id))
 	if err != nil {
 		if errors.Is(err, ErrFileRecordNotFound) {
-			response.HandleNotFound(c, "文件记录不存在")
+			utils.HandleNotFound(c, "文件记录不存在")
 		} else {
-			response.HandleBadRequest(c, "查询依赖树失败", nil)
+			utils.HandleBadRequest(c, "查询依赖树失败", nil)
 		}
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"root": tree,
 	})
 }
@@ -121,16 +121,16 @@ func (h *DependencyHandler) CreateDependencyPublic(c *gin.Context) {
 		Description  string `json:"description"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误", err.Error())
+		utils.HandleBadRequest(c, "请求数据格式错误", err.Error())
 		return
 	}
 
 	if err := h.svc.CreateDependency(req.FileRecordID, req.DependsOnID, req.Relation, req.Description); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusCreated, "依赖关系已创建", nil)
+	utils.HandleSuccess(c, http.StatusCreated, "依赖关系已创建", nil)
 }
 
 // DeleteDependencyPublic 公开删除依赖关系（无需 admin）
@@ -139,16 +139,16 @@ func (h *DependencyHandler) DeleteDependencyPublic(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的依赖ID", nil)
+		utils.HandleBadRequest(c, "无效的依赖ID", nil)
 		return
 	}
 
 	if err := h.svc.DeleteDependency(uint(id)); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "依赖关系已删除", nil)
+	utils.HandleSuccess(c, http.StatusOK, "依赖关系已删除", nil)
 }
 
 // DeleteDependency 删除依赖关系
@@ -157,14 +157,14 @@ func (h *DependencyHandler) DeleteDependency(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil || id == 0 {
-		response.HandleBadRequest(c, "无效的依赖ID", nil)
+		utils.HandleBadRequest(c, "无效的依赖ID", nil)
 		return
 	}
 
 	if err := h.svc.DeleteDependency(uint(id)); err != nil {
-		response.HandleBadRequest(c, err.Error(), nil)
+		utils.HandleBadRequest(c, err.Error(), nil)
 		return
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "依赖关系已删除", nil)
+	utils.HandleSuccess(c, http.StatusOK, "依赖关系已删除", nil)
 }

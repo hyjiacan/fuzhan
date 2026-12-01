@@ -45,14 +45,15 @@
         />
       </div>
       <div class="pagination-wrap" v-if="pagination.itemCount > 0">
-        <el-pagination
-          v-model:current-page="pagination.page"
+        <AppPagination
+          v-model:page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :total="pagination.itemCount"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageSizeChange"
+          :background="false"
+          @update:page="handlePageChange"
+          @update:page-size="handlePageSizeChange"
         />
       </div>
     </el-card>
@@ -191,14 +192,15 @@
       </el-table>
 
       <div class="pagination-wrap" v-if="callLogPagination.itemCount > 0">
-        <el-pagination
-          v-model:current-page="callLogPagination.page"
+        <AppPagination
+          v-model:page="callLogPagination.page"
           v-model:page-size="callLogPagination.pageSize"
           :total="callLogPagination.itemCount"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="loadCallLogs"
-          @size-change="handleCallLogSizeChange"
+          :background="false"
+          @update:page="loadCallLogs"
+          @update:page-size="handleCallLogSizeChange"
         />
       </div>
     </el-card>
@@ -487,7 +489,8 @@
 </template>
 
 <script setup>
-import { ref, computed, h, onMounted, onUnmounted } from 'vue'
+import { ref, computed, h, onMounted } from 'vue'
+import { useTableSize } from '@/composables/useTableSize'
 import { ElMessage, ElMessageBox, ElButton, ElTag } from 'element-plus'
 import { Setting, Document } from '@element-plus/icons-vue'
 import { ApiKeyApi, ConfigApi, AuthApi } from '@/api'
@@ -813,17 +816,7 @@ async function handleSaveDetail() {
 }
 
 // el-table-v2 需要数值宽高，实时测量容器
-const tableWrapRef = ref(null)
-const tableWidth = ref(600)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = tableWrapRef.value
-  if (el) {
-    tableWidth.value = el.clientWidth || 600
-    tableHeight.value = el.clientHeight || 400
-  }
-}
+const { containerRef: tableWrapRef, tableWidth, tableHeight, updateTableSize } = useTableSize({ minHeight: 0, fallbackWidth: 600, fallbackHeight: 400 })
 
 // Columns
 const columns = computed(() => [
@@ -1081,15 +1074,6 @@ onMounted(() => {
   loadCallLogs()
   loadCallAggregate()
   loadCurrentUser()
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (tableWrapRef.value) {
-    tableResizeObs.observe(tableWrapRef.value)
-  }
-})
-
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
 })
 </script>
 

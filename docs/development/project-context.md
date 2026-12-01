@@ -176,7 +176,7 @@ user, utils, webdav, webhook
 
 ### 5.2 服务装配（`bootstrap.go` 阶段3，按顺序）
 
-`buildPublicStorages` → `indexService` / `fileService` / `downloadService` / `searchService` / `authService`（含 `LDAPService`、`OAuth2Service`）→ handler 批量构造（`file.NewBaseHandler`、`FileHandlers`、`DownloadHandlers`、`SearchHandlers`、`cli`、`lite`、`auth`、`health`、`setup`、`config api`）→ `services.NewUploadSessionService(...).WithPublicStorages(...)`、`NewTaskService` → `file.NewUploadSessionHandler` → `file.NewURLDownloadDispatcher`（`upload.url_upload.max_concurrent`）→ `PrivateUploadHandler`、`PrivateStorageHandlers`、`adminService`、`behaviorAnalyticsService`、`message`、`security`、`admin.URLDownloadHandler`、`TaskHandler`、`LogHandler` → `search.NewHandler(idxSearch)`、`lite`、`TempFileService`、`temp.Handler` → `index.Handler`、`DependencyService/Handler` → `ApiKeyService/Handler`、`RBACService` → `openapi.Handler`（OpenAPI 文档 + 统计）→ `RecentHandler`、`user.Handler`、`MonitorService/Handler`、`StorageAlertService`（内部经 `message.PublishDefault` 投递）、`behavioranalytics.Handler`、`resource.Handler`、`file.PreviewHandler`。
+`buildPublicStorages` → `indexService` / `fileService` / `downloadService` / `searchService` / `authService`（含 `LDAPService`、`OAuth2Service`）→ handler 批量构造（`file.NewBaseHandler`、`FileHandlers`、`DownloadHandlers`、`SearchHandlers`、`cli`、`lite`、`auth`、`health`、`setup`、`config api`）→ `services.NewUploadSessionService(...).WithPublicStorages(...)`、`NewTaskService` → `file.NewUploadSessionHandler` → `file.NewURLDownloadDispatcher`（`upload.url_upload.max_concurrent`）→ `PrivateUploadHandler`、`PrivateStorageHandlers`、`adminService`、`behaviorAnalyticsService`、`message`、`security`、`TaskHandler`、`LogHandler`（管理员 URL 任务复用 `file.UploadSessionHandler` 的 `Admin*` 方法，不再有独立 handler） → `search.NewHandler(idxSearch)`、`lite`、`TempFileService`、`temp.Handler` → `index.Handler`、`DependencyService/Handler` → `ApiKeyService/Handler`、`RBACService` → `openapi.Handler`（OpenAPI 文档 + 统计）→ `RecentHandler`、`user.Handler`、`MonitorService/Handler`、`StorageAlertService`（内部经 `message.PublishDefault` 投递）、`behavioranalytics.Handler`、`resource.Handler`、`file.PreviewHandler`。
 
 ### 5.3 `runCtx`（`runctx.go:39`）
 
@@ -552,7 +552,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `/recent` / `/hot` | RecentView / HotView | 最近 / 热门 |
 | `/oauth2/callback` | OAuth2CallbackView | OAuth2 回调 |
 | `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records`、`messages`→MessageCenterView（`meta.messageAudience='user'`） |
-| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`api-keys`、`webhook`、`mime`、`settings` |
+| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`webhook`、`mime`、`settings` |
 
 重定向：`/private → /user/files`、`/settings → /admin/settings`、`/admin/api-keys → /admin/openapi`；末尾 catch-all。
 

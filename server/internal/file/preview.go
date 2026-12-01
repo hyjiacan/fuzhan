@@ -20,7 +20,6 @@ import (
 	"fuzhan/internal/models"
 	"fuzhan/internal/storage"
 	"fuzhan/internal/utils"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -58,14 +57,14 @@ func (h *PreviewHandler) PreviewFile(c *gin.Context) {
 	parts := strings.SplitN(filePath, "/", 2)
 	rootName := parts[0]
 	if len(parts) < 2 {
-		response.HandleBadRequest(c, "无效的文件路径", nil)
+		utils.HandleBadRequest(c, "无效的文件路径", nil)
 		return
 	}
 
 	// 存储后端（本地为物理根路径，远端为虚拟前缀；未注册回退本地根路径语义）
 	st, ok := previewStorageFor(h.BaseHandler, rootName)
 	if !ok {
-		response.HandleBadRequest(c, "无效的根目录", nil)
+		utils.HandleBadRequest(c, "无效的根目录", nil)
 		return
 	}
 
@@ -75,7 +74,7 @@ func (h *PreviewHandler) PreviewFile(c *gin.Context) {
 	relPath := strings.TrimPrefix(strings.ReplaceAll(subPath, "\\", "/"), "/")
 	info, err := previewStat(h.BaseHandler, st, rootName, subPath)
 	if err != nil || info.IsDir {
-		response.HandleBadRequest(c, "文件不存在: "+filePath, nil)
+		utils.HandleBadRequest(c, "文件不存在: "+filePath, nil)
 		return
 	}
 
@@ -123,7 +122,7 @@ func (h *PreviewHandler) PreviewFile(c *gin.Context) {
 				content, err := st.ReadFile(previewStorageContext, relPath)
 				if err != nil {
 					utils.Error("读取文件失败", utils.String("path", filePath), utils.Err(err))
-					response.HandleBadRequest(c, "读取文件失败", nil)
+					utils.HandleBadRequest(c, "读取文件失败", nil)
 					return
 				}
 				result["content"] = string(content)
@@ -156,7 +155,7 @@ func (h *PreviewHandler) PreviewFile(c *gin.Context) {
 		}
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", result)
+	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
 // GetChunk 读取文件指定分块
@@ -168,27 +167,27 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 	chunkStr := c.Query("chunk")
 	chunkIndex, err := strconv.Atoi(chunkStr)
 	if err != nil || chunkIndex < 0 {
-		response.HandleBadRequest(c, "无效的分块索引", nil)
+		utils.HandleBadRequest(c, "无效的分块索引", nil)
 		return
 	}
 
 	parts := strings.SplitN(filePath, "/", 2)
 	rootName := parts[0]
 	if len(parts) < 2 {
-		response.HandleBadRequest(c, "无效的文件路径", nil)
+		utils.HandleBadRequest(c, "无效的文件路径", nil)
 		return
 	}
 
 	st, ok := previewStorageFor(h.BaseHandler, rootName)
 	if !ok {
-		response.HandleBadRequest(c, "无效的根目录", nil)
+		utils.HandleBadRequest(c, "无效的根目录", nil)
 		return
 	}
 
 	relPath := strings.TrimPrefix(strings.ReplaceAll(parts[1], "\\", "/"), "/")
 	info, err := previewStat(h.BaseHandler, st, rootName, parts[1])
 	if err != nil || info.IsDir {
-		response.HandleBadRequest(c, "文件不存在: "+filePath, nil)
+		utils.HandleBadRequest(c, "文件不存在: "+filePath, nil)
 		return
 	}
 
@@ -200,7 +199,7 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 
 	totalChunks := int((info.Size + textChunkSize - 1) / textChunkSize)
 	if chunkIndex >= totalChunks {
-		response.HandleBadRequest(c, "分块索引超出范围", nil)
+		utils.HandleBadRequest(c, "分块索引超出范围", nil)
 		return
 	}
 
@@ -208,7 +207,7 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 	f, err := st.Open(previewStorageContext, relPath)
 	if err != nil {
 		utils.Error("打开文件失败", utils.String("path", filePath), utils.Err(err))
-		response.HandleBadRequest(c, "读取文件失败", nil)
+		utils.HandleBadRequest(c, "读取文件失败", nil)
 		return
 	}
 	defer f.Close()
@@ -226,13 +225,13 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 	if seekable {
 		if _, serr := seeker.Seek(offset, io.SeekStart); serr != nil {
 			utils.Error("Seek文件失败", utils.String("path", filePath), utils.Err(serr))
-			response.HandleBadRequest(c, "读取文件失败", nil)
+			utils.HandleBadRequest(c, "读取文件失败", nil)
 			return
 		}
 	} else if offset > 0 {
 		if _, serr := io.CopyN(io.Discard, f, offset); serr != nil && serr != io.EOF {
 			utils.Error("定位文件偏移失败", utils.String("path", filePath), utils.Err(serr))
-			response.HandleBadRequest(c, "读取文件失败", nil)
+			utils.HandleBadRequest(c, "读取文件失败", nil)
 			return
 		}
 	}
@@ -242,7 +241,7 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 	n, err := f.Read(buf)
 	if err != nil && err != io.EOF {
 		utils.Error("读取文件失败", utils.String("path", filePath), utils.Err(err))
-		response.HandleBadRequest(c, "读取文件失败", nil)
+		utils.HandleBadRequest(c, "读取文件失败", nil)
 		return
 	}
 
@@ -255,7 +254,7 @@ func (h *PreviewHandler) GetChunk(c *gin.Context) {
 		"end_offset":   offset + int64(n),
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", result)
+	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
 // FileChecksumRequest 计算文件校验值请求：
@@ -276,11 +275,11 @@ type FileChecksumRequest struct {
 func (h *PreviewHandler) ComputeFileChecksum(c *gin.Context) {
 	var req FileChecksumRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
 		return
 	}
 	if len(req.Algorithms) == 0 {
-		response.HandleBadRequest(c, "请至少选择一种校验算法", nil)
+		utils.HandleBadRequest(c, "请至少选择一种校验算法", nil)
 		return
 	}
 
@@ -291,7 +290,7 @@ func (h *PreviewHandler) ComputeFileChecksum(c *gin.Context) {
 
 	info, err := os.Stat(fullPath)
 	if err != nil || info.IsDir() {
-		response.HandleBadRequest(c, "文件不存在", nil)
+		utils.HandleBadRequest(c, "文件不存在", nil)
 		return
 	}
 
@@ -305,7 +304,7 @@ func (h *PreviewHandler) ComputeFileChecksum(c *gin.Context) {
 		}
 		newHash, ok := supportedChecksumAlgorithms[name]
 		if !ok {
-			response.HandleBadRequest(c, "不支持的校验算法: "+algo, nil)
+			utils.HandleBadRequest(c, "不支持的校验算法: "+algo, nil)
 			return
 		}
 		hs := newHash()
@@ -315,13 +314,13 @@ func (h *PreviewHandler) ComputeFileChecksum(c *gin.Context) {
 
 	file, err := os.Open(fullPath)
 	if err != nil {
-		response.HandleBadRequest(c, "读取文件失败", nil)
+		utils.HandleBadRequest(c, "读取文件失败", nil)
 		return
 	}
 	defer file.Close()
 
 	if _, err := io.Copy(io.MultiWriter(writers...), file); err != nil {
-		response.HandleError(c, http.StatusInternalServerError, 500, "计算校验值失败: "+err.Error(), nil)
+		utils.HandleError(c, http.StatusInternalServerError, 500, "计算校验值失败: "+err.Error(), nil)
 		return
 	}
 
@@ -330,7 +329,7 @@ func (h *PreviewHandler) ComputeFileChecksum(c *gin.Context) {
 		checksums[name] = hex.EncodeToString(hs.Sum(nil))
 	}
 
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{"checksums": checksums})
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"checksums": checksums})
 }
 
 // resolveStoredFilePath 依据存储类型把请求解析为服务器上的物理文件路径。
@@ -339,17 +338,17 @@ func resolveStoredFilePath(c *gin.Context, req *FileChecksumRequest) (string, bo
 	switch req.StorageType {
 	case "private":
 		if !isValidShareCode(req.Code) {
-			response.HandleBadRequest(c, "无效的分享码格式", nil)
+			utils.HandleBadRequest(c, "无效的分享码格式", nil)
 			return "", false
 		}
 		db := appconfig.GetDB()
 		if db == nil {
-			response.HandleError(c, http.StatusInternalServerError, 500, "服务暂不可用", nil)
+			utils.HandleError(c, http.StatusInternalServerError, 500, "服务暂不可用", nil)
 			return "", false
 		}
 		rec, err := resolveShareCodeRecord(db, req.Code, true)
 		if err != nil {
-			response.HandleNotFound(c, "文件不存在")
+			utils.HandleNotFound(c, "文件不存在")
 			return "", false
 		}
 		basePath := appconfig.GlobalConfig.Storage.Private.Path
@@ -363,16 +362,16 @@ func resolveStoredFilePath(c *gin.Context, req *FileChecksumRequest) (string, bo
 	case "temp":
 		db := appconfig.GetDB()
 		if db == nil {
-			response.HandleError(c, http.StatusInternalServerError, 500, "服务暂不可用", nil)
+			utils.HandleError(c, http.StatusInternalServerError, 500, "服务暂不可用", nil)
 			return "", false
 		}
 		var tf models.TempFile
 		if err := db.Where("code = ?", strings.ToUpper(strings.TrimSpace(req.Code))).First(&tf).Error; err != nil {
-			response.HandleNotFound(c, "文件不存在")
+			utils.HandleNotFound(c, "文件不存在")
 			return "", false
 		}
 		if utils.Now().After(tf.ExpiredAt) {
-			response.HandleBadRequest(c, "文件已过期", nil)
+			utils.HandleBadRequest(c, "文件已过期", nil)
 			return "", false
 		}
 		basePath := appconfig.GlobalConfig.Storage.Temp.Path
@@ -384,12 +383,12 @@ func resolveStoredFilePath(c *gin.Context, req *FileChecksumRequest) (string, bo
 
 	default: // public
 		if req.RootName == "" {
-			response.HandleBadRequest(c, "缺少根目录", nil)
+			utils.HandleBadRequest(c, "缺少根目录", nil)
 			return "", false
 		}
 		validator := utils.NewPathValidatorWithRoots(req.RootName, appconfig.RootNames)
 		if validator == nil {
-			response.HandleBadRequest(c, "无效的根目录", nil)
+			utils.HandleBadRequest(c, "无效的根目录", nil)
 			return "", false
 		}
 		fullPath := validator.Join(strings.TrimPrefix(req.Path, "/"))

@@ -155,14 +155,15 @@
       </el-empty>
       <el-empty v-else-if="!loading && eventList.length === 0" description="没有符合条件的风险事件" :image-size="80" />
       <div class="pagination-wrap" v-if="total > 0">
-        <el-pagination
-          v-model:current-page="page"
+        <AppPagination
+          v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="loadEvents"
-          @size-change="onPageSizeChange"
+          :background="false"
+          @update:page="loadEvents"
+          @update:page-size="onPageSizeChange"
         />
       </div>
     </div>
@@ -196,9 +197,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Refresh, Check } from '@element-plus/icons-vue'
 import { SecurityApi } from '@/api'
+import { useTableSize } from '@/composables/useTableSize'
 import store from '@/store'
 
 const severityMeta = {
@@ -386,26 +388,14 @@ const formatTime = (iso) => {
 }
 
 // ============ 表格高度 ============
-const wrapRef = ref(null)
-const tableHeight = ref(400)
-let tableResizeObs = null
-const updateTableSize = () => {
-  const el = wrapRef.value
-  if (el) {
-    const height = el.clientHeight || 400
-    tableHeight.value = height > 60 ? height - 61 : height
-  }
-}
-
-onMounted(() => {
-  updateTableSize()
-  tableResizeObs = new ResizeObserver(updateTableSize)
-  if (wrapRef.value) tableResizeObs.observe(wrapRef.value)
-  loadAll()
+const { containerRef: wrapRef, tableHeight } = useTableSize({
+  offsetHeight: 61,
+  minHeight: 0,
+  fallbackHeight: 400
 })
 
-onUnmounted(() => {
-  tableResizeObs?.disconnect()
+onMounted(() => {
+  loadAll()
 })
 </script>
 

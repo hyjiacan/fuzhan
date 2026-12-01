@@ -17,13 +17,12 @@ import (
 	"fuzhan/internal/resource"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/webhook"
-	"fuzhan/pkg/response"
 	"github.com/gin-gonic/gin"
 )
 
 // ListPartitions 返回本机磁盘分区列表（含总容量/剩余容量），供设置页共享目录选择存储分区。
 func (h *Handler) ListPartitions(c *gin.Context) {
-	response.HandleSuccess(c, http.StatusOK, "", resource.ListPartitions())
+	utils.HandleSuccess(c, http.StatusOK, "", resource.ListPartitions())
 }
 
 // GetOptions 处理 /api/v1/web/options 接口（公开配置信息）。
@@ -32,7 +31,7 @@ func (h *Handler) ListPartitions(c *gin.Context) {
 // 业务配置（存储开关、上传限制、下载限流、预览 MIME 表、FTP/WebDAV/OpenAPI 等）
 // 一律不在本接口下发，登录后由受保护的 GET /api/v1/web/config 按需获取。
 func (h *Handler) GetOptions(c *gin.Context) {
-	response.HandleSuccess(c, http.StatusOK, "", gin.H{
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
 		"app":     buildAppOptions(),
 		"account": buildAccountOptions(c),
 		// 登录态判定：前端据此决定是否还需请求 /auth/user 与 /config
@@ -141,7 +140,7 @@ func (h *Handler) GetRuntimeConfig(c *gin.Context) {
 			"suggest_enabled": currentConfig.Index.EffectiveIndexSegmenter() != appconfig.SegmenterOff,
 		},
 	}
-	response.HandleSuccess(c, http.StatusOK, "", resp)
+	utils.HandleSuccess(c, http.StatusOK, "", resp)
 }
 
 // buildPreviewOptions 构造配置的预览节点：全局开关 + 各分组生效配置（已解析默认值）
@@ -194,7 +193,7 @@ func NewHandler() *Handler {
 // GetConfig 获取当前配置
 func (h *Handler) GetConfig(c *gin.Context) {
 	resp := appconfig.GlobalConfig.ToDTO()
-	response.HandleSuccess(c, http.StatusOK, "", resp)
+	utils.HandleSuccess(c, http.StatusOK, "", resp)
 }
 
 // SaveConfigRequest 保存配置请求
@@ -997,7 +996,7 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 	// 写入配置文件（使用启动时解析的真实路径，避免工作目录不同导致写入错误的文件）
 	if err := updates.Apply(appconfig.ConfigPath); err != nil {
 		appconfig.UnlockConfig()
-		response.HandleErrorCompat(c, http.StatusInternalServerError, "保存配置失败: "+err.Error(), nil)
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, "保存配置失败: "+err.Error(), nil)
 		return
 	}
 	// 配置变更已全部落定，先释放写锁再执行热更新钩子
@@ -1009,7 +1008,7 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 
 	// 记录配置修改操作，便于审计追踪（关键操作需留痕）
 	middleware.LogOperation(c, "config.update", "global_config", nil)
-	response.HandleSuccess(c, http.StatusOK, "配置已保存并生效", nil)
+	utils.HandleSuccess(c, http.StatusOK, "配置已保存并生效", nil)
 }
 
 // validateLDAPConfig 校验 LDAP 配置：启用时必须提供服务器地址与 Base DN，端口需在合法范围。
@@ -1110,7 +1109,7 @@ func (h *Handler) TestLDAPConfig(c *gin.Context) {
 		utils.HandleBadRequest(c, "LDAP 连接测试失败: "+err.Error(), nil)
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "LDAP 连接测试成功", nil)
+	utils.HandleSuccess(c, http.StatusOK, "LDAP 连接测试成功", nil)
 }
 
 // TestOAuth2Config 测试 OAuth2/OIDC 配置：校验凭据并解析端点（必要时执行 OIDC 发现）。
@@ -1155,7 +1154,7 @@ func (h *Handler) TestOAuth2Config(c *gin.Context) {
 		utils.HandleBadRequest(c, "OAuth2 配置测试失败: "+err.Error(), nil)
 		return
 	}
-	response.HandleSuccess(c, http.StatusOK, "OAuth2 配置测试成功（端点可达）", nil)
+	utils.HandleSuccess(c, http.StatusOK, "OAuth2 配置测试成功（端点可达）", nil)
 }
 
 // TestWebhookConfig 测试 Webhook 回调连通性：向当前（或 body 中临时）端点逐条发送测试事件。
@@ -1190,12 +1189,12 @@ func (h *Handler) TestWebhookConfig(c *gin.Context) {
 			utils.String("name", r.Name), utils.String("url", r.URL),
 			utils.Int("statusCode", r.StatusCode), utils.String("error", r.Error))
 	}
-	response.HandleSuccess(c, http.StatusOK, "Webhook 测试完成", results)
+	utils.HandleSuccess(c, http.StatusOK, "Webhook 测试完成", results)
 }
 
 // ListWebhookEvents 返回 Webhook 事件目录（前端动态渲染事件选项，避免与后端列表漂移）。
 func (h *Handler) ListWebhookEvents(c *gin.Context) {
-	response.HandleSuccess(c, http.StatusOK, "", webhook.EventCatalog())
+	utils.HandleSuccess(c, http.StatusOK, "", webhook.EventCatalog())
 }
 
 // webhookConfigFromDTO 将 Webhook 配置 DTO 转为内部配置（测试未保存表单值时使用）。
