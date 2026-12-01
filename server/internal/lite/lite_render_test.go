@@ -58,6 +58,40 @@ func TestBrowseRender(t *testing.T) {
 	}
 }
 
+// TestCompatNoticeRender 验证兼容兜底跳转的原因横幅：
+// 携带 from=spa-compat&reason=<code> 时应说明具体原因，普通访问不展示。
+func TestCompatNoticeRender(t *testing.T) {
+	oldNames := appconfig.RootNames
+	appconfig.RootNames = map[string]string{}
+	defer func() { appconfig.RootNames = oldNames }()
+
+	req := httptest.NewRequest("GET", "/lite?from=spa-compat&reason=cap", nil)
+	w := httptest.NewRecorder()
+	Handle(w, req, nil, nil)
+	body := w.Body.String()
+	for _, want := range []string{"浏览器兼容", "浏览器版本过低", "reason=cap", "改用完整版", "以后不再自动跳转"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("降级提示缺少 %q\n%s", want, body)
+		}
+	}
+
+	// 未知 reason：仍给出通用原因，不吞掉提示
+	req = httptest.NewRequest("GET", "/lite?from=spa-compat&reason=unknown", nil)
+	w = httptest.NewRecorder()
+	Handle(w, req, nil, nil)
+	if body = w.Body.String(); !strings.Contains(body, "完整版无法正常运行") {
+		t.Errorf("未知 reason 应展示通用原因\n%s", body)
+	}
+
+	// 普通访问不展示横幅
+	req = httptest.NewRequest("GET", "/lite", nil)
+	w = httptest.NewRecorder()
+	Handle(w, req, nil, nil)
+	if body = w.Body.String(); strings.Contains(body, `class="notice"`) {
+		t.Errorf("普通访问不应展示降级提示\n%s", body)
+	}
+}
+
 // TestSecurity 验证路径遍历拦截与不存在的根目录。
 func TestSecurity(t *testing.T) {
 	tmp := t.TempDir()

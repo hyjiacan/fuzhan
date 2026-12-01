@@ -14,6 +14,23 @@ const COMPAT_PATTERNS = [
   /(Proxy|ResizeObserver|IntersectionObserver|structuredClone|Promise|Symbol|Map|Set|fetch|URL|crypto\.randomUUID) is not (a function|a constructor|defined)/i
 ]
 
+// 自动跳转偏好（localStorage）：'yes' 表示下次命中降级条件时直接跳转不再询问，
+// 'no' 表示只提示入口由用户手动选择。key 与 index.html 内联守卫保持一致。
+export const LITE_AUTO_JUMP_KEY = 'lite_auto_jump'
+
+// 降级原因目录：code 必须与 ui/index.html 的 REASONS、server/internal/lite/lite.go 的
+// compatReasons 保持一致；kind 用于把「浏览器兼容」「资源加载」「性能」三类分开提示。
+export const LITE_REASONS = {
+  cap: { kind: '浏览器兼容', title: '浏览器版本过低' },
+  nomodule: { kind: '浏览器兼容', title: '浏览器内核过旧' },
+  ua: { kind: '浏览器兼容', title: '浏览器内核过旧' },
+  runtime: { kind: '浏览器兼容', title: '页面脚本运行出错' },
+  asset: { kind: '资源加载', title: '页面资源加载失败' },
+  chunk: { kind: '资源加载', title: '页面分块资源加载失败' },
+  timeout: { kind: '性能', title: '页面加载超时' },
+  jank: { kind: '性能', title: '页面响应缓慢' }
+}
+
 /**
  * 判断错误是否属于「浏览器不兼容 / 产物加载失败」类问题。
  * @param {*} err 捕获到的异常
@@ -25,16 +42,44 @@ export function isCompatError(err) {
 }
 
 /**
- * 统一降级到简洁模式。
- * 优先复用 index.html 内联守卫（带防循环与倒计时提示），
- * 守卫不可用时（理论上极少，例如被 CSP 拦截）直接 location.replace。
- * @param {string} reason 降级原因（asset/chunk/cap/runtime/timeout/jank/nomodule 等）
+ * 读取「下次自动跳转」偏好。
+ * @returns {'yes'|'no'|''} 未设置时返回空串（表示用户还没选过）
  */
-export function fallbackToLite(reason = 'runtime') {
+export function readAutoJumpPref() {
+  try {
+    const v = localStorage.getItem(LITE_AUTO_JUMP_KEY)
+    return v === 'yes' || v === 'no' ? v : ''
+  } catch (e) {
+    return ''
+  }
+}
+
+/**
+ * 写入「下次自动跳转」偏好。
+ * @param {'yes'|'no'} value
+ */
+export function writeAutoJumpPref(value) {
+  try {
+    localStorage.setItem(LITE_AUTO_JUMP_KEY, value === 'yes' ? 'yes' : 'no')
+  } catch (e) {
+    /* 隐私模式下写入失败按「无存储」处理 */
+  }
+}
+
+/**
+ * 统一降级到简洁模式。
+ * 默认复用 index.html 内联守卫（带原因提示、倒计时与防循环），
+ * 守卫不可用时（理论上极少，例如被 CSP 拦截）直接 location.replace。
+ * @param {string} reason 降级原因（cap/nomodule/ua/asset/chunk/runtime/timeout/jank）
+ * @param {{direct?: boolean}} [options] direct=true 时跳过守卫提示层直接跳转，
+ *   用于用户已在 App 内确认切换（或已选择自动跳转）的场景，避免重复提示。
+ */
+export function fallbackToLite(reason = 'runtime', options = {}) {
   if (typeof window === 'undefined') return
-  if (typeof window.__FUZHAN_FALLBACK === 'function') {
+  const target = '/lite?from=spa-compat&reason=' + encodeURIComponent(reason)
+  if (!options.direct && typeof window.__FUZHAN_FALLBACK === 'function') {
     window.__FUZHAN_FALLBACK(reason)
     return
   }
-  window.location.replace('/lite?from=spa-compat&reason=' + reason)
+  window.location.replace(target)
 }

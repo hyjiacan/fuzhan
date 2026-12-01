@@ -223,6 +223,55 @@
       </div>
     </el-card>
 
+    <!-- ============ 客户端降级与卡顿（埋点） ============ -->
+    <div class="section-title">
+      <span class="section-title-text">客户端降级与卡顿</span>
+      <span class="section-title-sub">兼容兜底 / 卡顿提示的触发与用户决策，用于评估判定误报</span>
+    </div>
+    <el-card shadow="never" class="chart-card" v-loading="liteLoading">
+      <section class="metric-grid">
+        <div class="metric-card">
+          <div class="metric-value">{{ liteStats.shown || 0 }}</div>
+          <div class="metric-title">提示次数</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ liteStats.switch_confirmed || 0 }}</div>
+          <div class="metric-title">用户接受切换</div>
+        </div>
+        <div class="metric-card danger">
+          <div class="metric-value">{{ liteStats.dismissed || 0 }}</div>
+          <div class="metric-title">用户暂不</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ litePercent(liteStats.reject_rate) }}</div>
+          <div class="metric-title">用户否决率（误报近似）</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ liteStats.auto_jump || 0 }}</div>
+          <div class="metric-title">自动跳转（已授权）</div>
+        </div>
+      </section>
+      <el-table :data="liteStats.by_reason || []" border size="small" class="top-table">
+        <el-table-column prop="reason" label="原因代码" width="120" />
+        <el-table-column prop="kind" label="分类" width="110" />
+        <el-table-column prop="shown" label="提示" width="80" align="right" />
+        <el-table-column prop="switch_confirmed" label="接受切换" width="100" align="right" />
+        <el-table-column prop="dismissed" label="暂不" width="80" align="right" />
+        <el-table-column prop="auto_jump" label="自动跳转" width="100" align="right" />
+        <el-table-column label="否决率" width="100" align="right">
+          <template #default="{ row }">{{ litePercent(row.reject_rate) }}</template>
+        </el-table-column>
+      </el-table>
+      <p class="description">
+        否决率 = 用户暂不 /（接受切换 + 用户暂不），是误报率的近似指标；卡顿提示被否决不一定代表误报（用户可能只是暂时不想降级）。
+        卡顿判定置信度分布：
+        <span v-for="c in liteStats.by_confidence || []" :key="c.confidence">
+          {{ c.confidence === 'high' ? '高' : '中' }}置信 {{ c.shown }} 次（暂不 {{ c.dismissed }}）&nbsp;
+        </span>
+        <span v-if="!(liteStats.by_confidence || []).length">暂无</span>
+      </p>
+    </el-card>
+
     <!-- ============ 单文件详情弹框 ============ -->
     <el-dialog
       v-model="detailVisible"
@@ -311,6 +360,16 @@ const detailVisible = ref(false)
 const fileDetailLoading = ref(false)
 const detailTitle = computed(() => (fileDetail.value ? `文件详情：${fileDetail.value.file_name}` : '文件详情'))
 const sourcesRows = ref([])
+
+// 客户端降级/卡顿埋点统计
+const liteStats = ref({})
+const liteLoading = ref(false)
+
+// 比率转百分比展示（后端返回 0~1）
+function litePercent(v) {
+  if (!v) return '0%'
+  return (Number(v) * 100).toFixed(1) + '%'
+}
 
 // 来源分布表的维度列标题
 const sourceLabel = computed(() => {
@@ -497,6 +556,20 @@ async function loadSummary() {
   const { from, to } = resolveRange()
   const res = await BehaviorAnalyticsApi.getSummary({ from, to })
   if (res.success && res.data) Object.assign(summary, res.data)
+}
+
+// 客户端降级/卡顿埋点统计（独立接口，失败不影响其它卡片）
+async function loadLiteFallbackStats() {
+  const { from, to } = resolveRange()
+  liteLoading.value = true
+  try {
+    const res = await BehaviorAnalyticsApi.getLiteFallbackStats({ from, to })
+    if (res.success && res.data) liteStats.value = res.data
+  } catch (e) {
+    // 埋点统计为辅助信息，失败时保持上一次结果
+  } finally {
+    liteLoading.value = false
+  }
 }
 
 async function loadTrend() {
@@ -787,6 +860,7 @@ async function loadInitial() {
   try {
     await Promise.all([
       loadSummary(),
+      loadLiteFallbackStats(),
       ...behaviorDefs.map((def) => loadBehavior(behavior[def.key]))
     ])
   } finally {
@@ -800,7 +874,7 @@ async function loadAll() {
   loading.value = true
   try {
     await Promise.all([
-      loadSummary(), loadTrend(), loadTopFiles(), loadSources(), loadFailures(), loadHeatmap(), loadLifecycle(), loadAggregate()
+      loadSummary(), loadTrend(), loadTopFiles(), loadSources(), loadFailures(), loadHeatmap(), loadLifecycle(), loadAggregate(), loadLiteFallbackStats()
     ])
     // 预览 / 上传行为（复用最近记录，前端聚合）
     behaviorDefs.forEach((def) => loadBehavior(behavior[def.key]))

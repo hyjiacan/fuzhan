@@ -73,6 +73,11 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 		admin.GET("/behavior-analytics/lifecycle", timeoutAggregate, h.LifecycleHandle)
 	}
 
+	// 客户端降级埋点统计（兼容兜底/卡顿提示的触发与用户决策，用于评估误报）
+	if h := rt.telemetryHandler; h != nil {
+		admin.GET("/telemetry/lite-fallback", timeoutAggregate, h.LiteFallbackStatsHandle)
+	}
+
 	// TLS 证书上传路由（上传不挂超时）
 	admin.POST("/tls/certificate", adminHandler.UploadCertHandler)
 	admin.POST("/tls/private-key", adminHandler.UploadKeyHandler)

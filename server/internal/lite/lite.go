@@ -59,6 +59,45 @@ type page struct {
 	LoggedIn     bool
 	Username     string
 	ShowRegister bool
+	// 兼容兜底来源提示：仅当 URL 带 from=spa-compat&reason=<code> 时非空，
+	// 用于在页面顶部说明「为什么会看到简洁模式」，避免用户莫名其妙被降级。
+	Compat *compatNotice
+}
+
+// compatNotice 兼容兜底原因提示（/lite 顶部横幅）
+type compatNotice struct {
+	Kind   string // 原因分类：浏览器兼容 / 资源加载 / 性能
+	Title  string // 具体原因标题
+	Detail string // 具体说明
+	Code   string // 原因代码，便于反馈问题时定位
+}
+
+// compatReasons 降级原因目录：code 取值必须与 ui/index.html 内联守卫的 REASONS、
+// ui/src/utils/compat.js 的 LITE_REASONS 保持一致，前端新增 code 时需同步此处。
+var compatReasons = map[string]compatNotice{
+	"cap":      {Kind: "浏览器兼容", Title: "浏览器版本过低", Detail: "当前浏览器缺少完整版必需的现代 API，页面无法启动。"},
+	"nomodule": {Kind: "浏览器兼容", Title: "浏览器内核过旧", Detail: "当前浏览器不支持 ES 模块脚本，完整版无法加载。"},
+	"ua":       {Kind: "浏览器兼容", Title: "浏览器内核过旧", Detail: "服务端根据浏览器标识判定当前内核过旧，完整版无法运行。"},
+	"runtime":  {Kind: "浏览器兼容", Title: "页面脚本运行出错", Detail: "完整版依赖的现代 API 在当前浏览器中缺失，或脚本无法解析。"},
+	"asset":    {Kind: "资源加载", Title: "页面资源加载失败", Detail: "脚本或样式文件没有加载完成，通常是网络中断或前后端版本不一致。"},
+	"chunk":    {Kind: "资源加载", Title: "页面分块资源加载失败", Detail: "升级后旧的资源文件已失效，或网络中断导致分块下载失败。"},
+	"timeout":  {Kind: "性能", Title: "页面加载超时", Detail: "15 秒内没有完成初始化，通常是网络较慢或设备性能不足。"},
+	"jank":     {Kind: "性能", Title: "页面响应缓慢", Detail: "完整版主线程长时间被占用，操作明显延迟。"},
+}
+
+// compatNoticeFromQuery 解析兼容兜底来源与原因。
+// 非兜底跳转（用户直接访问 /lite）返回 nil，不展示横幅。
+func compatNoticeFromQuery(q url.Values) *compatNotice {
+	if strings.TrimSpace(q.Get("from")) != "spa-compat" {
+		return nil
+	}
+	code := strings.TrimSpace(q.Get("reason"))
+	n, ok := compatReasons[code]
+	if !ok {
+		n = compatNotice{Kind: "浏览器兼容", Title: "完整版无法正常运行", Detail: "完整版页面在当前环境中无法正常运行。"}
+	}
+	n.Code = code
+	return &n
 }
 
 // suggestion 检索推荐/纠错项
@@ -220,6 +259,8 @@ func Handle(w http.ResponseWriter, r *http.Request, svc *services.SearchService,
 		}
 	}
 	page.ShowRegister = AllowRegistration()
+	// 兼容兜底跳转的原因提示（仅在 from=spa-compat 时展示）
+	page.Compat = compatNoticeFromQuery(r.URL.Query())
 
 	segs := resolveSegments(r)
 

@@ -28,6 +28,7 @@ import (
 	"fuzhan/internal/services"
 	"fuzhan/internal/setup"
 	"fuzhan/internal/storage"
+	"fuzhan/internal/telemetry"
 	temph "fuzhan/internal/temp"
 	"fuzhan/internal/user"
 
@@ -80,6 +81,7 @@ type runCtx struct {
 	resourceHandler          *resource.Handler
 	previewHandler           *file.PreviewHandler
 	behaviorAnalyticsHandler *behavioranalytics.Handler
+	telemetryHandler         *telemetry.Handler
 
 	authMiddleware *middleware.AuthMiddleware
 	rbacService    *auth.RBACService
@@ -188,6 +190,8 @@ func loginGateWhiteList() []func(*gin.Context) bool {
 		prefixOf("/api/v1/web/setup/"),
 		prefixOf("/api/v1/web/health"),
 		prefixOf("/api/v1/web/options"),
+		// 客户端降级埋点：降级多发生在登录之前，强制登录下也必须允许匿名上报
+		prefixOf("/api/v1/web/telemetry/"),
 	}
 }
 

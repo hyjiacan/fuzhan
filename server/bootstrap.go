@@ -31,6 +31,7 @@ import (
 	"fuzhan/internal/services"
 	"fuzhan/internal/setup"
 	"fuzhan/internal/storage"
+	"fuzhan/internal/telemetry"
 	temph "fuzhan/internal/temp"
 	"fuzhan/internal/user"
 	"fuzhan/internal/utils"
@@ -92,7 +93,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	})
 
 	// 自动迁移数据库表（创建表结构，未发版前不做结构迁移）
-	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &models.ApiKeyCallLog{}, &appmeta.AppMeta{})
+	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &models.ApiKeyCallLog{}, &models.LiteFallbackEvent{}, &appmeta.AppMeta{})
 
 	// 存量告警消息迁移：把 alert_messages 一次性搬入统一消息表（幂等，迁移后旧表只保留不删作回滚兜底）
 	message.MigrateAlertMessages(db)
@@ -116,6 +117,8 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	models.EnsureSecurityEventIndexes(db)
 	// 为 API Key 调用审计表创建索引
 	models.EnsureApiKeyCallLogIndexes(db)
+	// 为客户端降级埋点表创建索引（含会话去重唯一索引）
+	models.EnsureLiteFallbackEventIndexes(db)
 
 	// 回填公共文件下载次数（从下载记录统计，升级/启动时执行一次）
 	services.BackfillPublicDownloadCounts(db)
@@ -474,6 +477,9 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	// 行为分析处理器（需管理员认证；基于 operation_records 公开下载聚合）
 	behaviorAnalyticsHandler := behavioranalytics.NewHandler(behaviorAnalyticsService)
 
+	// 客户端降级/卡顿埋点处理器（上报匿名可写，查询需管理员认证）
+	telemetryHandler := telemetry.NewHandler(db)
+
 	// 服务器资源监控（需管理员认证；worker 在下方启动）
 	resourceCollector := resource.NewCollector(func() *gorm.DB { return appconfig.GetDB() })
 	resourceHandler := resource.NewHandler(resourceCollector)
@@ -524,6 +530,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		resourceHandler:          resourceHandler,
 		previewHandler:           previewHandler,
 		behaviorAnalyticsHandler: behaviorAnalyticsHandler,
+		telemetryHandler:         telemetryHandler,
 		authMiddleware:           authMiddleware,
 		rbacService:              rbacService,
 		openAPICfg:               openAPICfg,

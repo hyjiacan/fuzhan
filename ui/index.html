@@ -79,7 +79,85 @@
       ;(function () {
         var LITE = '/lite?from=spa-compat&reason='
         var FLAG = 'compat_fallback'
+        var PREF_KEY = 'lite_auto_jump' // 'yes' | 'no'，未设置表示用户还没选过
+        var COUNTDOWN = 5
         window.__FUZHAN_BOOT = { mounted: false, t0: new Date().getTime() }
+
+        /* 降级原因目录：code 取值与 ui/src/utils/compat.js、server/internal/lite/lite.go 保持一致。
+           kind 用于把「浏览器兼容」「资源加载」「性能」三类原因分开提示；
+           retry 表示刷新页面有机会恢复（资源类、超时类），否则刷新无意义。 */
+        var REASONS = {
+          cap: {
+            kind: '浏览器兼容',
+            title: '浏览器版本过低',
+            hint: '当前浏览器缺少完整版必需的现代 API，页面无法启动。',
+            retry: false
+          },
+          nomodule: {
+            kind: '浏览器兼容',
+            title: '浏览器内核过旧',
+            hint: '当前浏览器不支持 ES 模块脚本，完整版无法加载。',
+            retry: false
+          },
+          ua: {
+            kind: '浏览器兼容',
+            title: '浏览器内核过旧',
+            hint: '服务端根据浏览器标识判定当前内核过旧，完整版无法运行。',
+            retry: false
+          },
+          runtime: {
+            kind: '浏览器兼容',
+            title: '页面脚本运行出错',
+            hint: '完整版依赖的现代 API 在当前浏览器中缺失，或脚本无法解析。',
+            retry: false
+          },
+          asset: {
+            kind: '资源加载',
+            title: '页面资源加载失败',
+            hint: '脚本或样式文件没有加载完成，通常是网络中断或前后端版本不一致。',
+            retry: true
+          },
+          chunk: {
+            kind: '资源加载',
+            title: '页面分块资源加载失败',
+            hint: '升级后旧的资源文件已失效，或网络中断导致分块下载失败。',
+            retry: true
+          },
+          timeout: {
+            kind: '性能',
+            title: '页面加载超时',
+            hint: '15 秒内没有完成初始化，通常是网络较慢或设备性能不足。',
+            retry: true
+          },
+          jank: {
+            kind: '性能',
+            title: '页面响应缓慢',
+            hint: '完整版主线程长时间被占用，操作会明显延迟。',
+            retry: false
+          }
+        }
+
+        function esc(s) {
+          return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+        }
+
+        function readPref() {
+          try {
+            var v = localStorage.getItem(PREF_KEY)
+            return v === 'yes' || v === 'no' ? v : ''
+          } catch (e) {
+            return ''
+          }
+        }
+        function writePref(v) {
+          try {
+            localStorage.setItem(PREF_KEY, v)
+          } catch (e) {}
+        }
 
         function readReasons() {
           try {
@@ -87,6 +165,49 @@
           } catch (e) {
             return []
           }
+        }
+        /* 埋点：把「为什么降级、用户怎么选」上报后端，用于评估判定误报。
+           极旧浏览器可能既无 sendBeacon 也无 XHR，失败即静默跳过，不影响降级流程。 */
+        var TELEMETRY_URL = '/api/v1/web/telemetry/lite-fallback'
+        function telemetrySession() {
+          try {
+            var sid = sessionStorage.getItem('lite_fallback_session')
+            if (!sid) {
+              sid = String(new Date().getTime()) + Math.random().toString(16).slice(2, 10)
+              sessionStorage.setItem('lite_fallback_session', sid)
+            }
+            return sid
+          } catch (e) {
+            return ''
+          }
+        }
+        function report(event, code, extra) {
+          extra = extra || {}
+          var body
+          try {
+            body = JSON.stringify({
+              session_id: telemetrySession(),
+              reason: code,
+              event: event,
+              detail: String(extra.detail || '').slice(0, 400),
+              auto_jump: !!extra.auto,
+              pref: extra.pref || ''
+            })
+          } catch (e) {
+            return
+          }
+          try {
+            if (navigator.sendBeacon) {
+              navigator.sendBeacon(TELEMETRY_URL, new Blob([body], { type: 'application/json' }))
+              return
+            }
+          } catch (e) {}
+          try {
+            var xhr = new XMLHttpRequest()
+            xhr.open('POST', TELEMETRY_URL, true)
+            xhr.setRequestHeader('Content-Type', 'application/json')
+            xhr.send(body)
+          } catch (e) {}
         }
         function noteReason(code) {
           var r = readReasons()
@@ -96,8 +217,8 @@
           } catch (e) {}
           return r.length
         }
-        /* 5 分钟内已跳过一次，或累计超过 3 次 → 只提示不自动跳，避免重定向死循环 */
-        function shouldAutoJump(code) {
+        /* 本会话已跳 3 次，或 5 分钟内刚跳过 → 不再自动跳，避免重定向死循环 */
+        function allowAutoJump(code) {
           var n = noteReason(code)
           var last = 0
           try {
@@ -109,10 +230,25 @@
           return n <= 3 && new Date().getTime() - last > 5 * 60 * 1000
         }
 
-        function fallback(code) {
+        /* code 为降级原因；detail 为可选的具体证据（如缺失的 API 名），会显示在提示里 */
+        function fallback(code, detail) {
           if (window.__FUZHAN_FALLBACK_SHOWN) return
           window.__FUZHAN_FALLBACK_SHOWN = true
-          var auto = shouldAutoJump(code)
+
+          var info = REASONS[code] || {
+            kind: '浏览器兼容',
+            title: '页面无法正常显示',
+            hint: '完整版页面在当前环境中无法正常运行。',
+            retry: false
+          }
+          var pref = readPref()
+          /* 自动跳转策略：
+             1) 用户选过「下次自动跳转」→ 自动；选过「不自动」→ 只提示手动按钮；
+             2) 从未选择时，硬故障（非卡顿类）默认自动跳转，卡顿类交给用户决定。 */
+          var defaultAuto = pref === 'yes' || (pref === '' && code !== 'jank')
+          var auto = defaultAuto && allowAutoJump(code)
+          var target = LITE + encodeURIComponent(code)
+
           var box = document.createElement('div')
           box.id = 'compat-fallback'
           // 目标浏览器已排除 IE（IE 由服务端 302 处理），故可使用 inset 简写；
@@ -121,32 +257,112 @@
             'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;' +
             'justify-content:center;background:#f5f5f5;font:14px/1.6 -apple-system,"Microsoft YaHei",sans-serif;color:#303133'
           box.innerHTML =
-            '<div style="max-width:460px;padding:28px 32px;background:#fff;border-radius:10px;' +
-            'box-shadow:0 4px 24px rgba(0,0,0,.08);text-align:center">' +
-            '<div style="font-size:16px;font-weight:600;margin-bottom:10px">当前浏览器无法完整运行本页面</div>' +
-            '<div style="color:#606266;margin-bottom:18px">可能原因：浏览器版本过低，或页面资源加载失败。' +
-            '将切换到<strong>简洁模式</strong>（服务器渲染，兼容老旧设备）。</div>' +
-            '<a id="compat-go" href="' + LITE + code + '" style="text-decoration:none">' +
+            '<div style="max-width:520px;padding:26px 30px;background:#fff;border-radius:10px;' +
+            'box-shadow:0 4px 24px rgba(0,0,0,.08)">' +
+            '<div style="font-size:12px;color:#b25a00;margin-bottom:6px;letter-spacing:.5px">' +
+            esc(info.kind) +
+            '</div>' +
+            '<div style="font-size:17px;font-weight:600;margin-bottom:10px">' +
+            esc(info.title) +
+            '</div>' +
+            '<div style="color:#606266;line-height:1.7">' +
+            esc(info.hint) +
+            '</div>' +
+            (detail
+              ? '<div style="margin-top:6px;color:#909399;font-size:12px;line-height:1.6">具体信息：' +
+                esc(detail) +
+                '</div>'
+              : '') +
+            '<div style="margin:14px 0 16px;padding:10px 12px;background:#f7f7f7;border-radius:6px;' +
+            'color:#606266;font-size:12px;line-height:1.7">简洁模式由服务器直接渲染文件和目录列表，' +
+            '不依赖现代脚本与前端框架，适合老旧或低性能设备；功能比完整版精简。</div>' +
+            '<label style="display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;cursor:pointer">' +
+            '<input id="compat-auto" type="checkbox"' +
+            (defaultAuto ? ' checked' : '') +
+            '> 下次自动跳转到简洁模式（不再询问）</label>' +
+            '<div style="margin-top:16px">' +
+            '<a id="compat-go" href="' +
+            esc(target) +
+            '" style="text-decoration:none">' +
             '<span style="display:inline-block;padding:8px 20px;border-radius:6px;background:#b25a00;' +
-            'color:#fff;font-size:14px">立即切换到简洁模式</span></a>' +
-            '<div id="compat-tip" style="margin-top:12px;font-size:12px;color:#909399"></div></div>'
+            'color:#fff;font-size:14px">立即切换到简洁模式</span></a></div>' +
+            '<div style="margin-top:12px;font-size:13px">' +
+            (info.retry ? '<a id="compat-retry" href="javascript:void(0)" style="color:#b25a00">刷新重试</a>　' : '') +
+            '<a id="compat-stay" href="javascript:void(0)" style="color:#909399;text-decoration:none">留在完整版</a>' +
+            '</div>' +
+            '<div id="compat-tip" style="margin-top:10px;font-size:12px;color:#909399"></div>'
           ;(document.body || document.documentElement).appendChild(box)
+
           var tip = document.getElementById('compat-tip')
-          if (!auto) {
-            tip.innerHTML = '自动切换已暂停，请手动点击上方按钮'
-            return
-          }
-          var left = 5
-          tip.innerHTML = '将在 ' + left + ' 秒后自动跳转…'
-          var timer = setInterval(function () {
-            left--
-            if (left <= 0) {
+          var check = document.getElementById('compat-auto')
+          var timer = null
+
+          function stopCountdown(text) {
+            if (timer) {
               clearInterval(timer)
-              location.replace(LITE + code)
+              timer = null
+            }
+            if (text) tip.innerHTML = text
+          }
+          function startCountdown() {
+            if (timer) return
+            var left = COUNTDOWN
+            tip.innerHTML = '将在 ' + left + ' 秒后自动跳转到简洁模式…'
+            timer = setInterval(function () {
+              left--
+              if (left <= 0) {
+                stopCountdown('')
+                report('auto_jump', code, { detail: detail, auto: true, pref: pref })
+                location.replace(target)
+                return
+              }
+              tip.innerHTML = '将在 ' + left + ' 秒后自动跳转到简洁模式…'
+            }, 1000)
+          }
+
+          check.onchange = function () {
+            if (check.checked) {
+              writePref('yes')
+              tip.innerHTML = '已记住：下次命中同类问题将自动跳转'
+              report('pref_changed', code, { pref: 'yes', detail: detail })
               return
             }
-            tip.innerHTML = '将在 ' + left + ' 秒后自动跳转…'
-          }, 1000)
+            writePref('no')
+            stopCountdown('已取消自动跳转，可手动点击上方按钮')
+            report('pref_changed', code, { pref: 'no', detail: detail })
+          }
+
+          // 手动点「立即切换」是用户接受降级的信号，计入接受率
+          var go = document.getElementById('compat-go')
+          if (go) {
+            go.onclick = function () {
+              report('switch_confirmed', code, { detail: detail, auto: auto, pref: pref })
+            }
+          }
+          var stay = document.getElementById('compat-stay')
+          if (stay) {
+            stay.onclick = function () {
+              stopCountdown('')
+              report('stay', code, { detail: detail, auto: auto, pref: pref })
+              box.parentNode && box.parentNode.removeChild(box)
+            }
+          }
+          var retry = document.getElementById('compat-retry')
+          if (retry) {
+            retry.onclick = function () {
+              report('retry', code, { detail: detail, auto: auto, pref: pref })
+              location.reload()
+            }
+          }
+
+          // 提示已展示即上报：这是「触发频次」的分母，无论用户后续是否操作
+          report('prompt_shown', code, { detail: detail, auto: defaultAuto, pref: pref })
+
+          if (!auto) {
+            tip.innerHTML = pref === 'no' ? '已按你的选择不自动跳转，请手动选择' : '本次未自动跳转，请手动选择'
+            return
+          }
+          startCountdown()
         }
         window.__FUZHAN_FALLBACK = fallback
 
@@ -162,7 +378,8 @@
         if (!(window.CSS && CSS.supports && CSS.supports('color', 'var(--x, red)'))) miss.push('CSSVar')
         if (!document.documentElement.classList) miss.push('classList')
         if (miss.length) {
-          fallback('cap')
+          // 缺失的 API 名直接作为证据展示，便于用户/支持人员核对原因
+          fallback('cap', '缺少 ' + miss.join('、'))
           return
         }
 
@@ -172,7 +389,7 @@
           function (e) {
             var el = e.target || {}
             if (el.tagName === 'SCRIPT' || el.tagName === 'LINK') {
-              fallback('asset')
+              fallback('asset', el.src || el.href || '')
               return
             }
             var msg = String((e.message || '') + ' ' + ((e.error && e.error.stack) || ''))

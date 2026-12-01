@@ -73,6 +73,12 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	// 系统选项路由（无需认证，供前端加载时使用）
 	web.GET("/options", middleware.RequestTimeout(requestTimeoutNormal), configHandler.GetOptions)
 
+	// 客户端降级/卡顿埋点上报：降级多发生在登录之前，匿名可写（LoginGate 白名单内），
+	// 按 IP 固定限流；只做写入，不返回业务数据。
+	if h := rt.telemetryHandler; h != nil {
+		web.POST("/telemetry/lite-fallback", middleware.RequestTimeout(requestTimeoutNormal), middleware.TelemetryRateLimit(), h.SubmitLiteFallback)
+	}
+
 	// 完整运行时配置（业务配置 + 共享目录列表）：面向 Web 界面所有访问者。
 	// 强制登录开启时，组级 LoginGate 已拦截匿名请求；未开启强制登录时匿名访客
 	// 同样需要共享目录列表与业务开关（上传目录选择、URL 上传、预览 MIME 表等），

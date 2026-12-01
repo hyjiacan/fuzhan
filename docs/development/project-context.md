@@ -72,7 +72,7 @@ lightshare/
 ### 3.2 `bootstrap(configPath, createAdmin)`（`bootstrap.go:48`）
 
 1. **阶段1 配置加载**：`appconfig.DoInitWithConfig(webAssets, configPath)`（创建/读取配置、展开 `${work_dir}`、建 data 目录、初始化日志）。
-   随后**提前占用 HTTP 端口**（`early_http.go` 的 `startEarlyHTTPServer`）：初始化期间所有请求返回 503 + `Retry-After: 5`，主循环首轮把 handler 切换为正式路由后由该轮 http worker 负责优雅关闭；监听失败（端口被占用）直接 `Fatal`。
+   随后**提前占用 HTTP 端口**（`early_http.go` 的 `startEarlyHTTPServer`）：初始化期间所有请求返回 503 + `Retry-After: 5`，主循环首轮把 handler 切换为正式路由后由该轮 http worker 负责优雅关闭（`Shutdown` 先取消 `BaseContext` 再等 10s）；监听失败（端口被占用）直接 `Fatal`。
 2. **阶段2 数据库**：`appconfig.InitDB(&cfg.Database)` → `SetDB`；初始化 JWT 密钥（`jwt.SetJWTSecretGetter` 每次从 `GlobalConfig` 读；未配置则生成并持久化）；设置安全配置 getter。
 3. **AutoMigrate**（`bootstrap.go:85`，模型清单见 §6）+ 索引保障：`EnsureFileRecordIndexes`、`EnsureOperationRecordIndexes`、`CleanupOperationRecordIndexes`、`EnsureSecurityEventIndexes`、`EnsureApiKeyCallLogIndexes`。
 4. **历史数据回填（幂等）**：`DedupePublicFileRecords`（收敛同一路径的重复索引记录）、`BackfillPublicDownloadCounts`、`BackfillFileRecordIDs`、`BackfillOperationRecordSource`、`BackfillDownloadSignature`、`BackfillDownloadCounted`（有补齐时再 `RecountAllPublicDownloadCounts`）。
@@ -87,7 +87,7 @@ lightshare/
 
 | worker 名 | 函数 | 说明 |
 |---|---|---|
-| http | 内联 | 首轮直接接管 `rt.earlyHTTP`（bootstrap 提前监听的端口）并切换为正式路由；后续轮次 `http.Server` 重新监听，10s 优雅关闭，超时强制 `Close()`（SSE 长连接） |
+| http | 内联 | 首轮直接接管 `rt.earlyHTTP`（bootstrap 提前监听的端口）并切换为正式路由；后续轮次 `http.Server` 重新监听。两条路径都把请求上下文挂到 worker 取消链（`BaseContext`），关闭时在途请求（SSE 长连接）随 `cancel()` 主动返回，再按 `httpShutdownTimeout`（10s）优雅关闭，超时强制 `Close()` |
 | ftp | `runFTPWorker` | FTP/FTPS |
 | cleanup | `runCleanupWorker` | 启动即跑一次 + cron |
 | index-scan | `runIndexScanWorker` | 延迟后按 scope（public/temp）检查并触发初始扫描；私有元数据由 DB 维护不扫描 |
@@ -157,14 +157,14 @@ access, accessguard, admin, appconfig, appconfig/api, auth,
 behavioranalytics, captcha, cli, constants, downloadticket, file, filedir,
 ftp, githubReleaseGetter, health, index, lite, mailer, mcp, message, middleware, models,
 monitor, online, openapi, repositories, resource, resources,
-response, search, security, services, setup, storage, temp, uploadutil,
+response, search, security, services, setup, storage, telemetry, temp, uploadutil,
 user, utils, webdav, webhook
 ```
 
 关键约定：
 
 - `appconfig`：配置结构、加载/校验/写入/热保存钩子、DB 初始化（`database.go`）。
-- `middleware`：`auth.go`（AuthRequired/AuthOptional/RequireAdmin/LoginGate）、`cookie_auth.go`、`token_refresh.go`、`monitoring.go`、`audit.go`、`api_activity.go`、`response_wrapper.go`、`static_assets.go`、`download_guard.go`、`upload_guard.go`、`web_action.go`。
+- `middleware`：`auth.go`（AuthRequired/AuthOptional/RequireAdmin/LoginGate）、`cookie_auth.go`、`token_refresh.go`、`monitoring.go`、`audit.go`、`api_activity.go`、`response_wrapper.go`、`static_assets.go`、`download_guard.go`、`upload_guard.go`、`telemetry_guard.go`、`web_action.go`。
 - `models`：GORM 模型（§6）。
 - `index`：索引表扫描/写入/一致性/依赖/哈希 worker/写入门控/文件监听（`scanner*.go`、`walker.go`、`syncer.go`、`hashworker.go`、`write_gate.go`、`file_gate.go`、`watch.go`、`watcher.go`、`consistency.go`、`scan_timer.go`、`records_service.go`、`scan_facade.go`、`service.go`、`handler.go`、`dependency*.go`、`upload_target.go`）。
 - `search`：Bluge 全文检索 + 文件名联想/纠错（`SearchIndex`、`ReconcileIndex`、`Handler`）。
@@ -245,6 +245,20 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 索引：`idx__api_key_call_logs__key_id_created_at`（按 Key 倒序翻页）、`idx__api_key_call_logs__created_at`（全局倒序 + 保留期清理），由 `EnsureApiKeyCallLogIndexes` 通过 `appmeta.RunOnce` 门控创建。
 
+### 6.0.2 客户端降级/卡顿埋点（`lite_fallback.go`，表 `lite_fallback_events`）
+
+记录「跳转简洁模式」提示的触发与用户决策，用于量化卡顿判定的误报水平（管理端「行为分析」页底部展示）：
+
+| 字段 | 说明 |
+|---|---|
+| `SessionID`(64) / `Reason`(32) / `Event`(24) | 会话标识、降级原因 code（`cap/nomodule/ua/asset/chunk/runtime/timeout/jank`）、事件类型（`prompt_shown/auto_jump/switch_confirmed/dismissed/stay/retry/pref_changed`） |
+| `Kind`(16) | 原因分类：浏览器兼容 / 资源加载 / 性能（服务端按 reason 映射，不信任客户端） |
+| `Confidence`(8) / `BlockCount` / `BlockMaxMs` / `BlockTotalMs` | 卡顿判定置信度（`high/medium`）与证据：窗口内阻塞次数、单次最长、累计毫秒 |
+| `Detail`(512) / `AutoJump` / `Pref`(8) | 具体证据（缺失 API / 失败资源 / 判定依据）、当时是否自动跳转、当时的自动跳转偏好 |
+| `ClientIP`(45) / `UserAgent`(512) / `CreatedAt` | 来源与时间（UTC） |
+
+索引：`idx__lite_fallback_events__created_reason_event`（时间范围 + 原因分组）、`idx__lite_fallback_events__session_reason_event`（**唯一**，同会话同类事件只记一条，重复上报静默丢弃）。由 `EnsureLiteFallbackEventIndexes` 通过 `appmeta.RunOnce` 门控创建。统计口径：`reject_rate = dismissed / (switch_confirmed + dismissed)`，是误报率的近似值。
+
 写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。
 
 保留期：明细默认保留 90 天（`openapi.ApiKeyCallRetentionDays`），由 `runApiKeyCallRetentionWorker` 在启动时与每日 04:30 调用 `PurgeBefore` 清理。
@@ -317,6 +331,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 - `GET /monitor/metrics`（AuthRequired + Prometheus）
 - `GET /monitor/storage|access`（AuthRequired+RequireAdmin）、`/monitor/keywords|recent|rankings|hot-downloads`
 - `GET /options`、`GET /runtime-config`（AuthOptional）
+- `POST /telemetry/lite-fallback`（匿名可写，在 LoginGate 白名单内，+TelemetryRateLimit 每 IP 60/min）：客户端降级/卡顿埋点上报
 
 认证 `/auth`
 
@@ -416,6 +431,7 @@ WebDAV / CLI
 - `GET /admin/security/events`、`GET /admin/security/events/unread-summary`、`POST /admin/security/events/read`、`GET /admin/security/events/stats`
 - 存储告警已并入消息中心：管理端读 `GET /api/v1/web/messages?audience=admin&category=storage_alert`，原 `/admin/alert-messages*` 三条路由已删除
 - `GET /admin/behavior-analytics/{summary,trend,top-files,sources,failures,file,heatmap,aggregate,lifecycle}`
+- `GET /admin/telemetry/lite-fallback`：客户端降级/卡顿埋点统计（提示数、接受/暂不、否决率、按原因与置信度分布）
 
 证书/网络/文件
 
@@ -612,7 +628,9 @@ cd ui; yarn dev
 8. **前端构建产物不提交语义**：产物写入 `server/web`、`server/scalar`，属于 build 输出；改动前端后必须重新 `yarn build` 才能被后端 embed 到。
 9. **限流分层**：Captcha / Upload（仅控制面：session、finalize、url-tasks）/ Ticket / Download；分片 `/uploads/chunks` 不限流。
 10. **cli 脚本白名单**：`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名可下载。
-11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。
+11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK(code, detail)`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。**原因目录（reason code）必须三处一致**：`ui/index.html` 的 `REASONS`、`ui/src/utils/compat.js` 的 `LITE_REASONS`、`server/internal/lite/lite.go` 的 `compatReasons`——`cap`(缺 API)/`nomodule`(无 ES 模块)/`ua`(服务端 UA 判定)/`runtime`(脚本报错)/`asset`(资源加载失败)/`chunk`(分块失效)/`timeout`(15s 未挂载)/`jank`(卡顿)，归入「浏览器兼容 / 资源加载 / 性能」三类分别提示，`/lite` 顶部据此渲染降级原因横幅。`localStorage.lite_auto_jump`（`yes`/`no`）保存「下次自动跳转」选择，弹框与守卫共用；`yes` 时 `fallbackToLite(reason, { direct: true })` 跳过守卫提示层直接跳转。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。
+    - **卡顿检测口径**（`ui/src/composables/useLiteModeSuggestion.js`）：Long Task API 只统计单次 ≥200ms 的长任务，15s 滑动窗口内「单次 ≥2s」判高置信、「≥3 次且累计 ≥1.5s」判中置信；无 longtask 支持时退回 500ms 心跳，仅统计页面可见状态且停滞 ≥5s。提示文案必须带判定依据（次数/最长/累计）与置信度。
+    - **埋点**（`ui/src/utils/telemetry.js` + `server/internal/telemetry`）：守卫与卡顿弹框在 `prompt_shown / auto_jump / switch_confirmed / dismissed / stay / retry / pref_changed` 时上报 `reason + 证据 + 偏好`；守卫走 `sendBeacon`（无则 XHR），SPA 走 `fetch(keepalive)`，失败静默。数据落 `lite_fallback_events`，管理端「行为分析」页底部展示提示数、接受率与用户否决率（误报近似）。
 12. **请求超时按路由分级**：用 `middleware.RequestTimeout(d)` 分组挂载，不设全局 `http.Server` 超时（会截断大文件下载）；热点读路径必须透传 `c.Request.Context()`，否则 504 无法中断慢查询。
 13. **config 保存钩子**：`server.go`（JWT/日志/重启信号）与 `runScanTimerWorker`（扫描定时器/监听器重启）两处，新增热配置项时确认是否需要钩子。
 14. **性能红线**：写锁内不做 IO/fsync/Bluge 调用；不得在已持锁函数内重复加锁；大文件与导出必须流式；缓存/限流表必须有界并淘汰；大结果集列表接口应分页。前端高频数据用 `shallowRef` + 节流，异步结果带令牌或 `AbortController`，定时器/观察器必须成对清理，禁止 `deep: true` watch 大对象。细则见 `development-guide.md#性能规范后端-go` 与 `#性能规范前端-vue`。
