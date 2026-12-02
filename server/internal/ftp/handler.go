@@ -103,7 +103,9 @@ type ftpDriver struct {
 	activeConns    int32
 	maxConns       int32
 	connsMu        sync.Mutex
-	failCounts     map[string]*loginFailEntry // IP → failure counter
+	clients        map[uint32]ftpserver.ClientContext // 在线的控制连接，停止时主动断开
+	stopping       bool                               // 已进入停止流程，拒绝新连接
+	failCounts     map[string]*loginFailEntry         // IP → failure counter
 	failMu         sync.Mutex
 	stopCh         chan struct{}
 }
@@ -150,11 +152,19 @@ func (d *ftpDriver) GetSettings() (*ftpserver.Settings, error) {
 }
 
 func (d *ftpDriver) ClientConnected(cc ftpserver.ClientContext) (string, error) {
+	// 关闭流程已开始时拒绝接入；登记在线连接与停止标记在同一把锁内，
+	// 避免 closeClients 与本函数交错导致连接在关闭后才登记、进而泄漏。
+	d.connsMu.Lock()
+	if d.stopping {
+		d.connsMu.Unlock()
+		return "", fmt.Errorf("服务器正在关闭")
+	}
 	// Connection limit check（CAS 避免并发越过上限）
 	if d.maxConns > 0 {
 		n := atomic.AddInt32(&d.activeConns, 1)
 		if n > d.maxConns {
 			atomic.AddInt32(&d.activeConns, -1)
+			d.connsMu.Unlock()
 			utils.FTPWarn("FTP连接数已达上限，拒绝新连接",
 				utils.Int("active", int(n-1)),
 				utils.Int("max", int(d.maxConns)),
@@ -165,6 +175,13 @@ func (d *ftpDriver) ClientConnected(cc ftpserver.ClientContext) (string, error) 
 		atomic.AddInt32(&d.activeConns, 1)
 	}
 	connID := cc.ID()
+	// 记录在线连接：ftpserverlib 的 FtpServer.Stop() 只关闭监听器，
+	// 已建立的控制连接会一直挂到客户端自行断开，热重启时会与新一轮监听争用端口。
+	if d.clients == nil {
+		d.clients = make(map[uint32]ftpserver.ClientContext)
+	}
+	d.clients[connID] = cc
+	d.connsMu.Unlock()
 	utils.FTPAccess("FTP客户端连接",
 		utils.Int("id", int(connID)),
 		utils.Stringer("addr", cc.RemoteAddr()),
@@ -173,10 +190,41 @@ func (d *ftpDriver) ClientConnected(cc ftpserver.ClientContext) (string, error) 
 }
 
 func (d *ftpDriver) ClientDisconnected(cc ftpserver.ClientContext) {
+	// 只对真正登记过的连接减计数：连接数超限/关闭中被拒绝的连接从未计入。
+	d.connsMu.Lock()
+	_, tracked := d.clients[cc.ID()]
+	delete(d.clients, cc.ID())
+	d.connsMu.Unlock()
+	if !tracked {
+		return
+	}
 	atomic.AddInt32(&d.activeConns, -1)
 	utils.FTPAccess("FTP客户端断开",
 		utils.Int("id", int(cc.ID())),
 		utils.Int("activeConns", int(atomic.LoadInt32(&d.activeConns))))
+}
+
+// closeClients 主动断开全部在线控制连接（含在途数据传输）。
+// 不在此处删除 clients 中的条目：断开后由 ClientDisconnected 统一移除并减计数。
+func (d *ftpDriver) closeClients() {
+	d.connsMu.Lock()
+	d.stopping = true
+	conns := make([]ftpserver.ClientContext, 0, len(d.clients))
+	for _, cc := range d.clients {
+		conns = append(conns, cc)
+	}
+	d.connsMu.Unlock()
+
+	for _, cc := range conns {
+		if err := cc.Close(); err != nil {
+			utils.FTPWarn("关闭FTP客户端连接失败",
+				utils.Int("id", int(cc.ID())),
+				utils.Err(err))
+		}
+	}
+	if len(conns) > 0 {
+		utils.Info("已断开全部FTP客户端连接", utils.Int("count", len(conns)))
+	}
 }
 
 // startFailCleanup 定期清理过期的登录失败计数，防止 IP 条目无限增长。
@@ -427,8 +475,13 @@ func (h *FTPHandler) startOne(host string, port int, ftpCfg appconfig.FTPConfig,
 	return nil
 }
 
-// Stop 停止 FTP/FTPS 服务器
+// Stop 停止 FTP/FTPS 服务器。
+// 先断开在线客户端再关监听器：ftpserverlib 的 Stop() 只关闭监听器，
+// 在线控制连接不会随之退出，热重启时旧连接会继续占用会话与配额。
 func (h *FTPHandler) Stop() {
+	for _, d := range h.drivers {
+		d.closeClients()
+	}
 	for _, server := range h.servers {
 		server.Stop()
 	}

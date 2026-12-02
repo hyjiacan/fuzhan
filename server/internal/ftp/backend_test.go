@@ -37,10 +37,50 @@ func (s *secSink) CreateBatch(evs []*models.SecurityEvent) error {
 // fakeClientConn 最小化 ftpserver.ClientContext 桩：AuthUser 仅用到 RemoteAddr
 type fakeClientConn struct {
 	ftpserver.ClientContext
-	addr net.Addr
+	addr   net.Addr
+	id     uint32
+	closed bool
 }
 
 func (f *fakeClientConn) RemoteAddr() net.Addr { return f.addr }
+
+func (f *fakeClientConn) ID() uint32 { return f.id }
+
+func (f *fakeClientConn) Close() error {
+	f.closed = true
+	return nil
+}
+
+// TestStopClosesActiveClients 停止时主动断开在线连接，且计数不重复扣减。
+func TestStopClosesActiveClients(t *testing.T) {
+	driver := &ftpDriver{maxConns: maxConnections}
+	handler := &FTPHandler{drivers: []*ftpDriver{driver}}
+
+	conns := []*fakeClientConn{{id: 1}, {id: 2}}
+	for _, cc := range conns {
+		if _, err := driver.ClientConnected(cc); err != nil {
+			t.Fatalf("连接 %d 应被接受，实际失败: %v", cc.id, err)
+		}
+	}
+	if driver.activeConns != 2 {
+		t.Fatalf("activeConns = %d，期望 2", driver.activeConns)
+	}
+
+	handler.Stop()
+	for _, cc := range conns {
+		if !cc.closed {
+			t.Errorf("连接 %d 未在停止时被关闭", cc.id)
+		}
+		driver.ClientDisconnected(cc)
+	}
+	if driver.activeConns != 0 {
+		t.Errorf("activeConns = %d，期望 0", driver.activeConns)
+	}
+
+	if _, err := driver.ClientConnected(&fakeClientConn{id: 3}); err == nil {
+		t.Error("停止流程中不应再接受新连接")
+	}
+}
 
 func TestStripPort(t *testing.T) {
 	cases := map[string]string{

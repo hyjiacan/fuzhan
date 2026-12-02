@@ -497,7 +497,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runSearchReconcileWorker` | 等扫描结束 → `idxSearch` 为 nil 则不启动 → `ReconcileIndex` 并记录任务进度/详情 | `0 5 * * *` |
 | `runMessageRetentionWorker` | 启动立即清理一次，之后每日删除 `last_seen_at` 超过 `message.retention_days`（默认 90 天）的消息 | `0 4 * * *` |
 | `runApiKeyCallRetentionWorker` | 启动立即清理一次，之后每日删除 `created_at` 早于 90 天的 API Key 调用审计明细 | `30 4 * * *` |
-| `runFTPWorker` | 启动 FTP，ctx 取消时 Stop | — |
+| `runFTPWorker` | 启动 FTP，ctx 取消时 Stop；Stop 先主动 `Close()` 驱动记录的全部在线控制连接再关监听器（ftpserverlib 的 `Stop()` 只关监听器，在线连接不会自行退出，热重启会残留会话），关闭中拒绝新连接 | — |
 
 - 后台长任务（全量扫描、哈希计算）与检索索引对齐均绑定进程生命周期：`server.go` 的 `run()` 启动时调用 `indexService.SetLifecycleContext(ctx)`，`cancel()` 时在途任务随之中断（扫描 5s/2s 轮询改为 `select` 监听 ctx，哈希 `TriggerHash` 忽略调用方 ctx、统一用生命周期 ctx）。被取消时不写库、不置任务失败，交给下次启动重扫。
 
