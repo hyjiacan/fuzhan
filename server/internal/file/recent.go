@@ -106,10 +106,10 @@ func (h *RecentHandler) GetRecent(c *gin.Context) {
 	})
 }
 
-// GetRecentCarousel 获取首页轮播的最近记录（固定5条，不限IP）
+// GetRecentCarousel 获取首页轮播的最近记录（固定5条，仅 web 渠道）
 func (h *RecentHandler) GetRecentCarousel(c *gin.Context) {
-	// 首页轮播默认显示上传记录
-	records, err := h.recordRepo.ListRecentAll(5, "upload")
+	// 首页轮播默认显示 web 渠道的上传记录
+	records, err := h.recordRepo.ListRecentAll(5, "upload", models.ChannelWeb)
 	if err != nil {
 		utils.HandleErrorCompat(c, http.StatusInternalServerError, "查询失败: "+err.Error(), nil)
 		return

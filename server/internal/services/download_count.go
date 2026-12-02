@@ -30,12 +30,24 @@ const (
 // 计数最终一致（最迟 DownloadCountFlushInterval 内落库），对下载计数器可接受。
 type downloadCountRecorder struct {
 	db   *gorm.DB
-	ch   chan string
+	ch   chan downloadCountIncrement
 	done chan struct{}
 	wg   sync.WaitGroup
 
 	mu      sync.Mutex
-	pending map[string]int
+	pending map[string]*downloadCountPending
+}
+
+// downloadCountIncrement 一次待落库的计数增量（路径 + 产生该次下载的渠道）
+type downloadCountIncrement struct {
+	path    string
+	channel string
+}
+
+// downloadCountPending 单路径的累计计数：total 为全渠道次数，web 为其中 web 渠道次数。
+type downloadCountPending struct {
+	total int
+	web   int
 }
 
 var (
@@ -55,9 +67,9 @@ func InitDownloadCountRecorder(db *gorm.DB) {
 	}
 	r := &downloadCountRecorder{
 		db:      db,
-		ch:      make(chan string, DownloadCountBuffer),
+		ch:      make(chan downloadCountIncrement, DownloadCountBuffer),
 		done:    make(chan struct{}),
-		pending: make(map[string]int),
+		pending: make(map[string]*downloadCountPending),
 	}
 	r.wg.Add(1)
 	go r.worker()
@@ -65,7 +77,9 @@ func InitDownloadCountRecorder(db *gorm.DB) {
 }
 
 // SubmitDownloadCountIncrement 提交一次下载计数增量（非阻塞）。缓冲满时丢弃以保护热路径。
-func SubmitDownloadCountIncrement(fullPath string) {
+// channel 用于区分渠道：download_count 统计全渠道，download_count_web 只累加 web 渠道，
+// 供 Web 端「热门下载」榜单按 web 口径排序（FTP/WebDAV/OpenAPI 的下载不进入该榜单）。
+func SubmitDownloadCountIncrement(fullPath, channel string) {
 	if fullPath == "" {
 		return
 	}
@@ -74,7 +88,7 @@ func SubmitDownloadCountIncrement(fullPath string) {
 		return
 	}
 	select {
-	case r.ch <- fullPath:
+	case r.ch <- downloadCountIncrement{path: fullPath, channel: channel}:
 	default:
 		utils.Warn("下载计数缓冲已满，丢弃一条计数", utils.String("fullPath", fullPath))
 	}
@@ -105,8 +119,8 @@ func (r *downloadCountRecorder) worker() {
 	defer ticker.Stop()
 	for {
 		select {
-		case path := <-r.ch:
-			r.accumulate(path)
+		case inc := <-r.ch:
+			r.accumulate(inc)
 			if r.pendingSize() >= DownloadCountMaxPending {
 				r.flush()
 			}
@@ -120,10 +134,18 @@ func (r *downloadCountRecorder) worker() {
 	}
 }
 
-// accumulate 累加一条增量
-func (r *downloadCountRecorder) accumulate(path string) {
+// accumulate 累加一条增量（同时维护全渠道与 web 渠道计数）
+func (r *downloadCountRecorder) accumulate(inc downloadCountIncrement) {
 	r.mu.Lock()
-	r.pending[path]++
+	p := r.pending[inc.path]
+	if p == nil {
+		p = &downloadCountPending{}
+		r.pending[inc.path] = p
+	}
+	p.total++
+	if inc.channel == models.ChannelWeb {
+		p.web++
+	}
 	r.mu.Unlock()
 }
 
@@ -137,8 +159,8 @@ func (r *downloadCountRecorder) pendingSize() int {
 func (r *downloadCountRecorder) drainAll() {
 	for {
 		select {
-		case path := <-r.ch:
-			r.accumulate(path)
+		case inc := <-r.ch:
+			r.accumulate(inc)
 		default:
 			r.flush()
 			return
@@ -146,7 +168,8 @@ func (r *downloadCountRecorder) drainAll() {
 	}
 }
 
-// flush 把当前累计的计数批量落库
+// flush 把当前累计的计数批量落库。
+// 同一路径同时维护 download_count（全渠道）与 download_count_web（仅 web 渠道）。
 func (r *downloadCountRecorder) flush() {
 	r.mu.Lock()
 	if len(r.pending) == 0 {
@@ -154,19 +177,18 @@ func (r *downloadCountRecorder) flush() {
 		return
 	}
 	type agg struct {
-		path string
-		n    int
+		path  string
+		total int
+		web   int
 	}
 	rows := make([]agg, 0, len(r.pending))
 	for p, n := range r.pending {
-		rows = append(rows, agg{path: p, n: n})
+		rows = append(rows, agg{path: p, total: n.total, web: n.web})
 	}
-	r.pending = make(map[string]int, len(rows))
+	r.pending = make(map[string]*downloadCountPending, len(rows))
 	r.mu.Unlock()
 
 	table := models.FileRecordPublic{}.TableName()
-	stmt := "UPDATE " + table + " SET download_count = download_count + CASE full_path"
-	var args []interface{}
 	sqlArgs := make([]interface{}, 0)
 
 	for i := 0; i < len(rows); i += downloadCountBatchSize {
@@ -176,19 +198,37 @@ func (r *downloadCountRecorder) flush() {
 		}
 		sub := rows[i:end]
 
-		// 拼 CASE 分支（占位符）
-		caseSQL := stmt
-		args = args[:0]
-		for _, rw := range sub {
-			caseSQL += " WHEN ? THEN ?"
-			args = append(args, rw.path, rw.n)
-		}
-		caseSQL += " END WHERE full_path IN (?) AND status = ?"
+		// 拼两个 CASE 分支：全渠道增量 + web 渠道增量（后者仅 web>0 的路径参与）。
+		caseSQL := "UPDATE " + table + " SET download_count = download_count + CASE full_path"
+		sqlArgs = sqlArgs[:0]
 		paths := make([]string, len(sub))
 		for j, rw := range sub {
+			caseSQL += " WHEN ? THEN ?"
+			sqlArgs = append(sqlArgs, rw.path, rw.total)
 			paths[j] = rw.path
 		}
-		sqlArgs = append(args, paths, models.FileStatusActive)
+		caseSQL += " END"
+		if hasWeb := func() bool {
+			for _, rw := range sub {
+				if rw.web > 0 {
+					return true
+				}
+			}
+			return false
+		}(); hasWeb {
+			caseSQL += ", download_count_web = download_count_web + CASE full_path"
+			for _, rw := range sub {
+				if rw.web == 0 {
+					continue
+				}
+				caseSQL += " WHEN ? THEN ?"
+				sqlArgs = append(sqlArgs, rw.path, rw.web)
+			}
+			// ELSE 0：非 web 路径不参与该 CASE，缺少 ELSE 会得到 NULL 并触发 NOT NULL 约束
+			caseSQL += " ELSE 0 END"
+		}
+		caseSQL += " WHERE full_path IN (?) AND status = ?"
+		sqlArgs = append(sqlArgs, paths, models.FileStatusActive)
 
 		if err := r.db.Exec(caseSQL, sqlArgs...).Error; err != nil {
 			utils.Error("批量更新文件下载次数失败", utils.Int("rows", len(sub)), utils.Err(err))

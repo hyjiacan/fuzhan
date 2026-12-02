@@ -34,7 +34,7 @@ type AuditStore interface {
 	// ListByUserIDOrIP 获取用户ID或IP相关的操作记录（个人操作记录，支持过滤条件）
 	ListByUserIDOrIP(userID, clientIP string, filter RecordFilter, page, pageSize int) ([]models.OperationRecord, int64, error)
 	ListRecent(clientIP string, limit int) ([]models.OperationRecord, error)
-	ListRecentAll(limit int, action string) ([]models.OperationRecord, error)
+	ListRecentAll(limit int, action, channel string) ([]models.OperationRecord, error)
 	// ListRecentAllPaginated 分页查询管理端最近记录；channel 为空表示不限操作渠道
 	ListRecentAllPaginated(page, pageSize int, action, channel string) ([]models.OperationRecord, int64, error)
 	// ResolvePublicFileID 按路径反查公共文件索引记录 ID（文件身份标识）

@@ -333,7 +333,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 	// 公共文件下载次数累加（真实下载时，不含预览；仅统计新下载请求，忽略续传/分段延续）。
 	// 异步攒批落库，不阻塞下载响应（次下载不再同步 UPDATE 索引表）。
 	if counted {
-		SubmitDownloadCountIncrement(fullPath)
+		SubmitDownloadCountIncrement(fullPath, models.ChannelWeb)
 	}
 
 	// 文件名（用于 Content-Disposition 与 MIME 推断）
@@ -493,7 +493,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 	// 公共文件下载次数累加（真实下载时，不含预览；仅统计新下载请求，忽略续传/分段延续）。
 	// 异步攒批落库，不阻塞下载响应（次下载不再同步 UPDATE 索引表）。
 	if counted {
-		SubmitDownloadCountIncrement(fullPath)
+		SubmitDownloadCountIncrement(fullPath, models.ChannelWeb)
 	}
 	// 用于 Content-Disposition 与 MIME 推断的文件名
 	fileName := info.Name

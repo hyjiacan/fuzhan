@@ -264,11 +264,11 @@ const loadRecentKeywords = async () => {
   }
 }
 
-// 加载最近上传
+// 加载最近上传（仅 web 渠道）
 const loadUploads = async () => {
   uploadsLoading.value = true
   try {
-    const data = await FileApi.recent(uploadPage.value, uploadPageSize.value, 'upload')
+    const data = await FileApi.recent(uploadPage.value, uploadPageSize.value, 'upload', 'web')
     if (data.success && data.data) {
       uploads.value = (data.data.records || []).map(decorateRow)
       uploadTotal.value = data.data.total || 0
@@ -281,11 +281,11 @@ const loadUploads = async () => {
   }
 }
 
-// 加载最近下载
+// 加载最近下载（仅 web 渠道）
 const loadDownloads = async () => {
   downloadsLoading.value = true
   try {
-    const data = await FileApi.recent(downloadPage.value, downloadPageSize.value, 'download')
+    const data = await FileApi.recent(downloadPage.value, downloadPageSize.value, 'download', 'web')
     if (data.success && data.data) {
       downloads.value = (data.data.records || []).map(decorateRow)
       downloadTotal.value = data.data.total || 0

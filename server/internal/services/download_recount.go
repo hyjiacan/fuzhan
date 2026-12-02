@@ -43,6 +43,12 @@ func RecountPublicDownloadCounts(db *gorm.DB, paths []string) {
 			" WHERE " + opTable + ".dl_counted = 1" +
 			" AND " + opTable + ".deleted_at IS NULL" +
 			" AND " + opTable + ".full_path = " + table + ".full_path)" +
+			", download_count_web = (" +
+			"SELECT COUNT(*) FROM " + opTable +
+			" WHERE " + opTable + ".dl_counted = 1" +
+			" AND " + opTable + ".deleted_at IS NULL" +
+			" AND " + opTable + ".channel = '" + models.ChannelWeb + "'" +
+			" AND " + opTable + ".full_path = " + table + ".full_path)" +
 			" WHERE " + table + ".status = ? AND " + table + ".is_dir = ? AND " + table + ".full_path IN (?)"
 		if err := db.Exec(sql, models.FileStatusActive, false, batch).Error; err != nil {
 			utils.Error("重算公共文件下载次数失败", utils.Int("rows", len(batch)), utils.Err(err))
@@ -66,8 +72,9 @@ func RecountAllPublicDownloadCounts(db *gorm.DB) {
 	opTable := models.OperationRecord{}.TableName()
 
 	// 1) 清零：无计数记录的文件不应保留历史冗余值（full_path 为空的记录不参与 NOT IN，避免三值逻辑失效）
-	zeroSQL := "UPDATE " + table + " SET download_count = 0" +
-		" WHERE " + table + ".status = ? AND " + table + ".is_dir = ? AND " + table + ".download_count <> 0" +
+	zeroSQL := "UPDATE " + table + " SET download_count = 0, download_count_web = 0" +
+		" WHERE " + table + ".status = ? AND " + table + ".is_dir = ?" +
+		" AND (" + table + ".download_count <> 0 OR " + table + ".download_count_web <> 0)" +
 		" AND " + table + ".full_path NOT IN (" +
 		"SELECT full_path FROM " + opTable +
 		" WHERE dl_counted = 1 AND deleted_at IS NULL AND full_path IS NOT NULL AND full_path <> ''" +

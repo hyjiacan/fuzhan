@@ -42,6 +42,109 @@
       </div>
     </el-card>
 
+    <!-- ============ 分析范围切换：统一分析 / 渠道分析 ============ -->
+    <el-card shadow="never" class="scope-switch-card">
+      <el-radio-group v-model="analysisScope" size="default">
+        <el-radio-button label="unified">统一分析</el-radio-button>
+        <el-radio-button label="channel">渠道分析</el-radio-button>
+      </el-radio-group>
+      <span class="scope-tip">
+        {{ analysisScope === 'unified'
+          ? '全渠道汇总：下载行为、来源、趋势与失败情况'
+          : '按接入渠道拆分：web 看转化、ftp 看传输、webdav 看同步、openapi 看 Key 调用质量' }}
+      </span>
+    </el-card>
+
+    <!-- ============ 渠道分析 ============ -->
+    <div v-if="analysisScope === 'channel'" class="channel-analysis" v-loading="channelLoading">
+      <section class="metric-grid">
+        <div class="metric-card">
+          <div class="metric-value">{{ channelOverview.total_ops || 0 }}</div>
+          <div class="metric-title">操作总数</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ channelOverview.total_downloads || 0 }}</div>
+          <div class="metric-title">下载次数</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ channelOverview.total_uploads || 0 }}</div>
+          <div class="metric-title">上传次数</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ fmtBytes(channelOverview.total_bytes || 0) }}</div>
+          <div class="metric-title">传输体积</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ channelOverview.unique_ips || 0 }}</div>
+          <div class="metric-title">来源 IP（各渠道合计）</div>
+        </div>
+        <div class="metric-card danger">
+          <div class="metric-value">{{ channelOverview.failed || 0 }}</div>
+          <div class="metric-title">失败操作</div>
+        </div>
+      </section>
+
+      <el-empty v-if="!channelCards.length" description="当前时间范围内没有渠道操作记录" />
+
+      <el-card v-for="ch in channelCards" :key="ch.channel" shadow="never" class="chart-card channel-card">
+        <template #header>
+          <div class="card-title">
+            <span>
+              {{ channelLabel(ch.channel) }}
+              <span class="sub">{{ channelDesc(ch.channel) }}</span>
+            </span>
+          </div>
+        </template>
+
+        <section class="metric-grid compact">
+          <div v-for="m in channelMetrics(ch)" :key="m.label" class="metric-card" :class="m.danger ? 'danger' : ''">
+            <div class="metric-value">{{ m.value }}</div>
+            <div class="metric-title">{{ m.label }}</div>
+          </div>
+        </section>
+
+        <div v-if="ch.channel === 'openapi'" class="channel-detail-note">
+          API Key 调用质量取自调用审计；Top Key 中括号内为被拒绝次数。
+        </div>
+
+        <div v-if="ch.top_items && ch.top_items.length" class="channel-detail">
+          <h4>{{ ch.top_item_label || '明细' }}</h4>
+          <el-table :data="ch.top_items" border size="small" class="top-table">
+            <el-table-column type="index" label="#" width="44" align="center" />
+            <el-table-column label="名称" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.key || '未知' }}</template>
+            </el-table-column>
+            <el-table-column label="次数" width="110" align="right">
+              <template #default="{ row }">
+                {{ row.count }}<span v-if="ch.channel === 'openapi' && row.file_count">（拒绝 {{ row.file_count }}）</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div v-if="ch.top_keywords && ch.top_keywords.length" class="channel-detail">
+          <h4>热门搜索关键词</h4>
+          <div class="keyword-tags">
+            <el-tag v-for="kw in ch.top_keywords" :key="kw.key" type="info" size="small">
+              {{ kw.key }} · {{ kw.count }}
+            </el-tag>
+          </div>
+        </div>
+
+        <div v-if="ch.failures && ch.failures.length" class="channel-detail">
+          <h4>失败原因</h4>
+          <el-table :data="ch.failures" border size="small" class="top-table">
+            <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="count" label="次数" width="100" align="right" />
+            <el-table-column prop="ips" label="涉事 IP" width="100" align="right" />
+          </el-table>
+        </div>
+      </el-card>
+    </div>
+
+    <!-- ============ 统一分析（原有内容） ============ -->
+    <div v-show="analysisScope === 'unified'">
+
     <!-- ============ 预览 / 上传行为（基于最近操作记录，按用户/按IP） ============ -->
     <el-card
       v-for="def in behaviorDefs"
@@ -272,6 +375,7 @@
       </p>
     </el-card>
 
+    </div>
     <!-- ============ 单文件详情弹框 ============ -->
     <el-dialog
       v-model="detailVisible"
@@ -327,7 +431,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/lib/echarts'
 import 'echarts/lib/chart/line'
@@ -364,6 +468,94 @@ const sourcesRows = ref([])
 // 客户端降级/卡顿埋点统计
 const liteStats = ref({})
 const liteLoading = ref(false)
+
+// ================= 渠道分析 =================
+// unified：全渠道汇总（原有内容）；channel：按接入渠道拆分，各渠道关注不同指标。
+const analysisScope = ref('unified')
+const channelLoading = ref(false)
+const channelOverview = ref({})
+const channelCards = ref([])
+
+const channelLabel = (ch) => ChannelUtils.label(ch) || (ch === 'unknown' ? '未知渠道' : ch)
+
+function channelDesc(ch) {
+  switch (ch) {
+    case 'web': return '搜索 / 预览 → 下载转化、热门文件与关键词'
+    case 'ftp': return '传输量、活跃账号与失败原因'
+    case 'webdav': return '同步行为：上传 / 下载 / 删除 / 目录操作'
+    case 'openapi': return 'API Key 调用量、拒绝率与平均耗时'
+    default: return '历史记录未标记渠道，仅供参考'
+  }
+}
+
+// 各渠道关注的指标卡片（不同渠道展示不同指标）
+function channelMetrics(ch) {
+  const pct = (v) => (Number(v) * 100).toFixed(1) + '%'
+  if (ch.channel === 'web') {
+    return [
+      { label: '搜索次数', value: ch.searches },
+      { label: '预览次数', value: ch.previews },
+      { label: '下载次数', value: ch.downloads },
+      { label: '搜索→下载转化', value: pct(ch.search_to_download) },
+      { label: '预览→下载转化', value: pct(ch.preview_to_download) },
+      { label: '独立 IP', value: ch.unique_ips },
+      { label: '活跃用户', value: ch.users }
+    ]
+  }
+  if (ch.channel === 'ftp') {
+    return [
+      { label: '上传次数', value: ch.uploads },
+      { label: '下载次数', value: ch.downloads },
+      { label: '传输体积', value: fmtBytes(ch.bytes) },
+      { label: '活跃账号', value: ch.users },
+      { label: '独立 IP', value: ch.unique_ips },
+      { label: '失败操作', value: ch.failed, danger: true }
+    ]
+  }
+  if (ch.channel === 'webdav') {
+    return [
+      { label: '上传次数', value: ch.uploads },
+      { label: '下载次数', value: ch.downloads },
+      { label: '删除次数', value: ch.deletes },
+      { label: '目录操作', value: ch.mkdirs },
+      { label: '活跃用户', value: ch.users },
+      { label: '失败操作', value: ch.failed, danger: true }
+    ]
+  }
+  if (ch.channel === 'openapi') {
+    return [
+      { label: 'API Key 调用', value: ch.api_calls },
+      { label: '被拒绝', value: ch.api_denied, danger: true },
+      { label: '拒绝率', value: pct(ch.api_denied_rate) },
+      { label: '平均耗时', value: Math.round(ch.api_avg_duration_ms || 0) + ' ms' },
+      { label: '操作次数', value: ch.ops },
+      { label: '独立 IP', value: ch.unique_ips }
+    ]
+  }
+  return [
+    { label: '操作次数', value: ch.ops },
+    { label: '下载次数', value: ch.downloads },
+    { label: '上传次数', value: ch.uploads },
+    { label: '独立 IP', value: ch.unique_ips },
+    { label: '失败操作', value: ch.failed, danger: true }
+  ]
+}
+
+async function loadChannels() {
+  channelLoading.value = true
+  try {
+    const { from, to } = resolveRange()
+    const res = await BehaviorAnalyticsApi.getChannels({ from, to })
+    const data = (res && res.data) || {}
+    channelOverview.value = data.overview || {}
+    channelCards.value = data.channels || []
+  } catch (e) {
+    channelOverview.value = {}
+    channelCards.value = []
+  } finally {
+    channelLoading.value = false
+  }
+}
 
 // 比率转百分比展示（后端返回 0~1）
 function litePercent(v) {
@@ -873,9 +1065,13 @@ async function loadInitial() {
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([
+    const jobs = [
       loadSummary(), loadTrend(), loadTopFiles(), loadSources(), loadFailures(), loadHeatmap(), loadLifecycle(), loadAggregate(), loadLiteFallbackStats()
-    ])
+    ]
+    if (analysisScope.value === 'channel') {
+      jobs.push(loadChannels())
+    }
+    await Promise.all(jobs)
     // 预览 / 上传行为（复用最近记录，前端聚合）
     behaviorDefs.forEach((def) => loadBehavior(behavior[def.key]))
     Object.keys(chartLoaders).forEach((k) => lazyLoaded.add(k))
@@ -884,6 +1080,11 @@ async function loadAll() {
     nextTick(resizeCharts)
   }
 }
+
+// 切换到渠道分析时按需加载（首次进入或时间范围变化后刷新）
+watch(analysisScope, (v) => {
+  if (v === 'channel') loadChannels()
+})
 
 function resizeCharts() {
   Object.values(chartInst).forEach((ch) => ch && ch.resize())
@@ -1024,6 +1225,48 @@ onUnmounted(() => {
 }
 .top-table {
   margin-top: 10px;
+}
+/* ===== 分析范围切换与渠道分析 ===== */
+.scope-switch-card {
+  margin-bottom: 14px;
+}
+.scope-switch-card :deep(.el-card__body) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.scope-tip {
+  font-size: 13px;
+  color: var(--el-text-color-placeholder);
+}
+.channel-analysis {
+  min-height: 160px;
+}
+.metric-grid.compact {
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 12px;
+}
+.channel-card .metric-grid.compact {
+  margin-bottom: 10px;
+}
+.channel-detail {
+  margin-top: 14px;
+}
+.channel-detail h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--el-text-color-secondary);
+}
+.channel-detail-note {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+}
+.keyword-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .agg-wrap {
   display: flex;

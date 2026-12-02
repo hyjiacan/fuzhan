@@ -171,3 +171,16 @@ func (h *Handler) LifecycleHandle(c *gin.Context) {
 	}
 	utils.HandleSuccess(c, http.StatusOK, "", res)
 }
+
+// ChannelsHandle GET /admin/behavior-analytics/channels
+// 统一汇总 + web/ftp/webdav/openapi 分渠道指标
+func (h *Handler) ChannelsHandle(c *gin.Context) {
+	from, to := parseRange(c)
+	res, err := h.service.ChannelAnalytics(from, to)
+	if err != nil {
+		utils.Warn("行为分析-channels查询失败", utils.Err(err))
+		utils.HandleInternalServerError(c, "获取渠道分析失败")
+		return
+	}
+	utils.HandleSuccess(c, http.StatusOK, "", res)
+}

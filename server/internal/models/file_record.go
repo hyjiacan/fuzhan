@@ -30,6 +30,8 @@ const (
 	indexMetaTokenIndexesV5 = "v5"
 	// v6：file_records_public 新增哈希映射水位索引 (root_name,status,last_synced_at)
 	indexMetaTokenIndexesV6 = "v6"
+	// v7：file_records_public 新增 web 渠道下载计数列 download_count_web 及其热门索引
+	indexMetaTokenIndexesV7 = "v7"
 )
 
 // FileStatus 文件状态
@@ -47,27 +49,31 @@ const (
 // 索引由 EnsureFileRecordIndexes 函数统一创建，命名格式为 idx__{table}__{col1}_{col2}_...
 // FullPath 字段同步存储 rootName/filePath，避免运行时拼接
 type FileRecordBase struct {
-	ID            uint           `gorm:"primaryKey" json:"id"`
-	FileName      string         `gorm:"size:512;not null" json:"file_name"`
-	FilePath      string         `gorm:"size:1024;not null" json:"file_path"`
-	RootName      string         `gorm:"size:128;not null" json:"root_name"`
-	FullPath      string         `gorm:"size:1024;not null" json:"full_path"` // /rootName/filePath 完整路径（带前导 /）
-	FileSize      int64          `gorm:"not null" json:"file_size"`
-	IsDir         bool           `gorm:"not null;default:false" json:"is_dir"`
-	Xxh3Hash      string         `gorm:"size:64" json:"xxh3_hash"`
-	HashStatus    string         `gorm:"size:20;default:pending" json:"hash_status"` // pending/done/failed
-	HashError     string         `gorm:"size:512" json:"hash_error"`                 // 失败原因
-	HashRetries   int            `gorm:"default:0" json:"hash_retries"`              // 已重试次数
-	ModTime       time.Time      `gorm:"not null" json:"modified_time"`
-	Notes         string         `gorm:"size:4096" json:"notes"`
-	DownloadCount int64          `gorm:"not null;default:0" json:"download_count"` // 公共文件下载次数
-	UploaderIP    string         `gorm:"size:45" json:"uploader_ip,omitempty"`     // 上传者IP（公开文件），用于"IP一致允许覆盖/重命名/删除"
-	Status        FileStatus     `gorm:"size:20;default:active" json:"status"`
-	OwnerID       string         `gorm:"size:64" json:"owner_id"` // 所有者标识：public 为空，temp 为 IP，private 为用户 ID
-	LastSyncedAt  time.Time      `gorm:"not null" json:"last_synced_at"`
-	CreatedAt     time.Time      `gorm:"not null" json:"created_at"`
-	UpdatedAt     time.Time      `gorm:"not null" json:"updated_at"`
-	DeletedAt     gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	FileName      string    `gorm:"size:512;not null" json:"file_name"`
+	FilePath      string    `gorm:"size:1024;not null" json:"file_path"`
+	RootName      string    `gorm:"size:128;not null" json:"root_name"`
+	FullPath      string    `gorm:"size:1024;not null" json:"full_path"` // /rootName/filePath 完整路径（带前导 /）
+	FileSize      int64     `gorm:"not null" json:"file_size"`
+	IsDir         bool      `gorm:"not null;default:false" json:"is_dir"`
+	Xxh3Hash      string    `gorm:"size:64" json:"xxh3_hash"`
+	HashStatus    string    `gorm:"size:20;default:pending" json:"hash_status"` // pending/done/failed
+	HashError     string    `gorm:"size:512" json:"hash_error"`                 // 失败原因
+	HashRetries   int       `gorm:"default:0" json:"hash_retries"`              // 已重试次数
+	ModTime       time.Time `gorm:"not null" json:"modified_time"`
+	Notes         string    `gorm:"size:4096" json:"notes"`
+	DownloadCount int64     `gorm:"not null;default:0" json:"download_count"` // 公共文件下载次数
+	// DownloadCountWeb 公共文件经 web 渠道的下载次数：Web 端「热门下载」榜单只统计该列，
+	// 使 FTP/WebDAV/OpenAPI 等其它渠道的下载不影响面向 Web 用户的榜单。
+	// 与 download_count 同源写入（同一「新下载请求」判定），仅 web 渠道在其上额外累加。
+	DownloadCountWeb int64          `gorm:"not null;default:0" json:"download_count_web"`
+	UploaderIP       string         `gorm:"size:45" json:"uploader_ip,omitempty"` // 上传者IP（公开文件），用于"IP一致允许覆盖/重命名/删除"
+	Status           FileStatus     `gorm:"size:20;default:active" json:"status"`
+	OwnerID          string         `gorm:"size:64" json:"owner_id"` // 所有者标识：public 为空，temp 为 IP，private 为用户 ID
+	LastSyncedAt     time.Time      `gorm:"not null" json:"last_synced_at"`
+	CreatedAt        time.Time      `gorm:"not null" json:"created_at"`
+	UpdatedAt        time.Time      `gorm:"not null" json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `gorm:"index" json:"deleted_at"`
 }
 
 // FileRecordPublic 公开文件索引表
@@ -211,9 +217,9 @@ var fileRecordIndexTables = []struct {
 // 索引命名格式：idx__{table}__{col1}_{col2}_...
 // 在 AutoMigrate 后调用，与 GORM 的自动索引创建解耦，避免 SQLite 索引名冲突。
 // 通过 appmeta 版本门控：索引定义未变化（token 一致）时整体跳过；
-// 修改索引定义时必须递增对应的版本号（当前为 indexMetaTokenIndexesV6）。
+// 修改索引定义时必须递增对应的版本号（当前为 indexMetaTokenIndexesV7）。
 func EnsureFileRecordIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV6, func() error {
+	appmeta.RunOnce(db, indexMetaKeyFileRecords, indexMetaTokenIndexesV7, func() error {
 		// 单列索引
 		singleColIndexes := []string{
 			"full_path",
@@ -259,6 +265,11 @@ func EnsureFileRecordIndexes(db *gorm.DB) {
 		createIndexIfMissing(db, &FileRecordPublic{},
 			"idx__"+publicName+"__status_is_dir_download_count", false,
 			"status", "is_dir", "download_count")
+
+		// Web 端热门下载榜单（仅 web 渠道口径），与上一条索引同构。
+		createIndexIfMissing(db, &FileRecordPublic{},
+			"idx__"+publicName+"__status_is_dir_download_count_web", false,
+			"status", "is_dir", "download_count_web")
 
 		// CLI 哈希映射缓存的水位：按根目录取 MAX(last_synced_at)，等值列在前可走索引右端直接取值。
 		createIndexIfMissing(db, &FileRecordPublic{},

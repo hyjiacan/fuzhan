@@ -277,7 +277,9 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 | `ShareCode`(64) | 私密分享码 |
 | `LastSyncedAt` / `CreatedAt` / `UpdatedAt` / `DeletedAt(gorm.DeletedAt)` | 时间与软删除 |
 
-索引命名约定：`idx__{table}__{col1}_{col2}_...`（由 `EnsureFileRecordIndexes` 等统一创建）。`file_records_*` 的索引由 `EnsureFileRecordIndexes` 按门控 token 增量补齐，当前 token 为 `v6`：`v5` 新增热门下载索引 `idx__file_records_public__status_is_dir_download_count`，`v6` 新增哈希映射水位索引 `idx__file_records_public__root_name_status_last_synced_at`（CLI `LoadHashMap` 取 `MAX(last_synced_at)` 判断是否重载）。
+索引命名约定：`idx__{table}__{col1}_{col2}_...`（由 `EnsureFileRecordIndexes` 等统一创建）。`file_records_*` 的索引由 `EnsureFileRecordIndexes` 按门控 token 增量补齐，当前 token 为 `v7`：`v5` 新增热门下载索引 `idx__file_records_public__status_is_dir_download_count`，`v6` 新增哈希映射水位索引 `idx__file_records_public__root_name_status_last_synced_at`（CLI `LoadHashMap` 取 `MAX(last_synced_at)` 判断是否重载），`v7` 新增 web 渠道热门索引 `idx__file_records_public__status_is_dir_download_count_web`。
+
+`FileRecordBase` 的下载计数字段：`download_count`（全渠道）与 `download_count_web`（仅 web 渠道）。两者由同一「新下载请求」判定驱动：`SubmitDownloadCountIncrement(fullPath, channel)` 入队，worker 批量 `CASE WHEN` 落库，`channel=web` 时额外累加 `download_count_web`。Web 端「热门下载」榜单只按 `download_count_web` 过滤/排序，FTP/WebDAV/OpenAPI 的下载不影响该榜单。存量回填由 `writePublicDownloadCounts`（含 web 列）与 `writePublicDownloadCountWebs`（web 列首次引入，appmeta 门控 `backfill.file_records_public.download_count_web`）完成。
 
 ### 6.2 用户身份与外部绑定（`user.go` / `api_key.go`）
 
@@ -329,7 +331,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 - `GET /health`、`GET /ready`
 - `GET /monitor/metrics`（AuthRequired + Prometheus）
-- `GET /monitor/storage|access`（AuthRequired+RequireAdmin）、`/monitor/keywords|recent|rankings|hot-downloads`
+- `GET /monitor/storage|access`（AuthRequired+RequireAdmin）、`/monitor/keywords|recent|rankings|hot-downloads`（热门榜单与热门关键词只统计 web 渠道：`hot-downloads` 读 `download_count_web`，`keywords` 过滤 `channel='web'`）
 - `GET /options`、`GET /runtime-config`（AuthOptional）
 - `POST /telemetry/lite-fallback`（匿名可写，在 LoginGate 白名单内，+TelemetryRateLimit 每 IP 60/min）：客户端降级/卡顿埋点上报
 
@@ -384,7 +386,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 公开文件 `/files`
 
 - `GET /files/list/*path`、`GET /files/depends/:id`
-- `GET /files/recent`、`GET /files/recent/carousel`
+- `GET /files/recent`（`action` 必填；`channel` 可选，`web/ftp/webdav/openapi/unknown`，为空不过滤）、`GET /files/recent/carousel`（固定 web 渠道最近上传）
 - `GET /files/preview/*path`、`GET /files/preview-chunk/*path`、`POST /files/checksum`
 - `GET|PUT /files/records/:id/notes`
 - `POST /files/dependencies`、`DELETE /files/dependencies/:id`
@@ -430,7 +432,8 @@ WebDAV / CLI
 
 - `GET /admin/security/events`、`GET /admin/security/events/unread-summary`、`POST /admin/security/events/read`、`GET /admin/security/events/stats`
 - 存储告警已并入消息中心：管理端读 `GET /api/v1/web/messages?audience=admin&category=storage_alert`，原 `/admin/alert-messages*` 三条路由已删除
-- `GET /admin/behavior-analytics/{summary,trend,top-files,sources,failures,file,heatmap,aggregate,lifecycle}`
+- `GET /admin/behavior-analytics/{summary,trend,top-files,sources,failures,file,heatmap,aggregate,lifecycle,channels}`
+  - `channels`：统一汇总（`overview`）+ web/ftp/webdav/openapi/unknown 分渠道指标。web 关注搜索/预览→下载转化与热门文件/关键词；ftp 关注传输量、活跃账号、失败原因；webdav 关注同步行为（上传/下载/删除/目录操作）；openapi 关注 API Key 调用量、拒绝率、平均耗时与 Top Key（数据源 `api_key_call_logs`）。
 - `GET /admin/telemetry/lite-fallback`：客户端降级/卡顿埋点统计（提示数、接受/暂不、否决率、按原因与置信度分布）
 
 证书/网络/文件
@@ -568,7 +571,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `/setup` | SetupView | 初始化向导 |
 | `/login` | LoginView | 登录/注册 |
 | `/temp` | TempView | 临时分享 |
-| `/recent` / `/hot` | RecentView / HotView | 最近 / 热门 |
+| `/recent` / `/hot` | RecentView / HotView | 最近 / 热门（均只统计 web 渠道操作） |
 | `/oauth2/callback` | OAuth2CallbackView | OAuth2 回调 |
 | `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records`、`messages`→MessageCenterView（`meta.messageAudience='user'`） |
 | `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`webhook`、`mime`、`settings` |

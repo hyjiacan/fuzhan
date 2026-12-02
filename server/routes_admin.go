@@ -71,6 +71,7 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 		admin.GET("/behavior-analytics/heatmap", timeoutAggregate, h.HeatmapHandle)
 		admin.GET("/behavior-analytics/aggregate", timeoutAggregate, h.AggregateHandle)
 		admin.GET("/behavior-analytics/lifecycle", timeoutAggregate, h.LifecycleHandle)
+		admin.GET("/behavior-analytics/channels", timeoutAggregate, h.ChannelsHandle)
 	}
 
 	// 客户端降级埋点统计（兼容兜底/卡顿提示的触发与用户决策，用于评估误报）

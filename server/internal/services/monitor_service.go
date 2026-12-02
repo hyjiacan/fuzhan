@@ -134,18 +134,19 @@ func NewMonitorService(recordRepo repositories.AuditStore, db *gorm.DB) *Monitor
 	}
 }
 
-// GetHotDownloads 获取热门下载文件
+// GetHotDownloads 获取热门下载文件（仅 web 渠道口径）
 //
-// 直接读取索引表冗余列 file_records_public.download_count，与 operation_records 的规模解耦：
-// 该列由下载入口在每次「新下载」时递增（公开来源、成功、非断点续传/分段延续），
-// 与行为分析的 dl_counted=1 计数口径一致，因此榜单不再需要按记录做两遍全量聚合。
-// 仅返回活跃、非目录且下载次数 > 0 的文件；历史无关联记录（file_record_id=0）不再计入，
+// 直接读取索引表冗余列 file_records_public.download_count_web，与 operation_records 的规模解耦：
+// 该列由下载入口在每次「web 渠道新下载」时递增（公开来源、成功、非断点续传/分段延续），
+// 与行为分析的 dl_counted=1 且 channel=web 的计数口径一致，因此榜单不再需要按记录做两遍全量聚合，
+// 也不会被 FTP/WebDAV/OpenAPI 渠道的下载量影响。
+// 仅返回活跃、非目录且 web 下载次数 > 0 的文件；历史无关联记录（file_record_id=0）不再计入，
 // 榜单只反映已建立索引身份的文件（口径变更见上游方案 §9 实施记录）。
-// 排序按 download_count 降序、id 升序，保证分页稳定（不重复、不漏项）。
+// 排序按 download_count_web 降序、id 升序，保证分页稳定（不重复、不漏项）。
 func (s *MonitorService) GetHotDownloads(ctx context.Context, page, pageSize int) (*HotDownloadResult, error) {
 	base := func() *gorm.DB {
 		return s.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
-			Where("status = ? AND is_dir = ? AND download_count > 0", models.FileStatusActive, false)
+			Where("status = ? AND is_dir = ? AND download_count_web > 0", models.FileStatusActive, false)
 	}
 
 	var total int64
@@ -156,7 +157,7 @@ func (s *MonitorService) GetHotDownloads(ctx context.Context, page, pageSize int
 	var records []models.FileRecordPublic
 	offset := (page - 1) * pageSize
 	if err := base().
-		Order("download_count DESC").
+		Order("download_count_web DESC").
 		Order("id ASC").
 		Limit(pageSize).Offset(offset).
 		Find(&records).Error; err != nil {
@@ -165,7 +166,7 @@ func (s *MonitorService) GetHotDownloads(ctx context.Context, page, pageSize int
 
 	result := make([]HotDownloadStat, 0, len(records))
 	for _, rec := range records {
-		result = append(result, hotStatFromRecord(rec, int(rec.DownloadCount)))
+		result = append(result, hotStatFromRecord(rec, int(rec.DownloadCountWeb)))
 	}
 	return &HotDownloadResult{Records: result, Total: int(total), Page: page, PageSize: pageSize}, nil
 }
@@ -486,7 +487,7 @@ func (s *MonitorService) GetKeywords(ctx context.Context, limit int) ([]KeywordS
 	// 又避免 GROUP BY LOWER(search_query) 因函数包裹导致索引失效。
 	err := s.db.WithContext(ctx).Model(&models.OperationRecord{}).
 		Select("search_word AS word, COUNT(*) AS count").
-		Where("action = ? AND search_word IS NOT NULL AND search_word <> ''", "search").
+		Where("action = ? AND channel = ? AND search_word IS NOT NULL AND search_word <> ''", "search", models.ChannelWeb).
 		Where("created_at >= ?", utils.Now().AddDate(0, 0, -keywordWindowDays)).
 		Group("search_word").
 		Order("COUNT(*) DESC").

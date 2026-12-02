@@ -967,6 +967,10 @@ export const BehaviorAnalyticsApi = {
   getLifecycle(params) {
     return request.get('/admin/behavior-analytics/lifecycle', { params: snakeParams(params) })
   },
+  // 渠道分析：统一汇总 + web/ftp/webdav/openapi 各渠道指标
+  getChannels(params) {
+    return request.get('/admin/behavior-analytics/channels', { params: snakeParams(params) })
+  },
   // 客户端降级/卡顿埋点统计（兼容兜底与卡顿提示的触发、接受与否决情况）
   getLiteFallbackStats(params) {
     return request.get('/admin/telemetry/lite-fallback', { params: snakeParams(params) })

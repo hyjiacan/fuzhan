@@ -14,6 +14,12 @@ import (
 // 单条 UPDATE 全表会长时间持有写锁，改为按主键区间分批并让出写锁。
 const backfillBatchSize = 5000
 
+// download_count_web 存量回填的 appmeta 门控键与版本；口径变化时递增 token 可重跑一次。
+const (
+	backfillKeyDownloadCountWeb   = "backfill.file_records_public.download_count_web"
+	backfillTokenDownloadCountWeb = "v1"
+)
+
 // backfillByIDRange 按 id BETWEEN ? AND ? 分批执行回填 UPDATE，批间短暂让出写锁。
 // build 接收区间边界并返回 SQL 与参数（前两个参数必须是 start/end）。
 // 返回成功批次累计的影响行数；某批失败即停止并保留已完成部分（回填均幂等，可下次重试）。
@@ -67,6 +73,20 @@ func BackfillPublicDownloadCounts(db *gorm.DB) {
 		return
 	}
 	utils.Info("公共文件下载次数回填完成", utils.Int64("affected", affected))
+
+	// web 渠道计数列单独回填：只处理 download_count_web = 0 的活跃文件。
+	// 该列首次引入时执行一次（appmeta 门控），避免每次启动都做一次全表聚合回写。
+	appmeta.RunOnce(db, backfillKeyDownloadCountWeb, backfillTokenDownloadCountWeb, func() error {
+		webAffected, webErr := writePublicDownloadCountWebs(db, rows, batchSize, func(_ int, batchErr error) bool {
+			utils.Warn("回填公共文件 web 渠道下载次数失败", utils.Err(batchErr))
+			return false
+		})
+		if webErr != nil {
+			return webErr
+		}
+		utils.Info("公共文件 web 渠道下载次数回填完成", utils.Int64("affected", webAffected))
+		return nil
+	})
 }
 
 // BackfillDownloadCounted 为存量操作记录补齐下载计数签名 dl_counted（= 公开且成功的下载事件）。

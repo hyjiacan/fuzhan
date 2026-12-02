@@ -404,13 +404,21 @@ func (r *RecordRepository) ListRecent(clientIP string, limit int) ([]models.Oper
 	return records, err
 }
 
-// ListRecentAll 获取最近的记录（不限IP，用于管理界面）
-// action 参数可指定特定操作类型，如 "upload", "download", "search"，为空则返回所有类型
-func (r *RecordRepository) ListRecentAll(limit int, action string) ([]models.OperationRecord, error) {
+// ListRecentAll 获取最近的记录（不限IP，用于管理界面/首页轮播）
+// action 参数可指定特定操作类型，如 "upload", "download", "search"，为空则返回所有类型；
+// channel 为空表示不筛选渠道，"web" 等为精确匹配，"unknown" 匹配历史未回填渠道的存量记录。
+func (r *RecordRepository) ListRecentAll(limit int, action, channel string) ([]models.OperationRecord, error) {
 	var records []models.OperationRecord
 	query := r.db.Model(&models.OperationRecord{})
 	if action != "" {
 		query = query.Where("action = ?", action)
+	}
+	if channel != "" {
+		if channel == "unknown" {
+			query = query.Where("(channel = '' OR channel IS NULL)")
+		} else {
+			query = query.Where("channel = ?", channel)
+		}
 	}
 	query = ApplyExistingFileFilter(query)
 	err := query.Order("created_at DESC").Limit(limit).Find(&records).Error
@@ -508,10 +516,12 @@ func (r *RecordRepository) GetRecent(ctx context.Context, limit int) ([]models.O
 	return records, err
 }
 
-// GetRecentSearches 获取最近的搜索记录
+// GetRecentSearches 获取最近的搜索记录（仅 web 渠道：面向 Web「最近」页，不混入 FTP/WebDAV/OpenAPI）
 func (r *RecordRepository) GetRecentSearches(ctx context.Context, limit int) ([]models.OperationRecord, error) {
 	var records []models.OperationRecord
-	err := r.db.WithContext(ctx).Where("action = ? AND search_query IS NOT NULL AND search_query != ''", "search").Order("created_at DESC").Limit(limit).Find(&records).Error
+	err := r.db.WithContext(ctx).
+		Where("action = ? AND channel = ? AND search_query IS NOT NULL AND search_query != ''", "search", models.ChannelWeb).
+		Order("created_at DESC").Limit(limit).Find(&records).Error
 	return records, err
 }
 

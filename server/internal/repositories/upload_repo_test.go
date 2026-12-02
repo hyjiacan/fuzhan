@@ -99,7 +99,7 @@ func TestApplyExistingFileFilter_Semantics(t *testing.T) {
 	seedRecord(t, db, "temp-gone.bin", "download", models.TargetTypeTemp, "temp", "/gone.bin", "/temp/gone.bin", 0)
 	seedRecord(t, db, "search-kw", "search", models.TargetTypeRegular, "", "", "", 0)
 
-	downloads, err := repo.ListRecentAll(100, "download")
+	downloads, err := repo.ListRecentAll(100, "download", "")
 	if err != nil {
 		t.Fatalf("查询下载记录失败: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestApplyExistingFileFilter_Semantics(t *testing.T) {
 		}
 	}
 
-	searches, err := repo.ListRecentAll(100, "search")
+	searches, err := repo.ListRecentAll(100, "search", "")
 	if err != nil {
 		t.Fatalf("查询搜索记录失败: %v", err)
 	}

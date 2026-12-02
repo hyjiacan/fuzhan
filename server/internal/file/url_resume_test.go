@@ -36,8 +36,8 @@ func (noopAudit) ListByIP(_ string, _, _ int) ([]models.OperationRecord, int64, 
 func (noopAudit) ListByUserIDOrIP(_, _ string, _ repositories.RecordFilter, _, _ int) ([]models.OperationRecord, int64, error) {
 	return nil, 0, nil
 }
-func (noopAudit) ListRecent(_ string, _ int) ([]models.OperationRecord, error)    { return nil, nil }
-func (noopAudit) ListRecentAll(_ int, _ string) ([]models.OperationRecord, error) { return nil, nil }
+func (noopAudit) ListRecent(_ string, _ int) ([]models.OperationRecord, error)       { return nil, nil }
+func (noopAudit) ListRecentAll(_ int, _, _ string) ([]models.OperationRecord, error) { return nil, nil }
 func (noopAudit) ListRecentAllPaginated(_, _ int, _, _ string) ([]models.OperationRecord, int64, error) {
 	return nil, 0, nil
 }
@@ -56,7 +56,7 @@ func (noopAudit) GetRecent(_ context.Context, _ int) ([]models.OperationRecord, 
 func (noopAudit) GetRecentSearches(_ context.Context, _ int) ([]models.OperationRecord, error) {
 	return nil, nil
 }
-func (noopAudit) DeleteByAction(_ string) (int64, error)                    { return 0, nil }
+func (noopAudit) DeleteByAction(_ string) (int64, error) { return 0, nil }
 
 // 集成测试：预置部分文件后调用 downloadFromURL，应发 Range 请求从断点续传，
 // 最终目标文件字节与远端完全一致，任务完成。

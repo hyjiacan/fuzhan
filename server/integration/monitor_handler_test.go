@@ -191,11 +191,11 @@ func TestMonitorHandler_Keywords(t *testing.T) {
 func TestMonitorHandler_Keywords_WithSearchRecords(t *testing.T) {
 	db := getMonitorTestDB(t)
 
-	// 添加搜索记录
+	// 添加搜索记录（热门关键词只统计 web 渠道）
 	records := []models.OperationRecord{
-		{Action: "search", SearchQuery: "report", FileName: ""},
-		{Action: "search", SearchQuery: "report", FileName: ""},
-		{Action: "search", SearchQuery: "invoice", FileName: ""},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "report", FileName: ""},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "report", FileName: ""},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "invoice", FileName: ""},
 	}
 	for i := range records {
 		db.Create(&records[i])
@@ -365,8 +365,8 @@ func TestMonitorHandler_Rankings_WithRecords(t *testing.T) {
 	}
 }
 
-// TestHotDownloads_UsesDownloadCount 验证热门下载直接读取索引表冗余列 download_count：
-// 只返回活跃、非目录且 download_count>0 的文件；软删除、已删除状态、0 次下载均不出现；
+// TestHotDownloads_UsesDownloadCount 验证热门下载直接读取索引表冗余列 download_count_web：
+// 只返回活跃、非目录且 download_count_web>0 的文件；软删除、已删除状态、0 次下载均不出现；
 // 展示信息（名称/路径/备注/大小/上传时间）取自索引表当前值，改名后仍指向最新路径。
 func TestHotDownloads_UsesDownloadCount(t *testing.T) {
 	db := getMonitorTestDB(t)
@@ -375,7 +375,7 @@ func TestHotDownloads_UsesDownloadCount(t *testing.T) {
 	mk := func(name string, count int64, status models.FileStatus, isDir bool) *models.FileRecordPublic {
 		rec := &models.FileRecordPublic{FileRecordBase: models.FileRecordBase{
 			FileName: name, FilePath: "/" + name, RootName: "docs", FullPath: "/docs/" + name,
-			FileSize: 100, DownloadCount: count, IsDir: isDir, Status: status, CreatedAt: baseTime,
+			FileSize: 100, DownloadCount: count, DownloadCountWeb: count, IsDir: isDir, Status: status, CreatedAt: baseTime,
 		}}
 		if err := db.Create(rec).Error; err != nil {
 			t.Fatalf("创建索引记录失败: %v", err)
@@ -464,8 +464,8 @@ func TestHotDownloads_EqualCountStableOrder(t *testing.T) {
 	db := getMonitorTestDB(t)
 
 	recs := []models.FileRecordPublic{
-		{FileRecordBase: models.FileRecordBase{FileName: "x.txt", FilePath: "/x.txt", RootName: "r", FullPath: "/r/x.txt", FileSize: 1, DownloadCount: 1, Status: models.FileStatusActive}},
-		{FileRecordBase: models.FileRecordBase{FileName: "y.txt", FilePath: "/y.txt", RootName: "r", FullPath: "/r/y.txt", FileSize: 1, DownloadCount: 1, Status: models.FileStatusActive}},
+		{FileRecordBase: models.FileRecordBase{FileName: "x.txt", FilePath: "/x.txt", RootName: "r", FullPath: "/r/x.txt", FileSize: 1, DownloadCount: 1, DownloadCountWeb: 1, Status: models.FileStatusActive}},
+		{FileRecordBase: models.FileRecordBase{FileName: "y.txt", FilePath: "/y.txt", RootName: "r", FullPath: "/r/y.txt", FileSize: 1, DownloadCount: 1, DownloadCountWeb: 1, Status: models.FileStatusActive}},
 	}
 	for i := range recs {
 		if err := db.Create(&recs[i]).Error; err != nil {
@@ -501,16 +501,18 @@ func TestKeywords_WindowOrderingAndLimit(t *testing.T) {
 	now := utils.Now()
 
 	ops := []models.OperationRecord{
-		{Action: "search", SearchQuery: "report", CreatedAt: now},
-		{Action: "search", SearchQuery: "report", CreatedAt: now},
-		{Action: "search", SearchQuery: "invoice", CreatedAt: now},
-		{Action: "search", SearchQuery: "alpha", CreatedAt: now},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "report", CreatedAt: now},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "report", CreatedAt: now},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "invoice", CreatedAt: now},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "alpha", CreatedAt: now},
 		// 窗口外（8 天前）：不应计入
-		{Action: "search", SearchQuery: "legacy", CreatedAt: now.AddDate(0, 0, -8)},
-		{Action: "search", SearchQuery: "legacy", CreatedAt: now.AddDate(0, 0, -8)},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "legacy", CreatedAt: now.AddDate(0, 0, -8)},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "legacy", CreatedAt: now.AddDate(0, 0, -8)},
 		// 空关键词与非搜索操作：不应计入
-		{Action: "search", SearchQuery: "", CreatedAt: now},
-		{Action: "download", SearchQuery: "report", CreatedAt: now},
+		{Action: "search", Channel: models.ChannelWeb, SearchQuery: "", CreatedAt: now},
+		{Action: "download", Channel: models.ChannelWeb, SearchQuery: "report", CreatedAt: now},
+		// 非 web 渠道的搜索：不应计入
+		{Action: "search", Channel: models.ChannelOpenAPI, SearchQuery: "report", CreatedAt: now},
 	}
 	for i := range ops {
 		if err := db.Create(&ops[i]).Error; err != nil {
@@ -565,7 +567,7 @@ func TestKeywords_CaseInsensitiveMerge(t *testing.T) {
 	db := getMonitorTestDB(t)
 	now := utils.Now()
 	for _, q := range []string{"NASA", "nasa"} {
-		op := models.OperationRecord{Action: "search", SearchQuery: q, CreatedAt: now}
+		op := models.OperationRecord{Action: "search", Channel: models.ChannelWeb, SearchQuery: q, CreatedAt: now}
 		if err := db.Create(&op).Error; err != nil {
 			t.Fatalf("创建操作记录失败: %v", err)
 		}
