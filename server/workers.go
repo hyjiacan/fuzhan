@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -341,7 +342,7 @@ func (rt *runCtx) runSearchReconcileWorker(ctx context.Context) {
 			utils.Warn("启动检索索引对齐任务失败", utils.Err(err))
 		}
 		utils.Info("开始检索索引对齐", utils.String("trigger", trigger))
-		res, rerr := idxSearch.ReconcileIndex(rt.db, func(done, total int64) {
+		res, rerr := idxSearch.ReconcileIndex(ctx, rt.db, func(done, total int64) {
 			p := 0
 			if total > 0 {
 				p = int(done * 100 / total)
@@ -349,6 +350,11 @@ func (rt *runCtx) runSearchReconcileWorker(ctx context.Context) {
 			_ = taskService.UpdateTaskProgress(task.ID, p, done, total)
 		})
 		if rerr != nil {
+			// 关闭/热重启导致的取消不是失败：保留任务为进行中，下次启动重新对齐
+			if errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded) {
+				utils.Info("检索索引对齐已取消", utils.String("trigger", trigger))
+				return
+			}
 			_ = taskService.FailTask(task.ID, rerr.Error())
 			utils.Error("检索索引对齐失败", utils.Err(rerr))
 			return

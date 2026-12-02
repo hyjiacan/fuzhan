@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -146,13 +147,18 @@ func (s *SearchIndex) RebuildFromDB(db *gorm.DB) error {
 //   - 补齐缺失：索引表有、索引无的 fileID → IndexFile（幂等覆盖）
 //   - 清理孤儿：索引有、索引表无的 fileID → Delete
 //
+// ctx 取消后在分页读取、补齐、清理三个环节的边界处尽快返回，避免关闭/热重启时
+// 长时间占着索引写锁与数据库连接。
 // progress 可选，用于上报任务进度（done/total）。返回差异统计。
-func (s *SearchIndex) ReconcileIndex(db *gorm.DB, progress func(done, total int64)) (*ReconcileResult, error) {
+func (s *SearchIndex) ReconcileIndex(ctx context.Context, db *gorm.DB, progress func(done, total int64)) (*ReconcileResult, error) {
 	if s.writer == nil {
 		return nil, fmt.Errorf("索引未打开")
 	}
 	if db == nil {
 		return nil, fmt.Errorf("数据库未初始化")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	// 1. 读取索引表全部 active 记录（id + 文件名）
@@ -160,6 +166,9 @@ func (s *SearchIndex) ReconcileIndex(db *gorm.DB, progress func(done, total int6
 	dbFiles := make(map[int64]string)
 	var lastID uint
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var records []models.FileRecordPublic
 		if err := db.Model(&models.FileRecordPublic{}).
 			Where("status = ? AND id > ?", models.FileStatusActive, lastID).
@@ -181,6 +190,9 @@ func (s *SearchIndex) ReconcileIndex(db *gorm.DB, progress func(done, total int6
 	}
 
 	// 2. 枚举检索索引中全部 fileID
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	indexIDs, err := s.AllFileIDs()
 	if err != nil {
 		return nil, fmt.Errorf("枚举检索索引失败: %w", err)
@@ -218,6 +230,9 @@ func (s *SearchIndex) ReconcileIndex(db *gorm.DB, progress func(done, total int6
 
 	// 4. 分批补齐缺失 / 清理孤儿
 	for i := 0; i < len(missing); i += pageSize {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		end := i + pageSize
 		if end > len(missing) {
 			end = len(missing)
@@ -229,6 +244,9 @@ func (s *SearchIndex) ReconcileIndex(db *gorm.DB, progress func(done, total int6
 		progress(doneSteps, totalSteps)
 	}
 	for i := 0; i < len(orphans); i += pageSize {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		end := i + pageSize
 		if end > len(orphans) {
 			end = len(orphans)
