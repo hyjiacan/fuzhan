@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import legacy from '@vitejs/plugin-legacy'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
@@ -9,12 +8,6 @@ import { resolve } from 'path'
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
   plugins: [
-    // 兼容老旧浏览器（IE 11+、旧版 Chrome/Firefox/Safari）
-    legacy({
-      targets: ['defaults', 'not IE 11'],
-      // 为现代构建生成 polyfill
-      modernPolyfills: true,
-    }),
     vue(),
     AutoImport({
       imports: ['vue'],
@@ -38,6 +31,11 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: '../server/web',
     emptyOutDir: true,
+    // 目标浏览器与 Vue 3 / Element Plus 2.4 的支持面一致。
+    // 不再产出 legacy 双份产物：有 type=module 但缺新语法的浏览器
+    // 由 index.html 内联守卫捕获（SyntaxError / 能力探测 / 15s 看门狗）后跳转 /lite。
+    target: 'es2020',
+    cssTarget: 'chrome90',
     // 多页面入口配置（scalar 已拆为独立构建，见 scalar.vite.config.js）
     rollupOptions: {
       input: {

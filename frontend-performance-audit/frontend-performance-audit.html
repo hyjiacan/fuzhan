@@ -390,6 +390,7 @@
                 <h4>w02 · legacy 插件与 modernPolyfills 增加约 200KB 冗余产物</h4>
                 <p><code>vite.config.js</code> L13–17 使用 <code>legacy({ targets:['defaults','not IE 11'], modernPolyfills:true })</code>，现代构建产物与 legacy 副本并存，且额外生成约 130KB 的现代 polyfill chunk（<code>polyfills-*.js</code>）与分开的 legacy polyfill。若目标用户均为现代浏览器，这部分为纯冗余。</p>
                 <p>建议：确认目标浏览器范围；如无需兼容老旧环境，移除 <code>@vitejs/plugin-legacy</code>；否则收敛 <code>targets</code> 并关闭 <code>modernPolyfills:true</code>，改按需 polyfill。</p>
+                <p><strong>已处理（2026-12-02）：</strong>主应用与 scalar 构建均已移除 <code>@vitejs/plugin-legacy</code>，统一 <code>build.target:'es2020'</code> / <code>cssTarget:'chrome90'</code>；<code>server/web</code> 产物由 218 文件 / 4.98MB 降至 141 文件 / 2.47MB，legacy 与 polyfill 产物为 0。老旧浏览器改由 <code>ui/index.html</code> 内联守卫兜底跳转 <code>/lite</code>。</p>
                 <span class="impact">影响：构建体积与潜在首屏多一次 polyfill 下载；收益面：维护现代浏览器的用户。</span>
               </div>
             </div>
@@ -622,7 +623,7 @@
                 <tr><th style="width:16%">编号</th><th style="width:30%">问题</th><th style="width:36%">主证据</th><th style="width:18%">层级</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">w02</th><td>legacy + modernPolyfills 冗余产物</td><td><code>vite.config.js</code> L13–17</td><td>架构</td></tr>
+                <tr><th scope="row">w02</th><td>legacy + modernPolyfills 冗余产物（已处理）</td><td><code>vite.config.js</code> L13–17</td><td>架构</td></tr>
                 <tr><th scope="row">w03</th><td>首屏非必要鉴权/健康检查请求</td><td><code>main.js</code> L33、<code>App.vue</code> L76–79</td><td>架构</td></tr>
                 <tr><th scope="row">w04</th><td>Element Plus 全量包入口</td><td><code>api/index.js</code> L2、<code>useLiteModeSuggestion.js</code> L1</td><td>架构</td></tr>
                 <tr><th scope="row">w05</th><td>AdminResourceView 大 chunk</td><td><code>AdminResourceView.vue</code> L115–122</td><td>架构</td></tr>

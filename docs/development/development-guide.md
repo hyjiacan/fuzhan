@@ -554,7 +554,7 @@ yarn test
 | 资源 | 上传完成的 `File`/`Blob` 置 `null` 并 `revokeObjectURL`；ECharts `dispose()` + resize 解绑 | 否则单会话上传多个大文件即 GB 级内存驻留 |
 | 图表 | 按脏标记 `setOption`，曲线只局部更新（`{ series: [...] }`） | 每帧对全部图表全量重建 |
 | 构建 | element-plus 用 `element-plus/es/components/<name>/index` 按需路径；图片加 `loading="lazy"` / `decoding="async"` 与宽高占位 | 手写 `from 'element-plus'` 桶导入会拖入未用模块 |
-| 兼容兜底 | 只写在 `ui/index.html` 的内联 ES5（不得依赖 Vue / 构建产物）；判定统一走 `ui/src/utils/compat.js`；跳转 `/lite` 带 `reason` | 移除 `legacy` 产物（改 `build.target: es2020`）须先经过运行时兜底观察期 |
+| 兼容兜底 | 只写在 `ui/index.html` 的内联 ES5（不得依赖 Vue / 构建产物）；判定统一走 `ui/src/utils/compat.js`；跳转 `/lite` 带 `reason` | 已按阶段 9 移除 legacy 产物，构建目标固定 `build.target: 'es2020'` / `cssTarget: 'chrome90'`；新增依赖不得要求更高语法而不评估兜底覆盖 |
 
 ---
 

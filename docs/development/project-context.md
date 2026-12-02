@@ -557,12 +557,12 @@ API Key / 索引记录 / Open API / 日志 / 资源
 
 ### 10.1 技术栈与构建
 
-- Vue 3（`^3.5.24`）+ Vue Router 4 + Element Plus（`~2.4.0`，按需自动导入）+ Vite + `@vitejs/plugin-legacy` + ECharts + axios + marked/dompurify + hash-wasm + `@scalar/api-reference`。
+- Vue 3（`^3.5.24`）+ Vue Router 4 + Element Plus（`~2.4.0`，按需自动导入）+ Vite + ECharts + axios + marked/dompurify + hash-wasm + `@scalar/api-reference`。不再使用 `@vitejs/plugin-legacy`（无 legacy 双份产物）。
 - `unplugin-auto-import`（`src/auto-imports.d.ts`）与 `unplugin-vue-components`（`src/components.d.ts`）自动生成类型文件。
 - npm scripts：`dev`（vite，端口 3000）、`build`、`build:scalar`、`build:all`、`preview`。包管理：yarn（`.yarnrc.yml`，构建脚本用 `yarn.cmd`）。
-- `vite.config.js`：`base:'/'`、`@ → src`、`outDir='../server/web'`、`emptyOutDir:true`、`manualChunks`（vue-vendor、axios-vendor）、`minify:'esbuild'`、build 时 `drop:['console','debugger']`、资源分目录（`assets/js`、`assets/icons`、`assets/[ext]`）。
+- `vite.config.js`：`base:'/'`、`@ → src`、`outDir='../server/web'`、`emptyOutDir:true`、`build.target:'es2020'`、`cssTarget:'chrome90'`、`manualChunks`（vue-vendor、axios-vendor）、`minify:'esbuild'`、build 时 `drop:['console','debugger']`、资源分目录（`assets/js`、`assets/icons`、`assets/[ext]`）。目标浏览器与 Vue 3 / Element Plus 2.4 支持面一致，老浏览器由 `index.html` 内联守卫兜底跳 `/lite`。
 - dev 代理到 `http://localhost:8888`：`/api`、`/download`、`/share`。
-- scalar 独立构建：`scalar.vite.config.js` → `server/scalar/scalar.html`（+ `scalar/assets`）。
+- scalar 独立构建：`scalar.vite.config.js` → `server/scalar/scalar.html`（+ `scalar/assets`），构建目标与主应用一致（`es2020` / `chrome90`，同样不产出 legacy）。
 
 ### 10.2 路由（`src/router/index.js`）
 
@@ -636,7 +636,7 @@ cd ui; yarn dev
 8. **前端构建产物不提交语义**：产物写入 `server/web`、`server/scalar`，属于 build 输出；改动前端后必须重新 `yarn build` 才能被后端 embed 到。
 9. **限流分层**：Captcha / Upload（仅控制面：session、finalize、url-tasks）/ Ticket / Download；分片 `/uploads/chunks` 不限流。
 10. **cli 脚本白名单**：`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名可下载。
-11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK(code, detail)`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。**原因目录（reason code）必须三处一致**：`ui/index.html` 的 `REASONS`、`ui/src/utils/compat.js` 的 `LITE_REASONS`、`server/internal/lite/lite.go` 的 `compatReasons`——`cap`(缺 API)/`nomodule`(无 ES 模块)/`ua`(服务端 UA 判定)/`runtime`(脚本报错)/`asset`(资源加载失败)/`chunk`(分块失效)/`timeout`(15s 未挂载)/`jank`(卡顿)，归入「浏览器兼容 / 资源加载 / 性能」三类分别提示，`/lite` 顶部据此渲染降级原因横幅。`localStorage.lite_auto_jump`（`yes`/`no`）保存「下次自动跳转」选择，弹框与守卫共用；`yes` 时 `fallbackToLite(reason, { direct: true })` 跳过守卫提示层直接跳转。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。
+11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK(code, detail)`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。**原因目录（reason code）必须三处一致**：`ui/index.html` 的 `REASONS`、`ui/src/utils/compat.js` 的 `LITE_REASONS`、`server/internal/lite/lite.go` 的 `compatReasons`——`cap`(缺 API)/`nomodule`(无 ES 模块)/`ua`(服务端 UA 判定)/`runtime`(脚本报错)/`asset`(资源加载失败)/`chunk`(分块失效)/`timeout`(15s 未挂载)/`jank`(卡顿)，归入「浏览器兼容 / 资源加载 / 性能」三类分别提示，`/lite` 顶部据此渲染降级原因横幅。`localStorage.lite_auto_jump`（`yes`/`no`）保存「下次自动跳转」选择，弹框与守卫共用；`yes` 时 `fallbackToLite(reason, { direct: true })` 跳过守卫提示层直接跳转。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。构建侧不再产出 legacy 副本（`build.target:'es2020'`），新增前端代码不得引入超出该目标的语法/API 而无兜底说明。
     - **卡顿检测口径**（`ui/src/composables/useLiteModeSuggestion.js`）：Long Task API 只统计单次 ≥200ms 的长任务，15s 滑动窗口内「单次 ≥2s」判高置信、「≥3 次且累计 ≥1.5s」判中置信；无 longtask 支持时退回 500ms 心跳，仅统计页面可见状态且停滞 ≥5s。提示文案必须带判定依据（次数/最长/累计）与置信度。
     - **埋点**（`ui/src/utils/telemetry.js` + `server/internal/telemetry`）：守卫与卡顿弹框在 `prompt_shown / auto_jump / switch_confirmed / dismissed / stay / retry / pref_changed` 时上报 `reason + 证据 + 偏好`；守卫走 `sendBeacon`（无则 XHR），SPA 走 `fetch(keepalive)`，失败静默。数据落 `lite_fallback_events`，管理端「行为分析」页底部展示提示数、接受率与用户否决率（误报近似）。
 12. **请求超时按路由分级**：用 `middleware.RequestTimeout(d)` 分组挂载，不设全局 `http.Server` 超时（会截断大文件下载）；热点读路径必须透传 `c.Request.Context()`，否则 504 无法中断慢查询。
