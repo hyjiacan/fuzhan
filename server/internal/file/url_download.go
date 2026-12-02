@@ -284,6 +284,10 @@ func (h *UploadSessionHandler) executeURLDownloadTask(task *models.URLDownloadTa
 		if r := recover(); r != nil {
 			utils.Error("URL上传任务执行发生内部错误",
 				utils.String("taskId", task.ID), utils.Any("recover", r))
+			// 进程关闭时不写库，任务保持 downloading，下次启动重新入队
+			if h.dispatcher != nil && h.dispatcher.IsStopping() {
+				return
+			}
 			if _, err := h.urlTaskRepo.UpdateStatusFrom(task.ID,
 				[]models.URLDownloadStatus{models.URLDownloadStatusDownloading},
 				models.URLDownloadStatusFailed, "执行过程发生内部错误"); err != nil {
@@ -424,8 +428,17 @@ func (h *UploadSessionHandler) downloadFromURL(parentCtx context.Context, taskID
 		}
 		return false
 	}
-	// markCancelled 把任务收敛为已取消（仅当仍处于 downloading），并清理临时文件
+	// isShuttingDown 判断取消是否由调度器关闭引起：此时任务保持 downloading 且保留临时文件，
+	// 下次启动由 RequeueInterrupted 重新入队续传，不写库、不清理半截文件。
+	isShuttingDown := func() bool {
+		return h.dispatcher != nil && h.dispatcher.IsStopping()
+	}
+	// markCancelled 把任务收敛为已取消（仅当仍处于 downloading），并清理临时文件。
+	// 调度器关闭引起的取消不在此处理：保留 downloading 与半截文件，供下次启动续传。
 	markCancelled := func() {
+		if isShuttingDown() {
+			return
+		}
 		os.Remove(uploadingPath)
 		_, _ = h.urlTaskRepo.UpdateStatusFrom(taskID,
 			[]models.URLDownloadStatus{models.URLDownloadStatusDownloading},
@@ -437,6 +450,13 @@ func (h *UploadSessionHandler) downloadFromURL(parentCtx context.Context, taskID
 	var taskSucceeded bool
 	var taskErrMsg string
 	defer func() {
+		// 进程关闭：保留 downloading 状态与半截文件，交给下次启动重新入队续传
+		if isShuttingDown() {
+			if outFile != nil {
+				outFile.Close()
+			}
+			return
+		}
 		if !urlTaskUpdated {
 			// 仅当任务仍在 downloading 时才置失败，避免覆盖用户取消
 			if _, err := h.urlTaskRepo.UpdateStatusFrom(taskID,
@@ -453,6 +473,10 @@ func (h *UploadSessionHandler) downloadFromURL(parentCtx context.Context, taskID
 			utils.Error("URL下载panic", utils.Any("recover", r))
 			if outFile != nil {
 				outFile.Close()
+			}
+			// 进程关闭时的取消不写库、不清理半截文件，留待下次启动续传
+			if isShuttingDown() {
+				return
 			}
 			os.Remove(uploadingPath)
 			_, _ = h.urlTaskRepo.UpdateStatusFrom(taskID,

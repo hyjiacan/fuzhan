@@ -107,6 +107,9 @@ type runCtx struct {
 	// 注入后供 WebDAV/FTP 虚拟文件系统访问远端对象存储。
 	publicStorages map[string]storage.Storage
 
+	// urlDispatcher URL 上传（下载）任务调度器，关闭进程时需停止并取消在途任务
+	urlDispatcher *file.URLDownloadDispatcher
+
 	// earlyHTTP 初始化阶段提前占用的 HTTP 端口（初始化期间返回 503）。
 	// 主循环首轮把正式路由挂上去并接管其生命周期；后续热重启轮次为 nil。
 	earlyHTTP *earlyHTTPServer

@@ -28,6 +28,10 @@ type URLDownloadDispatcher struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 
+	// stopping 标记调度器正在关闭：在途任务被取消时据此保留 downloading 状态，
+	// 交给下次启动的 RequeueInterrupted 重新入队续传，而不是当成用户取消。
+	stopping atomic.Bool
+
 	// timer 退避到期的按需唤醒定时器，仅在 run 协程内读写。
 	timer *time.Timer
 
@@ -35,6 +39,9 @@ type URLDownloadDispatcher struct {
 	cancelMu sync.Mutex
 	cancels  map[string]context.CancelFunc
 }
+
+// dispatcherStopTimeout 关闭时等待在途任务收敛的上限，超时后放弃等待（任务保留 downloading 待重排队）。
+const dispatcherStopTimeout = 10 * time.Second
 
 // minWakeDelay 按需唤醒的最小延迟，避免到期时刻恰在当前时刻时造成忙转。
 const minWakeDelay = 100 * time.Millisecond
@@ -91,8 +98,47 @@ func (d *URLDownloadDispatcher) Notify() {
 }
 
 // Stop 停止调度器（幂等，可安全重复调用）。
+// 除停止调度循环外，还会中断所有在途任务并等待其收敛：
+// 关闭导致的取消不改变任务状态（保持 downloading），下次启动由 RequeueInterrupted 重新入队续传。
 func (d *URLDownloadDispatcher) Stop() {
-	d.stopOnce.Do(func() { close(d.stop) })
+	d.stopOnce.Do(func() {
+		d.stopping.Store(true)
+		close(d.stop)
+
+		d.cancelMu.Lock()
+		for id, cancel := range d.cancels {
+			utils.Info("停止在途URL上传任务", utils.String("task_id", id))
+			cancel()
+		}
+		d.cancelMu.Unlock()
+
+		if !d.waitInFlight(dispatcherStopTimeout) {
+			utils.Warn("等待URL上传任务退出超时，放弃等待，任务将在下次启动重新入队",
+				utils.Int("in_flight", int(atomic.LoadInt32(&d.inFlight))),
+				utils.Int("timeout_seconds", int(dispatcherStopTimeout/time.Second)))
+		}
+	})
+}
+
+// IsStopping 返回调度器是否正在关闭。
+func (d *URLDownloadDispatcher) IsStopping() bool {
+	return d.stopping.Load()
+}
+
+// waitInFlight 等待在途任务全部退出，最多等待 timeout。
+func (d *URLDownloadDispatcher) waitInFlight(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if atomic.LoadInt32(&d.inFlight) <= 0 {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		<-ticker.C
+	}
 }
 
 // RegisterCancel 登记某个执行中任务的取消函数，供外部取消/删除时中断下载。
@@ -139,6 +185,9 @@ func (d *URLDownloadDispatcher) run() {
 // dispatch 在并行上限内尽可能多地领取任务并异步执行。
 // 仅由 run 协程调用，故对 inFlight 的读改写不存在并发竞争。
 func (d *URLDownloadDispatcher) dispatch() {
+	if d.stopping.Load() {
+		return
+	}
 	limit := int32(d.currentLimit())
 	claimFailed := false
 	for atomic.LoadInt32(&d.inFlight) < limit {

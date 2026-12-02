@@ -548,6 +548,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		ldapService:              ldapService,
 		publicStorages:           publicStorages,
 		earlyHTTP:                earlyHTTP,
+		urlDispatcher:            urlDispatcher,
 	}
 
 	// ===== 启动阶段4: 路由设置 =====

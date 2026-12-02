@@ -274,6 +274,11 @@ func (rt *runCtx) run() {
 					utils.Warn("关闭文件名检索索引失败", utils.Err(cerr))
 				}
 			}
+			// 停止 URL 上传调度器，取消在途下载（任务保留 downloading，下次启动续传）。
+			// 需先于各记录器停止，使在途任务的收尾日志/记录仍能入队排空。
+			if rt.urlDispatcher != nil {
+				rt.urlDispatcher.Stop()
+			}
 			// 停止有界记录器，排空并写完全部排队操作记录
 			services.StopRecordWriter()
 			// 停止 DDoS 高频检测器（先于写入器，避免排空期间仍有新告警入队）

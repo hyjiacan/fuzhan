@@ -97,7 +97,7 @@ lightshare/
 | resource-monitor | `resourceCollector.Run` | 资源采样 |
 | storage-alert | `storageAlertService.Run` | 非 nil 才启动 |
 
-- 收到 SIGINT/SIGTERM：取消 worker → 等待（上限 30s，超时打印 goroutine 堆栈）→ 停 Watcher → 关检索索引 writer → 依次排空 `StopRecordWriter` / `StopDDoSDetector` / `StopWriter` / `StopDownloadCountRecorder` / `webhook.Stop()`。第二次信号直接 `os.Exit(1)`。
+- 收到 SIGINT/SIGTERM：取消 worker（`cancel()` 同时取消索引服务生命周期上下文，中断在途全量扫描/哈希计算）→ 等待（上限 30s，超时打印 goroutine 堆栈）→ 停 Watcher → 关检索索引 writer → 停 URL 上传调度器（取消在途下载，任务保留 `downloading` 待下次启动续传）→ 依次排空 `StopRecordWriter` / `StopDDoSDetector` / `StopWriter` / `StopApiKeyAuditWriter` / `StopDownloadCountRecorder` / `webhook.Stop()`。各写入器排空均有 10s 超时兜底（`utils.WaitGroupTimeout`），超时告警后放弃等待。第二次信号直接 `os.Exit(1)`。
 - Webhook 端点 worker 不在 `WorkerManager` 中：`webhook.Init` + `Start` 后常驻，每个端点一个 goroutine + 有界队列（默认 256）；配置保存钩子调用 `webhook.Sync` 增删端点 worker。`webhook.Stop()` 停止接收新事件，等待各端点队列排空（上限 10s），超时把剩余事件落盘到 `work_dir/webhook/spill/<url 哈希>.jsonl` 后关闭文件；队列满时同样落盘，由该端点 worker 在空闲/启动时按顺序回灌（认领文件后再投递，避免重复）。
 - 收到配置变更：停全部 worker → `hotSwapDB()`（driver/DSN 变更才切换并 AutoMigrate 子集）→ `continue` 重建路由与 worker。
 
@@ -499,6 +499,8 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runApiKeyCallRetentionWorker` | 启动立即清理一次，之后每日删除 `created_at` 早于 90 天的 API Key 调用审计明细 | `30 4 * * *` |
 | `runFTPWorker` | 启动 FTP，ctx 取消时 Stop | — |
 
+- 后台长任务（全量扫描、哈希计算）与检索索引对齐均绑定进程生命周期：`server.go` 的 `run()` 启动时调用 `indexService.SetLifecycleContext(ctx)`，`cancel()` 时在途任务随之中断（扫描 5s/2s 轮询改为 `select` 监听 ctx，哈希 `TriggerHash` 忽略调用方 ctx、统一用生命周期 ctx）。被取消时不写库、不置任务失败，交给下次启动重扫。
+
 ---
 
 ## 9. 关键业务链路
@@ -531,6 +533,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 ### 9.4 URL 下载
 
 - 提交 `POST /uploads/url-tasks` 入队；调度器 `NewURLDownloadDispatcher` 按 `max_concurrent` 并发、`max_retries` 重试；SSRF 防护（默认拒绝内网/回环/保留地址）。
+- 调度器在进程关闭时由 `runCtx.urlDispatcher.Stop()` 停止：取消全部在途任务的 context 并等待收敛（上限 10s）；关闭导致的取消不把任务置为 `cancelled`/`failed`，保持 `downloading` 与半截文件，下次启动由 `RequeueInterrupted` 重新入队续传。
 - 进度：`GET /uploads/url-tasks/stream`（SSE）或 `GET /uploads/url-tasks/:id`。
 
 ### 9.5 登录与身份路由
