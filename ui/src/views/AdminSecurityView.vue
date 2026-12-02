@@ -116,11 +116,27 @@
       </div>
     </div>
 
+    <div class="table-hint">
+      列表按合并行分页：一行代表同一时间窗口内的相同事件；上方「事件总数」按实际发生次数统计（含重复次数）。
+    </div>
+
     <div ref="wrapRef" class="table-wrap table-panel" v-loading="loading">
       <el-table :data="eventList" size="small" :border="false" stripe :max-height="tableHeight"
         @row-click="openDetail">
-        <el-table-column label="时间" width="180">
-          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        <el-table-column label="时间" width="190">
+          <template #default="{ row }">
+            <span :title="row.repeat_count > 1 ? '末次事件：' + formatTime(row.last_seen_at) : ''">
+              {{ formatTime(row.created_at) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="次数" width="80">
+          <template #default="{ row }">
+            <el-tag v-if="row.repeat_count > 1" size="small" type="warning" effect="plain">
+              ×{{ row.repeat_count }}
+            </el-tag>
+            <span v-else>1</span>
+          </template>
         </el-table-column>
         <el-table-column label="严重级别" width="90">
           <template #default="{ row }">
@@ -572,6 +588,12 @@ onMounted(() => {
       display: flex;
       gap: 8px;
     }
+  }
+
+  .table-hint {
+    margin-bottom: 8px;
+    font-size: @font-size-xs;
+    color: @text-color-secondary;
   }
 
   .table-wrap {

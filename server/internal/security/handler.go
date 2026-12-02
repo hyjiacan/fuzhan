@@ -171,7 +171,11 @@ func (h *Handler) Stats(c *gin.Context) {
 // trendByDay 近7日按天聚合各严重级别事件数（在 Go 侧用标准库截断到 UTC 当天零点，跨数据库兼容）
 func (h *Handler) trendByDay(from, to time.Time) []trendPoint {
 	points := make(map[string]*trendPoint)
-	add := func(d string, sev string) {
+	// 一行代表窗口内的多次相同事件，按 repeat_count 加权，合并前后口径一致
+	add := func(d string, sev string, n int64) {
+		if n <= 0 {
+			n = 1
+		}
 		p, ok := points[d]
 		if !ok {
 			p = &trendPoint{Date: d}
@@ -179,18 +183,18 @@ func (h *Handler) trendByDay(from, to time.Time) []trendPoint {
 		}
 		switch sev {
 		case models.SeverityHigh:
-			p.High++
+			p.High += n
 		case models.SeverityMedium:
-			p.Medium++
+			p.Medium += n
 		default:
-			p.Low++
+			p.Low += n
 		}
 	}
 
 	evs, err := h.repo.EventsInRange(from, to, nil)
 	if err == nil {
 		for i := range evs {
-			add(evs[i].CreatedAt.UTC().Format("2006-01-02"), evs[i].Severity)
+			add(evs[i].CreatedAt.UTC().Format("2006-01-02"), evs[i].Severity, evs[i].RepeatCount)
 		}
 	}
 
@@ -234,7 +238,12 @@ func (h *Handler) topCounts(column string, limit int, from, to time.Time, severi
 		if key == "" {
 			key = "未知"
 		}
-		agg[key]++
+		// 按 repeat_count 加权：一行可能代表窗口内的多次相同事件
+		n := list[i].RepeatCount
+		if n <= 0 {
+			n = 1
+		}
+		agg[key] += n
 	}
 	for label, n := range agg {
 		counts = append(counts, columnCount{Label: label, N: n})

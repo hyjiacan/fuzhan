@@ -32,6 +32,8 @@ const (
 	indexMetaTokenIndexesV6 = "v6"
 	// v7：file_records_public 新增 web 渠道下载计数列 download_count_web 及其热门索引
 	indexMetaTokenIndexesV7 = "v7"
+	// v8：api_key_call_logs / security_events 新增重复合并键唯一索引 dedup_key
+	indexMetaTokenIndexesV8 = "v8"
 )
 
 // FileStatus 文件状态

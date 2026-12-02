@@ -21,6 +21,14 @@ type SecurityEventFilter struct {
 	To         time.Time // 结束时间（不含）
 }
 
+// SecurityEventMerged 合并行的最新状态（绝对值覆盖，避免 SQL 内表达式跨方言差异）
+type SecurityEventMerged struct {
+	ID          uint
+	RepeatCount int64
+	LastSeenAt  time.Time
+	RequestID   string
+}
+
 // SecurityEventStore 安全事件存储接口
 type SecurityEventStore interface {
 	Create(ev *models.SecurityEvent) error
@@ -34,6 +42,12 @@ type SecurityEventStore interface {
 	CountBySeverity() (total, high, medium, low int64, err error)
 	// EventsInRange 取时间范围内的事件（用于日趋势/序列分析与 TOP 聚合）
 	EventsInRange(from, to time.Time, severities []string) ([]models.SecurityEvent, error)
+	// UpdateMerged 覆盖式更新合并行的次数/末次时间（同窗口内的相同事件累加到同一行）
+	UpdateMerged(updates []SecurityEventMerged) error
+	// AccumulateByDedupKey 按合并键累加重复次数（插入撞上唯一约束时的回退路径）
+	AccumulateByDedupKey(key string, addCount int64, lastSeen time.Time, requestID string) error
+	// LookupMerged 按合并键批量读取已存在的行（回退累加后接管为合并更新）
+	LookupMerged(keys []string) ([]models.SecurityEvent, error)
 }
 
 // securityEventScope 查询基座（列出/统计共用）
@@ -93,6 +107,7 @@ func (r *SecurityEventRepository) Create(ev *models.SecurityEvent) error {
 	if ev.CreatedAt.IsZero() {
 		ev.CreatedAt = time.Now().UTC()
 	}
+	ev.NormalizeMerge()
 	return r.db.Create(ev).Error
 }
 
@@ -106,8 +121,64 @@ func (r *SecurityEventRepository) CreateBatch(evs []*models.SecurityEvent) error
 		if evs[i].CreatedAt.IsZero() {
 			evs[i].CreatedAt = now
 		}
+		evs[i].NormalizeMerge()
 	}
 	return r.db.CreateInBatches(evs, 200).Error
+}
+
+// UpdateMerged 覆盖式更新合并行：同一窗口内重复出现的相同事件累加到同一行，
+// 避免攻击/扫描爆发时把安全事件表写爆。新事件到来时重新置为未读。
+func (r *SecurityEventRepository) UpdateMerged(updates []SecurityEventMerged) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		for _, u := range updates {
+			if u.ID == 0 {
+				continue
+			}
+			if err := tx.Model(&models.SecurityEvent{}).Where("id = ?", u.ID).
+				Updates(map[string]interface{}{
+					"repeat_count": u.RepeatCount,
+					"last_seen_at": u.LastSeenAt,
+					"request_id":   u.RequestID,
+					"read":         false,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// AccumulateByDedupKey 按合并键累加重复次数（插入撞唯一约束时的回退路径）
+func (r *SecurityEventRepository) AccumulateByDedupKey(key string, addCount int64, lastSeen time.Time, requestID string) error {
+	if key == "" {
+		return nil
+	}
+	if addCount <= 0 {
+		addCount = 1
+	}
+	return r.db.Model(&models.SecurityEvent{}).Where("dedup_key = ?", key).
+		Updates(map[string]interface{}{
+			"repeat_count": gorm.Expr("repeat_count + ?", addCount),
+			"last_seen_at": lastSeen,
+			"request_id":   requestID,
+			"read":         false,
+		}).Error
+}
+
+// LookupMerged 按合并键批量读取已存在的合并行（只取合并状态所需列）
+func (r *SecurityEventRepository) LookupMerged(keys []string) ([]models.SecurityEvent, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	list := make([]models.SecurityEvent, 0, len(keys))
+	err := r.db.Model(&models.SecurityEvent{}).
+		Select("id", "dedup_key", "repeat_count", "last_seen_at", "request_id", "created_at").
+		Where("dedup_key IN ?", keys).
+		Find(&list).Error
+	return list, err
 }
 
 // List 分页查询安全事件
@@ -134,23 +205,24 @@ func (r *SecurityEventRepository) List(filter SecurityEventFilter, page, pageSiz
 	return list, total, err
 }
 
-// UnreadSummary 统计未读事件总数与高危未读数，并返回最近未读事件
+// UnreadSummary 统计未读事件总数与高危未读数，并返回最近未读事件。
+// 计数按 repeat_count 加权（一行可能代表窗口内的多次相同事件）。
 func (r *SecurityEventRepository) UnreadSummary(limit int) (total, high int64, recent []models.SecurityEvent, err error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	base := r.db.Model(&models.SecurityEvent{}).Where(map[string]interface{}{"read": false})
-	if err = base.Count(&total).Error; err != nil {
+	// read 是 MySQL 保留字，必须交由 ORM 加引号
+	unread := func() *gorm.DB {
+		return r.db.Model(&models.SecurityEvent{}).Where(map[string]interface{}{"read": false})
+	}
+	if err = unread().Select("COALESCE(SUM(repeat_count), 0)").Scan(&total).Error; err != nil {
 		return
 	}
-	if err = base.Where("severity = ?", models.SeverityHigh).Count(&high).Error; err != nil {
+	if err = unread().Where("severity = ?", models.SeverityHigh).
+		Select("COALESCE(SUM(repeat_count), 0)").Scan(&high).Error; err != nil {
 		return
 	}
-	err = r.db.Model(&models.SecurityEvent{}).
-		Where(map[string]interface{}{"read": false}).
-		Order("created_at DESC, id DESC").
-		Limit(limit).
-		Find(&recent).Error
+	err = unread().Order("created_at DESC, id DESC").Limit(limit).Find(&recent).Error
 	return
 }
 
@@ -173,9 +245,10 @@ func (r *SecurityEventRepository) MarkAllRead() (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// CountBySeverity 各严重级别事件总数
+// CountBySeverity 各严重级别事件总数（按 repeat_count 加权，合并前后口径一致）
 func (r *SecurityEventRepository) CountBySeverity() (total, high, medium, low int64, err error) {
-	if err = r.db.Model(&models.SecurityEvent{}).Count(&total).Error; err != nil {
+	if err = r.db.Model(&models.SecurityEvent{}).
+		Select("COALESCE(SUM(repeat_count), 0)").Scan(&total).Error; err != nil {
 		return
 	}
 	rows := []struct {
@@ -183,7 +256,7 @@ func (r *SecurityEventRepository) CountBySeverity() (total, high, medium, low in
 		N        int64
 	}{}
 	if err = r.db.Model(&models.SecurityEvent{}).
-		Select("severity, COUNT(*) as n").
+		Select("severity, COALESCE(SUM(repeat_count), 0) as n").
 		Group("severity").
 		Find(&rows).Error; err != nil {
 		return

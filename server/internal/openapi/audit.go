@@ -35,6 +35,9 @@ const (
 	ApiKeyCallRetentionDays = 90
 	// auditDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
 	auditDrainTimeout = 10 * time.Second
+	// auditDedupCacheMax 窗口合并缓存的条目上限：超出后按比例淘汰一部分条目（不是整体清空），
+	// 由 dedup_key 唯一索引兜底避免重复行，内存不会无界增长
+	auditDedupCacheMax = 4096
 )
 
 // 审计中间件与鉴权闸门之间传递「本次请求使用了哪个 API Key」的上下文键。
@@ -50,6 +53,9 @@ const (
 //
 // 审计是"每请求一条"的高频写入，绝不阻塞请求线程：固定 worker 消费有界缓冲，
 // 缓冲写满时降级追加到应急 JSONL 文件，由下次启动回灌，做到不丢流水。
+//
+// 落库前按 models.LogDedupWindow 做重复合并：同一窗口内签名一致的调用累加到同一行
+// （repeat_count 计次），高频轮询场景下写入量从「每请求一条」降为「每窗口一行 + 每秒一次更新」。
 type ApiKeyAuditWriter struct {
 	repo  repositories.ApiKeyCallStore
 	ch    chan *models.ApiKeyCallLog
@@ -57,6 +63,10 @@ type ApiKeyAuditWriter struct {
 	wg    sync.WaitGroup
 	once  sync.Once
 	spill *utils.SpillWriter
+	// cache 窗口合并缓存：合并键 -> 已落库行状态
+	cache *utils.LogDedupCache
+	// writeMu 串行化「缓存判读 + 落库」，避免多 worker 并发累加同一行时互相覆盖计数
+	writeMu sync.Mutex
 }
 
 // NewApiKeyAuditWriter 创建审计写入器
@@ -72,6 +82,7 @@ func NewApiKeyAuditWriter(repo repositories.ApiKeyCallStore, workers, buffer int
 		ch:    make(chan *models.ApiKeyCallLog, buffer),
 		done:  make(chan struct{}),
 		spill: utils.NewSpillWriter(filepath.Join(appconfig.WorkDir, "logs", "api-key-calls-spilled.jsonl")),
+		cache: utils.NewLogDedupCache(auditDedupCacheMax),
 	}
 	for i := 0; i < workers; i++ {
 		w.wg.Add(1)
@@ -115,22 +126,164 @@ func (w *ApiKeyAuditWriter) worker() {
 	}
 }
 
+// writeBatch 落库一批审计：先按合并键聚合，再分流「新行插入」与「已有行累加更新」。
 func (w *ApiKeyAuditWriter) writeBatch(logs []*models.ApiKeyCallLog) error {
+	// 1) 过滤空记录并补齐合并字段（应急回灌的历史记录同样会重算合并键）
 	n := 0
 	for _, rec := range logs {
-		if rec != nil {
-			logs[n] = rec
-			n++
+		if rec == nil {
+			continue
 		}
+		rec.NormalizeMerge()
+		logs[n] = rec
+		n++
 	}
 	if n == 0 {
 		return nil
 	}
-	if err := w.repo.CreateBatch(logs[:n]); err != nil {
-		utils.Error("API Key 调用审计批量写入失败", utils.Int("count", n), utils.Err(err))
-		return err
+
+	// 2) 同批内先聚合：一批里成片的相同调用只产生一次写库
+	groups := make([]*models.ApiKeyCallLog, 0, n)
+	byKey := make(map[string]*models.ApiKeyCallLog, n)
+	for _, rec := range logs[:n] {
+		if g, ok := byKey[rec.DedupKey]; ok {
+			mergeApiKeyCall(g, rec)
+			continue
+		}
+		byKey[rec.DedupKey] = rec
+		groups = append(groups, rec)
+	}
+
+	// 3) 缓存判读与合并更新必须原子成对：缓存里存的是「绝对值」计数，两个 worker 并发执行
+	//    「读缓存 → 加增量 → 覆盖写库」会互相把计数改小，所以这两步留在写锁内；
+	//    新行插入不依赖其他条目的缓存绝对值，放到锁外执行，避免 DB 抖动时持锁做 IO
+	//    拖慢另一个 worker（进而灌满缓冲区触发应急落盘）。
+	w.writeMu.Lock()
+
+	inserts := make([]*models.ApiKeyCallLog, 0, len(groups))
+	sums := make(map[string]int64, len(groups))
+	updates := make([]repositories.ApiKeyCallMerged, 0, len(groups))
+	for _, g := range groups {
+		count, sumMs := g.RepeatCount, g.DurationMs
+		if count <= 0 {
+			count = 1
+			g.RepeatCount = 1
+		}
+		// 落库值为平均耗时：行代表 count 次调用，明细里展示的平均耗时才不会失真
+		g.DurationMs = averageDuration(sumMs, count)
+		if e, ok := w.cache.Get(g.DedupKey); ok {
+			e.Repeat += count
+			e.SumMs += sumMs
+			e.LastSeen = g.LastSeenAt
+			e.RequestID = g.RequestID
+			w.cache.Put(g.DedupKey, e)
+			updates = append(updates, repositories.ApiKeyCallMerged{
+				ID:          e.RowID,
+				RepeatCount: e.Repeat,
+				DurationMs:  averageDuration(e.SumMs, e.Repeat),
+				LastSeenAt:  e.LastSeen,
+				RequestID:   e.RequestID,
+			})
+			continue
+		}
+		inserts = append(inserts, g)
+		sums[g.DedupKey] = sumMs
+	}
+
+	var firstErr error
+	if len(updates) > 0 {
+		if err := w.repo.UpdateMerged(updates); err != nil {
+			firstErr = err
+			utils.Error("API Key 调用审计合并更新失败", utils.Int("count", len(updates)), utils.Err(err))
+		}
+	}
+	// 更新与缓存判读已成对提交，立刻释放写锁：后面的插入不再需要持锁
+	w.writeMu.Unlock()
+
+	if len(inserts) > 0 {
+		if err := w.repo.CreateBatch(inserts); err != nil {
+			// 插入撞唯一约束时走回退累加；只有回退路径也没能落库，本批才算失败
+			if aerr := w.adoptMerged(inserts, err); aerr != nil && firstErr == nil {
+				firstErr = aerr
+			}
+		} else {
+			for _, g := range inserts {
+				w.cache.Put(g.DedupKey, utils.LogDedupEntry{
+					RowID:     g.ID,
+					Repeat:    g.RepeatCount,
+					SumMs:     sums[g.DedupKey],
+					LastSeen:  g.LastSeenAt,
+					RequestID: g.RequestID,
+				})
+			}
+		}
+	}
+	return firstErr
+}
+
+// adoptMerged 插入失败时的回退路径：多数是同窗口行已存在（进程重启或缓存淘汰后
+// 合并键撞唯一约束），改为按键累加并回查主键，让后续刷新走更新而不是反复冲突。
+//
+// 返回 nil 表示这批记录在回退路径上已全部落库（插入冲突本身不算失败）；
+// 只有「回退累加也没能落库」的记录才计入错误，避免调用方（应急文件回灌）
+// 把已落库的数据当成失败重复回灌、把 repeat_count 重复累加。
+func (w *ApiKeyAuditWriter) adoptMerged(inserts []*models.ApiKeyCallLog, cause error) error {
+	utils.Warn("API Key 调用审计批量写入失败，回退为按合并键累加",
+		utils.Int("count", len(inserts)), utils.Err(cause))
+	keys := make([]string, 0, len(inserts))
+	failed := 0
+	for _, g := range inserts {
+		if err := w.repo.AccumulateByDedupKey(g.DedupKey, g.RepeatCount, g.LastSeenAt, g.RequestID); err != nil {
+			utils.Error("API Key 调用审计按合并键累加失败", utils.Err(err))
+			failed++
+			continue
+		}
+		keys = append(keys, g.DedupKey)
+	}
+	if len(keys) > 0 {
+		rows, err := w.repo.LookupMerged(keys)
+		if err != nil {
+			// 回查只影响缓存回填，记录本身已落库，因此不视为失败
+			utils.Warn("API Key 调用审计合并行回查失败", utils.Err(err))
+		} else {
+			for i := range rows {
+				row := rows[i]
+				w.cache.Put(row.DedupKey, utils.LogDedupEntry{
+					RowID:     row.ID,
+					Repeat:    row.RepeatCount,
+					SumMs:     row.DurationMs * row.RepeatCount,
+					LastSeen:  row.LastSeenAt,
+					RequestID: row.RequestID,
+				})
+			}
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("API Key 调用审计回退累加仍有 %d 条未落库", failed)
 	}
 	return nil
+}
+
+// mergeApiKeyCall 把 src 调用合并进 dst：累加次数与耗时总和，末次时间取更晚的一方。
+func mergeApiKeyCall(dst, src *models.ApiKeyCallLog) {
+	if src.RepeatCount <= 0 {
+		src.RepeatCount = 1
+	}
+	dst.RepeatCount += src.RepeatCount
+	// 分组期间 DurationMs 表示该组所有调用的耗时总和（落库前才换算成平均值）
+	dst.DurationMs += src.DurationMs * src.RepeatCount
+	if src.LastSeenAt.After(dst.LastSeenAt) {
+		dst.LastSeenAt = src.LastSeenAt
+		dst.RequestID = src.RequestID
+	}
+}
+
+// averageDuration 计算合并后的平均耗时（count <= 0 时按 1 处理）
+func averageDuration(sumMs, count int64) int64 {
+	if count <= 0 {
+		return sumMs
+	}
+	return sumMs / count
 }
 
 // Submit 提交一条审计记录；队列满时降级落盘，保证不阻塞请求

@@ -71,7 +71,7 @@
 
       <div class="audit-summary">
         <div class="audit-stat">
-          <span class="audit-stat-label">调用总量</span>
+          <span class="audit-stat-label">调用次数</span>
           <span class="audit-stat-value">{{ callAgg.summary.total }}</span>
         </div>
         <div class="audit-stat">
@@ -120,7 +120,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="total" label="调用量" width="110" />
+          <el-table-column prop="total" label="调用次数" width="110" />
           <el-table-column label="拒绝" width="110">
             <template #default="{ row }">
               <span :class="{ 'audit-stat-danger': row.denied > 0 }">{{ row.denied }}</span>
@@ -157,9 +157,25 @@
         <el-button size="small" @click="resetCallLogFilters">重置</el-button>
       </div>
 
+      <div class="audit-list-hint">
+        列表按合并行分页：一行代表同一时间窗口内的相同调用；上方「调用次数」按实际发生次数统计。
+      </div>
+
       <el-table :data="callLogs" v-loading="callLogLoading" size="small" style="width: 100%;">
-        <el-table-column prop="created_at" label="时间" width="170">
-          <template #default="{ row }">{{ row.created_at ? TimeUtils.formatDateTime(row.created_at) : '-' }}</template>
+        <el-table-column prop="created_at" label="时间" width="180">
+          <template #default="{ row }">
+            <span :title="row.repeat_count > 1 ? '末次调用：' + TimeUtils.formatDateTime(row.last_seen_at) : ''">
+              {{ row.created_at ? TimeUtils.formatDateTime(row.created_at) : '-' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="次数" width="80">
+          <template #default="{ row }">
+            <el-tag v-if="row.repeat_count > 1" size="small" type="warning" effect="plain">
+              ×{{ row.repeat_count }}
+            </el-tag>
+            <span v-else>1</span>
+          </template>
         </el-table-column>
         <el-table-column label="Key" min-width="180">
           <template #default="{ row }">
@@ -1218,6 +1234,12 @@ onMounted(() => {
     flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 12px;
+  }
+
+  .audit-list-hint {
+    margin-bottom: 8px;
+    font-size: @font-size-xs;
+    color: @text-color-secondary;
   }
 
   .audit-key-cell {

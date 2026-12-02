@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -40,6 +41,9 @@ const (
 // SecurityEvent 安全事件记录
 // 记录所有被识别为攻击/越权/异常的请求，支撑管理员或运维人员安全分析。
 // 字段按 OWASP 日志指南设计，保证足够细、可关联、可追责。
+//
+// 攻击/扫描场景下同质事件会成片爆发：同一合并窗口（models.LogDedupWindow）内
+// 签名一致的事件合并为一行，repeat_count 记录真实发生次数。
 type SecurityEvent struct {
 	ID         uint      `gorm:"primaryKey" json:"id"`
 	EventType  string    `gorm:"size:64;not null" json:"event_type"`             // 事件类型，见 Event* 常量
@@ -54,10 +58,17 @@ type SecurityEvent struct {
 	StatusCode int       `gorm:"default:0" json:"status_code"`                   // HTTP 状态码
 	Result     string    `gorm:"size:16;not null;default:failure" json:"result"` // success/failure
 	Reason     string    `gorm:"size:512" json:"reason"`                         // 事件详情/错误描述
-	RequestID  string    `gorm:"size:64;index" json:"request_id"`                // 关联同一波攻击的请求 ID
+	RequestID  string    `gorm:"size:64;index" json:"request_id"`                // 关联同一波攻击的请求 ID（合并后为末次）
 	Guard      string    `gorm:"size:64" json:"guard"`                           // 命中的防护机制
 	Read       bool      `gorm:"not null;default:false;index" json:"read"`       // 管理员是否已读（评估提醒未读）
-	CreatedAt  time.Time `gorm:"index" json:"created_at"`                        // 事件产生时间（UTC）
+	// DedupKey 合并键（签名 + 窗口序号的 SHA-1，40 位十六进制），唯一索引。
+	// 历史存量行为 NULL（列可空），不参与合并。
+	DedupKey string `gorm:"size:64" json:"-"`
+	// RepeatCount 本行代表的实际发生次数（>=1）
+	RepeatCount int64 `gorm:"not null;default:1" json:"repeat_count"`
+	// LastSeenAt 本行代表的最后一次发生时间（>= created_at）
+	LastSeenAt time.Time `json:"last_seen_at"`
+	CreatedAt  time.Time `gorm:"index" json:"created_at"` // 事件首见时间（UTC）
 }
 
 // TableName 指定表名
@@ -65,13 +76,43 @@ func (SecurityEvent) TableName() string {
 	return "security_events"
 }
 
+// NormalizeMerge 补齐合并相关字段（写库前调用，幂等）。
+// 无论记录来自实时提交还是应急文件回灌，都会在落库前重算合并键。
+func (e *SecurityEvent) NormalizeMerge() {
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now().UTC()
+	}
+	if e.RepeatCount <= 0 {
+		e.RepeatCount = 1
+	}
+	if e.LastSeenAt.IsZero() {
+		e.LastSeenAt = e.CreatedAt
+	}
+	e.DedupKey = logDedupKey([]string{
+		e.EventType,
+		e.Severity,
+		e.ClientIP,
+		e.Identity,
+		e.Operation,
+		e.Target,
+		e.HTTPMethod,
+		e.Path,
+		strconv.Itoa(e.StatusCode),
+		e.Result,
+		e.Reason,
+		e.Guard,
+	}, e.CreatedAt)
+}
+
 // EnsureSecurityEventIndexes 创建安全事件表索引（命名格式：idx__{table}__{col1}_{col2}_...）
 // 幂等：仅在索引缺失时创建，交由 GORM Migrator 判定并跨库引用标识符。
 // 通过 appmeta 版本门控：索引定义未变化时整体跳过；修改索引定义时必须递增版本号。
 func EnsureSecurityEventIndexes(db *gorm.DB) {
-	appmeta.RunOnce(db, indexMetaKeySecurityEvents, indexMetaTokenIndexesV2, func() error {
+	appmeta.RunOnce(db, indexMetaKeySecurityEvents, indexMetaTokenIndexesV8, func() error {
 		// 未读高危事件查询：WHERE read=false AND severity=... ORDER BY created_at DESC
 		createIndexIfMissing(db, &SecurityEvent{}, "idx__security_events__read_severity_created", false, "read", "severity", "created_at")
+		// 重复合并：同一窗口内的相同事件按合并键落成一行（唯一约束保证不会重复插入）
+		createIndexIfMissing(db, &SecurityEvent{}, "idx__security_events__dedup_key", true, "dedup_key")
 		return nil
 	})
 }

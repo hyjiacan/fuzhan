@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/message"
 	"fuzhan/internal/models"
+	"fuzhan/internal/repositories"
 	"fuzhan/internal/utils"
 	"fuzhan/internal/webhook"
 )
@@ -26,12 +28,18 @@ const (
 	writerFlushInterval = time.Second
 	// writerDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
 	writerDrainTimeout = 10 * time.Second
+	// writerDedupCacheMax 窗口合并缓存的条目上限：超出后按比例淘汰一部分条目（不是整体清空），
+	// 由 dedup_key 唯一索引兜底避免重复行，内存不会无界增长
+	writerDedupCacheMax = 4096
 )
 
 // SecurityEventWriter 有界异步安全事件写入器。
 // 攻击场景下事件可能成片爆发（暴破/扫描），用固定数量 worker 消费有界缓冲，
 // 把协程数量与排队内存限制在固定上界内，同时避免每次拒绝请求同步写库拖慢响应。
 // 缓冲写满时不再阻塞请求线程，而是追加到应急 JSONL 文件，由下次启动回灌，做到不丢事件。
+//
+// 落库前按 models.LogDedupWindow 合并：同一窗口内签名一致的事件累加到同一行
+// （repeat_count 计次），把「每个被拒请求一行」压缩为「每窗口一行」。
 type SecurityEventWriter struct {
 	repo      SecurityEventStore
 	ch        chan *models.SecurityEvent
@@ -40,6 +48,10 @@ type SecurityEventWriter struct {
 	once      sync.Once
 	batchSize int
 	spill     *utils.SpillWriter
+	// cache 窗口合并缓存：合并键 -> 已落库行状态
+	cache *utils.LogDedupCache
+	// writeMu 串行化「缓存判读 + 落库」，避免多 worker 并发累加同一行时互相覆盖计数
+	writeMu sync.Mutex
 }
 
 // NewSecurityEventWriter 创建有界安全事件写入器
@@ -56,6 +68,7 @@ func NewSecurityEventWriter(repo SecurityEventStore, workers, buffer int) *Secur
 		done:      make(chan struct{}),
 		batchSize: writerBatchSize,
 		spill:     utils.NewSpillWriter(filepath.Join(appconfig.WorkDir, "logs", "security-spilled.jsonl")),
+		cache:     utils.NewLogDedupCache(writerDedupCacheMax),
 	}
 	for i := 0; i < workers; i++ {
 		w.wg.Add(1)
@@ -100,23 +113,138 @@ func (w *SecurityEventWriter) worker() {
 	}
 }
 
+// writeBatch 落库一批安全事件：先按合并键聚合，再分流「新行插入」与「已有行累加更新」。
 func (w *SecurityEventWriter) writeBatch(events []*models.SecurityEvent) error {
+	// 1) 过滤空记录并补齐合并字段（应急回灌的历史事件同样会重算合并键）
 	n := 0
 	for _, ev := range events {
-		if ev != nil {
-			events[n] = ev
-			n++
+		if ev == nil {
+			continue
 		}
+		ev.NormalizeMerge()
+		events[n] = ev
+		n++
 	}
 	if n == 0 {
 		return nil
 	}
-	if err := w.repo.CreateBatch(events[:n]); err != nil {
-		utils.Error("安全事件批量写入失败",
-			utils.Int("count", n),
-			utils.String("eventType", events[0].EventType),
-			utils.Err(err))
-		return err
+
+	// 2) 同批内先聚合：一波同质事件只产生一次写库
+	groups := make([]*models.SecurityEvent, 0, n)
+	byKey := make(map[string]*models.SecurityEvent, n)
+	for _, ev := range events[:n] {
+		if g, ok := byKey[ev.DedupKey]; ok {
+			if ev.RepeatCount > 0 {
+				g.RepeatCount += ev.RepeatCount
+			} else {
+				g.RepeatCount++
+			}
+			if ev.LastSeenAt.After(g.LastSeenAt) {
+				g.LastSeenAt = ev.LastSeenAt
+				g.RequestID = ev.RequestID
+			}
+			continue
+		}
+		byKey[ev.DedupKey] = ev
+		groups = append(groups, ev)
+	}
+
+	// 3) 缓存判读与合并更新必须原子成对：缓存里存的是「绝对值」计数，两个 worker 并发执行
+	//    「读缓存 → 加增量 → 覆盖写库」会互相把计数改小，所以这两步留在写锁内；
+	//    新行插入不依赖其他条目的缓存绝对值，放到锁外执行，避免 DB 抖动时持锁做 IO
+	//    拖慢另一个 worker（进而灌满缓冲区触发应急落盘）。
+	w.writeMu.Lock()
+
+	inserts := make([]*models.SecurityEvent, 0, len(groups))
+	updates := make([]repositories.SecurityEventMerged, 0, len(groups))
+	for _, g := range groups {
+		if g.RepeatCount <= 0 {
+			g.RepeatCount = 1
+		}
+		if e, ok := w.cache.Get(g.DedupKey); ok {
+			e.Repeat += g.RepeatCount
+			e.LastSeen = g.LastSeenAt
+			e.RequestID = g.RequestID
+			w.cache.Put(g.DedupKey, e)
+			updates = append(updates, repositories.SecurityEventMerged{
+				ID:          e.RowID,
+				RepeatCount: e.Repeat,
+				LastSeenAt:  e.LastSeen,
+				RequestID:   e.RequestID,
+			})
+			continue
+		}
+		inserts = append(inserts, g)
+	}
+
+	var firstErr error
+	if len(updates) > 0 {
+		if err := w.repo.UpdateMerged(updates); err != nil {
+			firstErr = err
+			utils.Error("安全事件合并更新失败", utils.Int("count", len(updates)), utils.Err(err))
+		}
+	}
+	// 更新与缓存判读已成对提交，立刻释放写锁：后面的插入不再需要持锁
+	w.writeMu.Unlock()
+
+	if len(inserts) > 0 {
+		if err := w.repo.CreateBatch(inserts); err != nil {
+			// 插入撞唯一约束时走回退累加；只有回退路径也没能落库，本批才算失败
+			if aerr := w.adoptMerged(inserts, err); aerr != nil && firstErr == nil {
+				firstErr = aerr
+			}
+		} else {
+			for _, g := range inserts {
+				w.cache.Put(g.DedupKey, utils.LogDedupEntry{
+					RowID:     g.ID,
+					Repeat:    g.RepeatCount,
+					LastSeen:  g.LastSeenAt,
+					RequestID: g.RequestID,
+				})
+			}
+		}
+	}
+	return firstErr
+}
+
+// adoptMerged 插入失败时的回退路径：多数是同窗口行已存在（进程重启或缓存淘汰后
+// 合并键撞唯一约束），改为按键累加并回查主键，让后续刷新走更新而不是反复冲突。
+//
+// 返回 nil 表示这批事件在回退路径上已全部落库（插入冲突本身不算失败）；
+// 只有「回退累加也没能落库」的事件才计入错误，避免调用方（应急文件回灌）
+// 把已落库的数据当成失败重复回灌、把 repeat_count 重复累加。
+func (w *SecurityEventWriter) adoptMerged(inserts []*models.SecurityEvent, cause error) error {
+	utils.Warn("安全事件批量写入失败，回退为按合并键累加",
+		utils.Int("count", len(inserts)), utils.Err(cause))
+	keys := make([]string, 0, len(inserts))
+	failed := 0
+	for _, g := range inserts {
+		if err := w.repo.AccumulateByDedupKey(g.DedupKey, g.RepeatCount, g.LastSeenAt, g.RequestID); err != nil {
+			utils.Error("安全事件按合并键累加失败", utils.Err(err))
+			failed++
+			continue
+		}
+		keys = append(keys, g.DedupKey)
+	}
+	if len(keys) > 0 {
+		rows, err := w.repo.LookupMerged(keys)
+		if err != nil {
+			// 回查只影响缓存回填，事件本身已落库，因此不视为失败
+			utils.Warn("安全事件合并行回查失败", utils.Err(err))
+		} else {
+			for i := range rows {
+				row := rows[i]
+				w.cache.Put(row.DedupKey, utils.LogDedupEntry{
+					RowID:     row.ID,
+					Repeat:    row.RepeatCount,
+					LastSeen:  row.LastSeenAt,
+					RequestID: row.RequestID,
+				})
+			}
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("安全事件回退累加仍有 %d 条未落库", failed)
 	}
 	return nil
 }

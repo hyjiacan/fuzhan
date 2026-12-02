@@ -23,7 +23,27 @@ type fakeEventStore struct {
 func (f *fakeEventStore) CreateBatch(evs []*models.SecurityEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, evs...)
+	for _, ev := range evs {
+		// 写入器会按主键做合并更新，这里补一个自增主键模拟落库行为
+		ev.ID = uint(len(f.events) + 1)
+		f.events = append(f.events, ev)
+	}
+	return nil
+}
+
+// UpdateMerged 模拟合并更新：同一窗口内的相同事件累加到同一行
+func (f *fakeEventStore) UpdateMerged(updates []repositories.SecurityEventMerged) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range updates {
+		for _, ev := range f.events {
+			if ev.ID == u.ID {
+				ev.RepeatCount = u.RepeatCount
+				ev.LastSeenAt = u.LastSeenAt
+				ev.RequestID = u.RequestID
+			}
+		}
+	}
 	return nil
 }
 
@@ -229,9 +249,22 @@ func TestDDoS_WindowReset_CanAlertAgain(t *testing.T) {
 	}
 	stop()
 
-	if got := len(store.all()); got != 2 {
-		t.Fatalf("窗口重置且冷却过期后应再次告警（共 2 条），got %d 条", got)
+	if got := totalOccurrences(store.all()); got != 2 {
+		t.Fatalf("窗口重置且冷却过期后应再次告警（共 2 次），got %d 次", got)
 	}
+}
+
+// totalOccurrences 统计事件真实发生次数（同窗口内的相同事件会合并为一行，按 repeat_count 还原）
+func totalOccurrences(evs []*models.SecurityEvent) int64 {
+	var n int64
+	for _, ev := range evs {
+		if ev.RepeatCount > 0 {
+			n += ev.RepeatCount
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 func TestDDoS_EmptyIP_NoPanic(t *testing.T) {

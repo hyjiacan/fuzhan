@@ -46,6 +46,17 @@ type ApiKeyCallAggregate struct {
 	KeyCount int64                   `json:"key_count"`
 }
 
+// ApiKeyCallMerged 合并行的最新状态。
+// 采用绝对值覆盖（而不是 SQL 内自增表达式）：三种方言对 SET 表达式求值顺序不一致，
+// 由调用方在内存中算好再写入，语义最稳定。
+type ApiKeyCallMerged struct {
+	ID          uint
+	RepeatCount int64
+	DurationMs  int64
+	LastSeenAt  time.Time
+	RequestID   string
+}
+
 // ApiKeyCallStore API Key 调用审计存储接口
 type ApiKeyCallStore interface {
 	CreateBatch(logs []*models.ApiKeyCallLog) error
@@ -54,6 +65,12 @@ type ApiKeyCallStore interface {
 	Aggregate(filter ApiKeyCallFilter, granularity string, topN int) (*ApiKeyCallAggregate, error)
 	// PurgeBefore 删除 created_at 早于 before 的记录，返回删除条数（保留期清理）
 	PurgeBefore(before time.Time) (int64, error)
+	// UpdateMerged 覆盖式更新合并行的次数/平均耗时/末次时间（重复调用累加到同一行）
+	UpdateMerged(updates []ApiKeyCallMerged) error
+	// AccumulateByDedupKey 按合并键累加重复次数（插入撞上唯一约束时的回退路径）
+	AccumulateByDedupKey(key string, addCount int64, lastSeen time.Time, requestID string) error
+	// LookupMerged 按合并键批量读取已存在的行（回退累加后接管为合并更新）
+	LookupMerged(keys []string) ([]models.ApiKeyCallLog, error)
 }
 
 // ApiKeyCallRepository 基于 GORM 的 API Key 调用审计仓库
@@ -76,6 +93,7 @@ func (r *ApiKeyCallRepository) CreateBatch(logs []*models.ApiKeyCallLog) error {
 		if logs[i].CreatedAt.IsZero() {
 			logs[i].CreatedAt = now
 		}
+		logs[i].NormalizeMerge()
 	}
 	return r.db.CreateInBatches(logs, 200).Error
 }
@@ -138,6 +156,62 @@ func (r *ApiKeyCallRepository) PurgeBefore(before time.Time) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
+// UpdateMerged 覆盖式更新合并行：同一窗口内重复出现的相同调用累加到同一行，
+// 把「每请求一条 insert」压缩为「每窗口一行 + 每秒一次 update」。
+func (r *ApiKeyCallRepository) UpdateMerged(updates []ApiKeyCallMerged) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		for _, u := range updates {
+			if u.ID == 0 {
+				continue
+			}
+			if err := tx.Model(&models.ApiKeyCallLog{}).Where("id = ?", u.ID).
+				Updates(map[string]interface{}{
+					"repeat_count": u.RepeatCount,
+					"duration_ms":  u.DurationMs,
+					"last_seen_at": u.LastSeenAt,
+					"request_id":   u.RequestID,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// AccumulateByDedupKey 按合并键累加重复次数。
+// 只在批量插入失败（同窗口的行已存在，撞唯一约束）时作为回退路径使用：
+// 单列自增表达式不涉及同语句内互相引用，跨方言语义一致。
+func (r *ApiKeyCallRepository) AccumulateByDedupKey(key string, addCount int64, lastSeen time.Time, requestID string) error {
+	if key == "" {
+		return nil
+	}
+	if addCount <= 0 {
+		addCount = 1
+	}
+	return r.db.Model(&models.ApiKeyCallLog{}).Where("dedup_key = ?", key).
+		Updates(map[string]interface{}{
+			"repeat_count": gorm.Expr("repeat_count + ?", addCount),
+			"last_seen_at": lastSeen,
+			"request_id":   requestID,
+		}).Error
+}
+
+// LookupMerged 按合并键批量读取已存在的合并行（只取合并状态所需列）
+func (r *ApiKeyCallRepository) LookupMerged(keys []string) ([]models.ApiKeyCallLog, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	list := make([]models.ApiKeyCallLog, 0, len(keys))
+	err := r.db.Model(&models.ApiKeyCallLog{}).
+		Select("id", "dedup_key", "repeat_count", "duration_ms", "last_seen_at", "request_id", "created_at").
+		Where("dedup_key IN ?", keys).
+		Find(&list).Error
+	return list, err
+}
+
 // maxSeriesPoints 聚合序列点数上限，避免超长时间范围 + 小时粒度返回过多点
 const maxSeriesPoints = 720
 
@@ -182,13 +256,16 @@ func (r *ApiKeyCallRepository) Aggregate(filter ApiKeyCallFilter, granularity st
 		Series: make([]ApiKeyCallSeriesPoint, 0, 48),
 	}
 
-	const deniedSum = "COALESCE(SUM(CASE WHEN result = 'denied' THEN 1 ELSE 0 END), 0)"
-	const sumMs = "COALESCE(SUM(duration_ms), 0)"
+	// 一行可能代表多次相同调用（repeat_count），所有计数与耗时都按重复次数加权，
+	// 保证合并前后的调用量、拒绝率与平均耗时口径一致。
+	const callCount = "COALESCE(SUM(repeat_count), 0)"
+	const deniedSum = "COALESCE(SUM(CASE WHEN result = 'denied' THEN repeat_count ELSE 0 END), 0)"
+	const sumMs = "COALESCE(SUM(duration_ms * repeat_count), 0)"
 
 	// 1) 总量：调用数、拒绝数、总耗时（平均耗时才用 float，避免各库 AVG 返回类型不一致）
 	var total aggregateRow
 	if err := r.applyFilter(r.db.Model(&models.ApiKeyCallLog{}), filter).
-		Select("COUNT(*) AS total, " + deniedSum + " AS denied, " + sumMs + " AS sum_ms").
+		Select(callCount + " AS total, " + deniedSum + " AS denied, " + sumMs + " AS sum_ms").
 		Scan(&total).Error; err != nil {
 		return nil, err
 	}
@@ -217,7 +294,7 @@ func (r *ApiKeyCallRepository) Aggregate(filter ApiKeyCallFilter, granularity st
 	}
 	keyRows := make([]keyRow, 0, topN)
 	if err := r.applyFilter(r.db.Model(&models.ApiKeyCallLog{}), filter).
-		Select("key_id, MAX(key_name) AS key_name, COUNT(*) AS total, " + deniedSum + " AS denied, " + sumMs + " AS sum_ms").
+		Select("key_id, MAX(key_name) AS key_name, " + callCount + " AS total, " + deniedSum + " AS denied, " + sumMs + " AS sum_ms").
 		Group("key_id").
 		Order("total DESC").
 		Limit(topN).
@@ -243,7 +320,7 @@ func (r *ApiKeyCallRepository) Aggregate(filter ApiKeyCallFilter, granularity st
 	expr := bucketExpr(r.db, granularity)
 	seriesRows := make([]ApiKeyCallSeriesPoint, 0, 48)
 	if err := r.applyFilter(r.db.Model(&models.ApiKeyCallLog{}), filter).
-		Select(expr + " AS label, COUNT(*) AS total, " + deniedSum + " AS denied").
+		Select(expr + " AS label, " + callCount + " AS total, " + deniedSum + " AS denied").
 		Group(expr).
 		Order("1 DESC").
 		Limit(maxSeriesPoints).

@@ -24,7 +24,27 @@ type auditFakeStore struct {
 func (f *auditFakeStore) CreateBatch(evs []*models.SecurityEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.events = append(f.events, evs...)
+	for _, ev := range evs {
+		// 写入器会按主键做合并更新，这里补一个自增主键模拟落库行为
+		ev.ID = uint(len(f.events) + 1)
+		f.events = append(f.events, ev)
+	}
+	return nil
+}
+
+// UpdateMerged 模拟合并更新：同一窗口内的相同事件累加到同一行
+func (f *auditFakeStore) UpdateMerged(updates []repositories.SecurityEventMerged) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range updates {
+		for _, ev := range f.events {
+			if ev.ID == u.ID {
+				ev.RepeatCount = u.RepeatCount
+				ev.LastSeenAt = u.LastSeenAt
+				ev.RequestID = u.RequestID
+			}
+		}
+	}
 	return nil
 }
 

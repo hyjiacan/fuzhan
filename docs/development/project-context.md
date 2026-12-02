@@ -231,7 +231,7 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 ### 6.0.1 API Key 调用审计（`api_key_call.go`，表 `api_key_call_logs`）
 
-以 API Key 身份访问 `/api/v1/open/**` 与 `/api/v1/mcp` 的**每次请求**落一条明细（含被拒绝的请求）：
+以 API Key 身份访问 `/api/v1/open/**` 与 `/api/v1/mcp` 的请求都会落审计（含被拒绝的请求），但**同一合并窗口内签名一致的调用会合并成一行**（见下方「重复合并」）：
 
 | 字段 | 说明 |
 |---|---|
@@ -239,11 +239,19 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 | `KeyID`(32) / `KeyName`(128) | Key 公开标识与名称快照（Key 删除后审计仍可读） |
 | `UserID` | Key 所属用户 |
 | `Method`(16) / `Path`(512) / `Query`(512) | 请求行；`Query` 只记录原始查询串，不含凭证 |
-| `ClientIP`(64) / `StatusCode` / `DurationMs` | 来源 IP、HTTP 状态码、耗时 |
+| `ClientIP`(64) / `StatusCode` / `DurationMs` | 来源 IP、HTTP 状态码、耗时（合并后为窗口内平均值） |
 | `Result`(16) / `Reason`(255) | `success`（<400）/ `denied`（≥400）；`Reason` 记录拒绝原因 |
-| `RequestID`(64) / `CreatedAt` | 请求 ID（与文件日志关联）、写入时间（UTC） |
+| `RequestID`(64) | 请求 ID（与文件日志关联；合并后为窗口内末次请求） |
+| `DedupKey`(64) | 合并键：签名（Key/方法/路径/查询/来源 IP/状态码/结果/原因）+ 窗口序号的 SHA-1 |
+| `RepeatCount` | 本行代表的真实调用次数（默认 1） |
+| `CreatedAt` / `LastSeenAt` | 首见时间 / 末次时间（UTC） |
 
-索引：`idx__api_key_call_logs__key_id_created_at`（按 Key 倒序翻页）、`idx__api_key_call_logs__created_at`（全局倒序 + 保留期清理），由 `EnsureApiKeyCallLogIndexes` 通过 `appmeta.RunOnce` 门控创建。
+索引：`idx__api_key_call_logs__key_id_created_at`（按 Key 倒序翻页）、`idx__api_key_call_logs__created_at`（全局倒序 + 保留期清理）、`idx__api_key_call_logs__dedup_key`（**唯一**，合并行去重），由 `EnsureApiKeyCallLogIndexes` 通过 `appmeta.RunOnce` 门控创建。
+
+**重复合并**（`models.LogDedupWindow` = 1 分钟，`models/log_merge.go`）：窗口按整分钟对齐并编入合并键，同签名同窗口的调用累加到同一行（`RepeatCount` 递增、`LastSeenAt` 刷新、`DurationMs` 取加权平均），跨窗口自然分成两行。安全事件 `security_events` 使用同一套机制（`NormalizeMerge` + `dedup_key` 唯一索引）。
+- 写入侧：`writeBatch` 先在批内按合并键聚合 → 命中 `utils.LogDedupCache` 的走 `UpdateMerged`（按主键覆盖计数）→ 未命中的批量 `CreateBatch` 后写入缓存；插入撞唯一约束（进程重启/缓存淘汰）时回退 `AccumulateByDedupKey` 并 `LookupMerged` 接管行号，回退全部落库即视为成功（否则应急文件会被重复回灌）。缓存按「合并键 → 行状态」有界（4096 条，超出按 3/4 比例淘汰，同一键 `Repeat` 只增不减）。`writeMu` 临界区只覆盖「缓存判读 + `UpdateMerged`」（绝对值必须原子成对），插入与回退在锁外执行。
+- 查询侧：`ApiKeyCallRepository.Aggregate`、行为分析渠道统计、安全事件 `CountBySeverity`/`UnreadSummary`/趋势/Top 全部按 `repeat_count` 加权，合并前后口径一致；列表接口分页仍按「行」翻页，前端以「次数」列展示 `×N`。
+
 
 ### 6.0.2 客户端降级/卡顿埋点（`lite_fallback.go`，表 `lite_fallback_events`）
 
@@ -259,7 +267,7 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 索引：`idx__lite_fallback_events__created_reason_event`（时间范围 + 原因分组）、`idx__lite_fallback_events__session_reason_event`（**唯一**，同会话同类事件只记一条，重复上报静默丢弃）。由 `EnsureLiteFallbackEventIndexes` 通过 `appmeta.RunOnce` 门控创建。统计口径：`reject_rate = dismissed / (switch_confirmed + dismissed)`，是误报率的近似值。
 
-写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。
+写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底 / 落库前窗口合并），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。安全事件写入器（`security.SecurityEventWriter`，`internal/security/writer.go`）链路相同并同样做窗口合并。
 
 保留期：明细默认保留 90 天（`openapi.ApiKeyCallRetentionDays`），由 `runApiKeyCallRetentionWorker` 在启动时与每日 04:30 调用 `PurgeBefore` 清理。
 

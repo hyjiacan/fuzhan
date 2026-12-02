@@ -367,12 +367,14 @@ type apiKeyCallSummary struct {
 }
 
 // apiKeyCallAggregate 区间内 API Key 调用质量汇总
+// apiKeyCallAggregate 汇总区间内的 Key 调用质量。
+// 调用审计行可能合并了窗口内的多次相同调用，计数与耗时均按 repeat_count 加权。
 func (s *Service) apiKeyCallAggregate(from, to time.Time) (*apiKeyCallSummary, error) {
 	var r apiKeyCallSummary
 	err := s.db.Model(&models.ApiKeyCallLog{}).
-		Select("COUNT(*) AS calls, "+
-			"SUM(CASE WHEN result = ? THEN 1 ELSE 0 END) AS denied, "+
-			"COALESCE(AVG(duration_ms), 0) AS avg_ms", models.ApiKeyCallResultDenied).
+		Select("COALESCE(SUM(repeat_count), 0) AS calls, "+
+			"COALESCE(SUM(CASE WHEN result = ? THEN repeat_count ELSE 0 END), 0) AS denied, "+
+			"COALESCE(SUM(duration_ms * repeat_count) / NULLIF(SUM(repeat_count), 0), 0) AS avg_ms", models.ApiKeyCallResultDenied).
 		Where("created_at >= ? AND created_at < ?", from, to).
 		Scan(&r).Error
 	if err != nil {
@@ -389,12 +391,13 @@ type apiKeyTopRow struct {
 }
 
 // channelTopAPIKeys openapi 渠道 Top Key
+// channelTopAPIKeys openapi 渠道 Top Key（按 repeat_count 加权）
 func (s *Service) channelTopAPIKeys(from, to time.Time) ([]SourceStat, error) {
 	var rows []apiKeyTopRow
 	err := s.db.Model(&models.ApiKeyCallLog{}).
 		Select("COALESCE(NULLIF(key_name, ''), NULLIF(key_id, ''), '未知') AS item_key, "+
-			"COUNT(*) AS count, "+
-			"SUM(CASE WHEN result = ? THEN 1 ELSE 0 END) AS file_count", models.ApiKeyCallResultDenied).
+			"COALESCE(SUM(repeat_count), 0) AS count, "+
+			"COALESCE(SUM(CASE WHEN result = ? THEN repeat_count ELSE 0 END), 0) AS file_count", models.ApiKeyCallResultDenied).
 		Where("created_at >= ? AND created_at < ?", from, to).
 		Group("item_key").
 		Order("count DESC").

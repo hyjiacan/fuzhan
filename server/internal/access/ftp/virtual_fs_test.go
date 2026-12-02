@@ -24,7 +24,27 @@ type secEventSink struct {
 func (s *secEventSink) CreateBatch(evs []*models.SecurityEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.events = append(s.events, evs...)
+	for _, ev := range evs {
+		// 写入器会按主键做合并更新，这里补一个自增主键模拟落库行为
+		ev.ID = uint(len(s.events) + 1)
+		s.events = append(s.events, ev)
+	}
+	return nil
+}
+
+// UpdateMerged 模拟合并更新：同一窗口内的相同事件累加到同一行
+func (s *secEventSink) UpdateMerged(updates []repositories.SecurityEventMerged) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range updates {
+		for _, ev := range s.events {
+			if ev.ID == u.ID {
+				ev.RepeatCount = u.RepeatCount
+				ev.LastSeenAt = u.LastSeenAt
+				ev.RequestID = u.RequestID
+			}
+		}
+	}
 	return nil
 }
 

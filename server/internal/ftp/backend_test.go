@@ -30,7 +30,27 @@ type secSink struct {
 func (s *secSink) CreateBatch(evs []*models.SecurityEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.events = append(s.events, evs...)
+	for _, ev := range evs {
+		// 写入器会按主键做合并更新，这里补一个自增主键模拟落库行为
+		ev.ID = uint(len(s.events) + 1)
+		s.events = append(s.events, ev)
+	}
+	return nil
+}
+
+// UpdateMerged 模拟合并更新：同一窗口内的相同事件累加到同一行
+func (s *secSink) UpdateMerged(updates []repositories.SecurityEventMerged) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range updates {
+		for _, ev := range s.events {
+			if ev.ID == u.ID {
+				ev.RepeatCount = u.RepeatCount
+				ev.LastSeenAt = u.LastSeenAt
+				ev.RequestID = u.RequestID
+			}
+		}
+	}
 	return nil
 }
 
@@ -117,19 +137,24 @@ func TestAuthUserSecurityEvents(t *testing.T) {
 	}
 	security.StopWriter()
 
-	var failed, locked int
+	var failed, locked int64
 	for _, ev := range sink.events {
 		if ev.Guard != models.GuardFTP || ev.ClientIP != "203.0.113.5" {
 			t.Fatalf("事件 guard/ClientIP 异常（IP 应已去端口）：%+v", ev)
 		}
+		// 同窗口内的相同事件会合并成一行，这里按 repeat_count 还原真实次数
+		n := ev.RepeatCount
+		if n <= 0 {
+			n = 1
+		}
 		switch ev.EventType {
 		case models.EventAuthFailedLogin:
-			failed++
+			failed += n
 			if ev.Severity != models.SeverityMedium || ev.Operation != "auth.login" || ev.Identity != "bob" {
 				t.Fatalf("failed_login 维度异常：%+v", ev)
 			}
 		case models.EventAuthLocked:
-			locked++
+			locked += n
 			if ev.Severity != models.SeverityHigh || ev.Operation != "auth.login" {
 				t.Fatalf("locked 维度异常：%+v", ev)
 			}
