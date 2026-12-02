@@ -21,7 +21,7 @@
     </template>
 
     <div class="upload-manager">
-      <el-form :model="form" label-width="120px">
+      <el-form :model="form" label-width="120px" class="upload-form">
       <!-- 共享目录和上传目录合并为一行 -->
       <el-form-item label="上传目录:" v-if="needsRootSelection">
         <div style="display: flex; gap: 8px; width: 100%;">
@@ -46,36 +46,42 @@
 
       <!-- 上传方式：左侧 tabs 切换 -->
       <el-tabs v-model="form.uploadMethod" tab-position="left" class="upload-method-tabs">
-        <el-tab-pane name="local" label="上传本地文件">
-          <el-form-item label-width="0">
-            <!-- Drop zone with button -->
-            <div
-              ref="dropZoneRef"
-              :class="['drop-zone', { 'drop-zone-active': isDragging }]"
-              @dragenter.prevent="handleDragEnter"
-              @dragover.prevent="handleDragOver"
-              @dragleave.prevent="handleDragLeave"
-              @drop.prevent="handleDrop"
-              @click="triggerFileInput"
-            >
-              <input
-                ref="fileInputRef"
-                type="file"
-                multiple
-                :max="100"
-                style="display: none;"
-                @change="handleFileSelect"
-              />
-              <div class="drop-zone-content">
-                <el-icon :size="36"><component :is="UploadIcon" /></el-icon>
-                <div style="margin-top: 8px; font-size: 14px;">
-                  {{ isDragging ? '松开以上传' : '拖拽文件到此处，或点击选择' }}
-                </div>
-                <div style="font-size: 12px; color: var(--el-text-color-placeholder); margin-top: 4px;">
-                  支持多文件、拖放，大文件自动分片上传
-                </div>
-              </div>
+        <el-tab-pane name="local" label="上传本地文件" class="upload-local-pane">
+          <!-- 整个本地文件页签都是拖放区域，不再单独划分投放框 -->
+          <div
+            ref="dropZoneRef"
+            :class="['local-upload-area', { 'local-upload-area--active': isDragging }]"
+            @dragenter.prevent="handleDragEnter"
+            @dragover.prevent="handleDragOver"
+            @dragleave.prevent="handleDragLeave"
+            @drop.prevent="handleDrop"
+          >
+            <input
+              ref="fileInputRef"
+              type="file"
+              multiple
+              :max="100"
+              style="display: none;"
+              @change="handleFileSelect"
+            />
+
+            <div class="local-upload-toolbar">
+              <el-button size="small" type="primary" plain @click="triggerFileInput">
+                <el-icon><component :is="UploadIcon" /></el-icon>
+                <span>选择文件</span>
+              </el-button>
+              <span class="local-upload-hint">
+                {{ isDragging ? '松开以上传' : '可将文件拖拽到本页签任意位置，支持多文件、大文件自动分片上传' }}
+              </span>
             </div>
+
+            <!-- Upload queue -->
+            <UploadQueue
+              :items="uploadQueue"
+              :pending-count="pendingCount"
+              :queue-item-refs="queueItemRefs"
+              :handlers="uploadHandlers"
+            />
 
             <!-- Global drag overlay -->
             <transition name="fade">
@@ -89,15 +95,7 @@
                 </div>
               </div>
             </transition>
-          </el-form-item>
-
-          <!-- Upload queue -->
-          <UploadQueue
-            :items="uploadQueue"
-            :pending-count="pendingCount"
-            :queue-item-refs="queueItemRefs"
-            :handlers="uploadHandlers"
-          />
+          </div>
         </el-tab-pane>
 
         <el-tab-pane v-if="urlUploadEnabled" name="url" label="从 URL 上传">
@@ -718,7 +716,19 @@ const canStartUpload = computed(() => {
 })
 
 // 关闭保护：上传中需确认；队列中还有未发起上传的文件时，关闭会清空这些文件，需确认
+// 已上传完成的条目在关闭时一并移除：组件常驻（弹窗只隐藏），否则下次打开仍会显示上次的完成列表
+const clearCompletedItems = () => {
+  for (let i = uploadQueue.value.length - 1; i >= 0; i--) {
+    const item = uploadQueue.value[i]
+    if (item.status !== 'completed') continue
+    uploadQueue.value.splice(i, 1)
+    delete queueItemRefs[item.id]
+  }
+  emit('upload-change', uploadQueue.value.length)
+}
+
 const closeDialog = () => {
+  clearCompletedItems()
   emit('update:modelValue', false)
   emit('close')
 }
@@ -932,10 +942,65 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
 @import '@/styles/variables.less';
 .upload-manager {
   height: 65vh;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 
+  // 表单纵向撑满：页签与上传列表随弹窗高度伸缩（放大弹窗后列表自动变高）
+  .upload-form {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+
+    > .el-form-item {
+      flex-shrink: 0;
+    }
+  }
+
+  // 整个「上传本地文件」页签作为拖放区域：静止态无边框，仅拖拽中高亮
+  .local-upload-area {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 2px transparent;
+    transition: box-shadow 0.2s, background-color 0.2s;
+
+    &--active {
+      background: var(--el-color-primary-light-9);
+      box-shadow: inset 0 0 0 2px var(--el-color-primary);
+    }
+  }
+
+  .local-upload-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .local-upload-hint {
+    font-size: 12px;
+    color: @text-color-placeholder;
+  }
+
+  // 上传队列撑满剩余高度，仅列表内部滚动
   .upload-queue {
-    max-height: 200px;
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+
+    .queue-list {
+      flex: 1;
+      min-height: 0;
+      max-height: none;
+      overflow-y: auto;
+    }
   }
 
   .queue-item {
@@ -1271,18 +1336,38 @@ defineExpose({ startUpload, canStartUpload, addFile: addFileToQueue, hasActiveUp
   }
 
   .upload-method-tabs {
+    // 改为 flex 布局（EP 左侧 tabs 默认用 float），使内容区能获得确定高度并纵向伸展
+    display: flex;
+    flex: 1;
+    min-height: 0;
     margin-top: 4px;
 
-    :deep(.el-tabs__nav) {
+    // 注意：本样式块非 scoped，:deep() 不会被编译而整条规则失效，故直接写后代选择器
+    .el-tabs__nav {
       width: 120px;
     }
 
-    :deep(.el-tabs__header) {
+    .el-tabs__header {
+      flex-shrink: 0;
       height: 100%;
     }
 
-    :deep(.el-tabs__content) {
+    // 内容区纵向撑满页签容器，页签面板再按列布局，列表才能随高度伸缩
+    .el-tabs__content {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
       padding-left: 16px;
+      overflow: auto;
+    }
+
+    // 仅「上传本地文件」面板做纵向伸展，其它面板保持块级（内容超高时由内容区滚动）
+    .upload-local-pane {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
     }
   }
 }

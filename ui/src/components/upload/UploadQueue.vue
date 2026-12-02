@@ -4,7 +4,7 @@
       <span>上传队列 ({{ items.length }} 个)</span>
       <span style="color: var(--el-text-color-placeholder);">等待 {{ pendingCount }} 个</span>
     </div>
-    <div class="queue-list" style="max-height: 240px; overflow-y: auto;">
+    <div class="queue-list">
       <template v-for="(item, index) in items" :key="item.id">
         <div
           :ref="getItemRefSetter(item.id)"
