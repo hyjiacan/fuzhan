@@ -165,6 +165,136 @@ func (fh *FileHandlers) ListDirectories(c *gin.Context) {
 	utils.HandleSuccess(c, http.StatusOK, "", files)
 }
 
+// normalizeAdminDirPath 规范化管理端传入的公开目录路径（统一分隔符、去掉首尾 /）。
+// 返回不带前导 / 的相对形式；空路径或包含 .. 时返回 ok=false。
+func normalizeAdminDirPath(raw string) (string, bool) {
+	p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	p = strings.Trim(p, "/")
+	if p == "" || strings.Contains(p, "..") {
+		return "", false
+	}
+	return p, true
+}
+
+// publicPathExists 判断公开路径在存储后端是否存在（根目录视为始终存在）。
+func (fh *FileHandlers) publicPathExists(fullPath string) bool {
+	rootName, relPath := splitPath(fullPath)
+	if rootName == "" || fh.BaseHandler == nil {
+		return false
+	}
+	st, ok := fh.BaseHandler.storageFor(rootName)
+	if !ok {
+		return false
+	}
+	clean := strings.Trim(relPath, "/")
+	if clean == "" {
+		return true
+	}
+	_, err := st.Stat(context.Background(), clean)
+	return err == nil
+}
+
+// syncDirectoryChain 为新建目录及其各级父目录补齐索引记录，
+// 保证空目录能在「文件管理」与目录选择弹框中立即出现。
+func (fh *FileHandlers) syncDirectoryChain(rootName, relPath string) {
+	if fh.BaseHandler == nil || fh.BaseHandler.IndexSvc == nil {
+		return
+	}
+	clean := strings.Trim(relPath, "/")
+	if clean == "" {
+		return
+	}
+	prefix := ""
+	for _, seg := range strings.Split(clean, "/") {
+		prefix += "/" + seg
+		if err := fh.BaseHandler.IndexSvc.SyncFile(rootName, prefix); err != nil {
+			utils.Warn("创建目录后同步索引失败",
+				utils.String("root", rootName), utils.String("path", prefix), utils.Err(err))
+		}
+	}
+}
+
+// CreateDirectoriesHandler 批量创建公开目录（管理员），支持任意层级。
+// POST /api/v1/web/admin/files/mkdir，body: {"paths": ["/docs/a/b"]}
+func (fh *FileHandlers) CreateDirectoriesHandler(c *gin.Context) {
+	var req models.CreateDirectoriesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.HandleBadRequest(c, "请求参数格式错误: 需要提供 paths 数组（1-100 个）", nil)
+		return
+	}
+
+	created := make([]string, 0, len(req.Paths))
+	existed := make([]string, 0, len(req.Paths))
+	failed := make([]gin.H, 0)
+	seen := make(map[string]struct{}, len(req.Paths))
+	for _, raw := range req.Paths {
+		p, ok := normalizeAdminDirPath(raw)
+		if !ok {
+			failed = append(failed, gin.H{"path": raw, "message": "目录路径非法"})
+			continue
+		}
+		fullPath := "/" + p
+		if _, dup := seen[fullPath]; dup {
+			continue
+		}
+		seen[fullPath] = struct{}{}
+
+		isCreated, err := fh.FileService.CreateDirectory(fullPath)
+		if err != nil {
+			middleware.LogOperation(c, "file.mkdir", fullPath, err)
+			failed = append(failed, gin.H{"path": fullPath, "message": err.Error()})
+			continue
+		}
+		middleware.LogOperation(c, "file.mkdir", fullPath, nil)
+		if isCreated {
+			created = append(created, fullPath)
+			rootName, relPath := splitPath(fullPath)
+			fh.syncDirectoryChain(rootName, relPath)
+		} else {
+			existed = append(existed, fullPath)
+		}
+	}
+
+	message := "目录创建成功"
+	if len(failed) > 0 {
+		message = "部分目录创建失败"
+	}
+	utils.HandleSuccess(c, http.StatusOK, message, gin.H{
+		"created": created,
+		"existed": existed,
+		"failed":  failed,
+	})
+}
+
+// CheckDirectoriesHandler 批量检查公开目录是否存在（管理员）。
+// POST /api/v1/web/admin/files/check-dirs，body: {"paths": ["/docs/a"]}
+func (fh *FileHandlers) CheckDirectoriesHandler(c *gin.Context) {
+	var req models.CheckDirectoriesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.HandleBadRequest(c, "请求参数格式错误: 需要提供 paths 数组（1-100 个）", nil)
+		return
+	}
+
+	missing := make([]string, 0, len(req.Paths))
+	seen := make(map[string]struct{}, len(req.Paths))
+	for _, raw := range req.Paths {
+		p, ok := normalizeAdminDirPath(raw)
+		if !ok {
+			utils.HandleBadRequest(c, "目录路径非法: "+raw, nil)
+			return
+		}
+		fullPath := "/" + p
+		if _, dup := seen[fullPath]; dup {
+			continue
+		}
+		seen[fullPath] = struct{}{}
+		if !fh.publicPathExists(fullPath) {
+			missing = append(missing, fullPath)
+		}
+	}
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"missing": missing})
+}
+
 // directoryExistsOnDisk 检查目录在存储上是否存在（带路径越界防护）
 func (fh *FileHandlers) directoryExistsOnDisk(rootName, prefix string) bool {
 	st, ok := fh.BaseHandler.storageFor(rootName)

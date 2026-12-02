@@ -493,7 +493,7 @@ import { ref, computed, h, onMounted } from 'vue'
 import { useTableSize } from '@/composables/useTableSize'
 import { ElMessage, ElMessageBox, ElButton, ElTag } from 'element-plus'
 import { Setting, Document } from '@element-plus/icons-vue'
-import { ApiKeyApi, ConfigApi, AuthApi } from '@/api'
+import { AdminApi, ApiKeyApi, ConfigApi, AuthApi } from '@/api'
 import { TableConst, TimeUtils } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -763,6 +763,56 @@ const applyPickedPaths = (paths) => {
   }
 }
 
+// 允许路径中的通配值：留空或 * / 表示不限制
+const ALLOW_ALL_PATHS = new Set(['*', '/'])
+
+// 保存前检查允许路径是否存在；不存在的目录经用户确认后自动创建
+const ensureAllowedPathsExist = async (raw) => {
+  const paths = splitLines(raw).filter((p) => !ALLOW_ALL_PATHS.has(p))
+  if (!paths.length) return true
+
+  let missing = []
+  try {
+    const res = await AdminApi.checkDirectories(paths)
+    if (!res.success) {
+      ElMessage.error(res.message || '检查目录失败')
+      return false
+    }
+    missing = res.data?.missing || []
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '检查目录失败'))
+    return false
+  }
+  if (!missing.length) return true
+
+  try {
+    await ElMessageBox.confirm(
+      `以下目录不存在：${missing.join('、')}。是否自动创建后继续保存？`,
+      '目录不存在',
+      { type: 'warning', confirmButtonText: '创建并保存', cancelButtonText: '返回修改' }
+    )
+  } catch {
+    return false
+  }
+
+  try {
+    const res = await AdminApi.createDirectories(missing)
+    if (!res.success) {
+      ElMessage.error(res.message || '创建目录失败')
+      return false
+    }
+    const failed = res.data?.failed || []
+    if (failed.length) {
+      ElMessage.error(`目录创建失败：${failed.map((f) => `${f.path}（${f.message}）`).join('、')}`)
+      return false
+    }
+    return true
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '创建目录失败'))
+    return false
+  }
+}
+
 async function openDetail(row) {
   showDetailModal.value = true
   detailLoading.value = true
@@ -790,6 +840,7 @@ async function openDetail(row) {
 async function handleSaveDetail() {
   try { await detailFormRef.value?.validate() } catch { return }
   if (!detailKey.value) return
+  if (!(await ensureAllowedPathsExist(detailForm.value.allowedPaths))) return
 
   detailSaving.value = true
   try {
@@ -980,6 +1031,7 @@ async function loadCurrentUser() {
 
 async function handleCreate() {
   try { await createFormRef.value?.validate() } catch { return }
+  if (!(await ensureAllowedPathsExist(createForm.value.allowedPaths))) return
 
   creating.value = true
   try {

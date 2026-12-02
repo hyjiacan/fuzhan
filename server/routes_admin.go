@@ -88,6 +88,8 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 
 	// 文件管理路由（列表与记录查询挂超时；真实文件移动/删除不挂）
 	admin.GET("/files/list/*path", timeoutNormal, fileHandlers.ListDirectories)
+	admin.POST("/files/mkdir", timeoutNormal, fileHandlers.CreateDirectoriesHandler)
+	admin.POST("/files/check-dirs", timeoutNormal, fileHandlers.CheckDirectoriesHandler)
 	admin.GET("/files/download-records", timeoutNormal, fileHandlers.ListDownloadRecords)
 	admin.POST("/files/move", fileHandlers.MoveFileHandler)
 	admin.DELETE("/files", fileHandlers.DeleteFileHandler)

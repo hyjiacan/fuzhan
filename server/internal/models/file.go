@@ -21,3 +21,13 @@ type MoveFileRequest struct {
 type DeleteFileRequest struct {
 	Path string `form:"path" json:"path" binding:"required,max=1024"`
 }
+
+// CreateDirectoriesRequest 批量创建目录请求参数（支持任意层级）
+type CreateDirectoriesRequest struct {
+	Paths []string `json:"paths" binding:"required,min=1,max=100"`
+}
+
+// CheckDirectoriesRequest 批量检查目录是否存在请求参数
+type CheckDirectoriesRequest struct {
+	Paths []string `json:"paths" binding:"required,min=1,max=100"`
+}

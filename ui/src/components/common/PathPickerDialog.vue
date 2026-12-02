@@ -39,6 +39,12 @@
               <button type="button" class="crumb" @click="loadDir(prefixPath(i))">{{ seg }}</button>
             </el-breadcrumb-item>
           </el-breadcrumb>
+          <el-button
+            size="small"
+            :icon="FolderAdd"
+            :disabled="loading"
+            @click="createDir"
+          >新建目录</el-button>
         </template>
       </div>
 
@@ -95,7 +101,7 @@
               {{ activeKeyword ? '没有匹配的目录' : currentPath ? '该目录下没有子目录' : '暂无可用根目录' }}
             </p>
             <p class="path-picker-empty-tip">
-              {{ activeKeyword ? '换个关键字试试，或清空搜索后逐级浏览' : '请先在「文件管理」中创建公开目录' }}
+              {{ activeKeyword ? '换个关键字试试，或清空搜索后逐级浏览' : currentPath ? '可直接点击「新建目录」创建一个空白目录' : '请先在「文件管理」中创建公开目录' }}
             </p>
           </div>
         </template>
@@ -152,8 +158,8 @@
 
 <script setup>
 import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Folder, FolderOpened, Search, Select, Back } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Folder, FolderAdd, FolderOpened, Search, Select, Back } from '@element-plus/icons-vue'
 import { AdminApi, IndexApi } from '@/api'
 import { formatErrorMessage } from '@/utils/error'
 
@@ -244,6 +250,57 @@ const loadDir = async (path) => {
     ElMessage.error(formatErrorMessage(err, '加载目录失败'))
   } finally {
     loading.value = false
+  }
+}
+
+// 在当前目录下新建空目录，支持多级路径（如 a/b/c），创建后加入已选路径
+const createDir = async () => {
+  const parent = currentPath.value
+  let input = ''
+  try {
+    const { value } = await ElMessageBox.prompt(
+      parent ? `将在 /${parent} 下创建，支持多级路径（如 a/b/c）` : '将在根目录下创建，支持多级路径（如 a/b/c）',
+      '新建目录',
+      {
+        confirmButtonText: '创建',
+        cancelButtonText: '取消',
+        inputPlaceholder: '目录名，支持多级（如 a/b/c）',
+        inputValidator: (raw) => {
+          const name = String(raw || '').trim()
+          if (!name) return '请输入目录名'
+          if (name.startsWith('/')) return '请输入相对路径，不要以 / 开头'
+          if (name.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+            return '目录名不能为空，且不能是 . 或 ..'
+          }
+          return true
+        }
+      }
+    )
+    input = String(value || '').trim().replace(/\/+$/, '')
+  } catch {
+    return
+  }
+  if (!input) return
+
+  const fullPath = parent ? `${parent}/${input}` : input
+  try {
+    const res = await AdminApi.createDirectories([fullPath])
+    if (!res.success) {
+      ElMessage.error(res.message || '创建目录失败')
+      return
+    }
+    const failed = res.data?.failed || []
+    if (failed.length) {
+      ElMessage.error(failed[0].message || '创建目录失败')
+      return
+    }
+    const created = res.data?.created || []
+    const existed = res.data?.existed || []
+    addPath(created[0] || existed[0] || fullPath)
+    await loadDir(parent)
+    ElMessage.success(created.length ? '目录已创建并加入已选路径' : '目录已存在，已加入已选路径')
+  } catch (err) {
+    ElMessage.error(formatErrorMessage(err, '创建目录失败'))
   }
 }
 

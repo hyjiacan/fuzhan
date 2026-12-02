@@ -440,6 +440,8 @@ WebDAV / CLI
 
 - `POST /admin/tls/certificate`、`POST /admin/tls/private-key`、`GET /admin/network-interfaces`
 - `GET /admin/files/list/*path`、`GET /admin/files/download-records`、`POST /admin/files/move`、`DELETE /admin/files`
+- `POST /admin/files/mkdir`：批量创建公开目录（支持任意层级，`{"paths":[...]}`，返回 `created`/`existed`/`failed`），供目录选择弹框新建空目录与保存前自动补建；创建后同步各级目录索引记录
+- `POST /admin/files/check-dirs`：批量检查公开目录是否存在（`{"paths":[...]}`，返回 `missing`），供保存允许路径前提示自动创建
 
 URL 任务/后台任务
 

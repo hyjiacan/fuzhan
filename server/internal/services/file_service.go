@@ -269,6 +269,46 @@ func (fs *FileService) copyCrossRoot(srcSt, dstSt storage.Storage, srcRel, dstRe
 	return dst.Close()
 }
 
+// CreateDirectory 递归创建公开目录（支持任意层级），返回是否为本次新建。
+// 目标已存在且为目录时返回 (false, nil)；同名文件存在时返回错误。
+func (fs *FileService) CreateDirectory(filePath string) (bool, error) {
+	rootName, relPath, err := fs.resolvePath(filePath)
+	if err != nil {
+		return false, err
+	}
+	st, ok := fs.storageFor(rootName)
+	if !ok {
+		return false, fmt.Errorf("根目录不存在: %s", rootName)
+	}
+
+	clean := strings.Trim(relPath, "/")
+	if clean == "" {
+		return false, fmt.Errorf("根目录已存在，无需创建")
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if err := fs.validateFileName(seg); err != nil {
+			return false, err
+		}
+	}
+
+	info, statErr := st.Stat(fsStorageContext, clean)
+	if statErr == nil {
+		if !info.IsDir {
+			return false, fmt.Errorf("同名文件已存在: %s", clean)
+		}
+		return false, nil
+	}
+	if !storage.IsNotExist(statErr) {
+		return false, fmt.Errorf("无法访问目标路径: %w", statErr)
+	}
+
+	if err := st.MkdirAll(fsStorageContext, clean); err != nil {
+		return false, fmt.Errorf("创建目录失败: %w", err)
+	}
+	utils.Info("目录创建成功", utils.String("path", filePath))
+	return true, nil
+}
+
 // DeleteFile 删除文件或目录
 func (fs *FileService) DeleteFile(filePath string) error {
 	// 解析路径

@@ -660,6 +660,16 @@ export const AdminApi = {
     return request.get(fileUrl('/admin/files/list', path))
   },
 
+  // 创建公开目录（支持多级路径），返回 created/existed/failed
+  createDirectories(paths) {
+    return request.post('/admin/files/mkdir', { paths }, { skipSuccessToast: true })
+  },
+
+  // 批量检查公开目录是否存在，返回缺失的目录列表
+  checkDirectories(paths) {
+    return request.post('/admin/files/check-dirs', { paths }, { skipSuccessToast: true })
+  },
+
   move(oldPath, newPath) {
     return request.post('/admin/files/move', { path: oldPath, target_path: newPath }, { skipSuccessToast: true })
   },
