@@ -141,6 +141,7 @@ func (s *Service) runScanTimer(schedule cron.Schedule, cronExpr string) {
 // runScheduledScan 执行一次完整的定时扫描（public → temp）
 func (s *Service) runScheduledScan() {
 	scopes := []ScanScope{ScanScopePublic, ScanScopeTemp}
+	lifecycleCtx := s.lifecycleContext()
 
 	for _, scope := range scopes {
 		// 按配置跳过未启用的范围
@@ -165,7 +166,7 @@ func (s *Service) runScheduledScan() {
 			// 继续下一个 scope，不中断
 		}
 
-		// 等待当前 scope 扫描完成，同时响应停止信号
+		// 等待当前 scope 扫描完成，同时响应停止信号与进程关闭
 		for {
 			// 检查停止信号，避免扫描期间 StopScanTimer 被调后长时间无响应
 			s.mu.Lock()
@@ -189,7 +190,12 @@ func (s *Service) runScheduledScan() {
 				}
 				break
 			}
-			time.Sleep(2 * time.Second)
+			select {
+			case <-lifecycleCtx.Done():
+				// 进程关闭/热重启：扫描已被取消，直接退出等待
+				return
+			case <-time.After(2 * time.Second):
+			}
 		}
 	}
 

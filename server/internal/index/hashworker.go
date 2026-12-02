@@ -220,6 +220,15 @@ func (w *HashWorker) run(ctx context.Context) {
 		// 进度更新由定时协程负责，此处不再重复更新
 	}
 
+	// 进程关闭/热重启导致的中断：不再写库（数据库随后会被关闭），
+	// 任务保持进行中，残留的 pending 记录由下次启动的扫描重新触发。
+	if ctx.Err() != nil {
+		utils.Info("哈希计算已中断",
+			utils.Int64("done", totalDone),
+			utils.Int64("total", total))
+		return
+	}
+
 	w.mu.Lock()
 	w.progress.Running = false
 	w.progress.Current = ""

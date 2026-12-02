@@ -17,8 +17,9 @@ func (s *Service) StartScan() error {
 // 扫描完成后自动触发哈希计算
 // 注意：临时/私有文件元数据由数据库维护，直接跳过（在 Scanner.StartScanScope 中处理）
 func (s *Service) StartScanByScope(scope ScanScope, trigger string) error {
-	// 使用独立的 Background Context，不绑定 HTTP 请求生命周期
-	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
+	// 绑定进程生命周期：关闭/热重启时取消扫描，避免后台长任务写已关闭的数据库。
+	// 单次扫描仍受 24 小时上限约束，防止异常卡死。
+	ctx, cancel := context.WithTimeout(s.lifecycleContext(), 24*time.Hour)
 	err := s.scanner.StartScanScope(ctx, scope, trigger)
 	if err != nil {
 		cancel()
@@ -26,12 +27,19 @@ func (s *Service) StartScanByScope(scope ScanScope, trigger string) error {
 	}
 	// 扫描完成后释放 context
 	go func() {
+		defer cancel()
 		for {
+			select {
+			case <-ctx.Done():
+				// 进程关闭：不触发哈希、不更新完成时间，交给下次启动重新扫描
+				return
+			case <-time.After(5 * time.Second):
+			}
+
 			progress := s.scanner.GetScopeProgress(scope)
 			if progress.Status == ScanStatusCompleted || progress.Status == ScanStatusFailed {
-				cancel()
 				if progress.Status == ScanStatusCompleted {
-					s.hashWorker.Trigger(context.Background())
+					s.hashWorker.Trigger(ctx)
 					s.mu.Lock()
 					s.lastScanEnd = utils.Now()
 					s.currentScope = ""
@@ -42,7 +50,6 @@ func (s *Service) StartScanByScope(scope ScanScope, trigger string) error {
 				}
 				return
 			}
-			time.Sleep(5 * time.Second)
 		}
 	}()
 	return nil
@@ -58,9 +65,11 @@ func (s *Service) GetScanProgressByScope(scope ScanScope) ScanProgress {
 	return s.scanner.GetScopeProgress(scope)
 }
 
-// TriggerHash 触发哈希计算（不阻塞，哈希 worker 后台执行）
-func (s *Service) TriggerHash(ctx context.Context) {
-	s.hashWorker.Trigger(ctx)
+// TriggerHash 触发哈希计算（不阻塞，哈希 worker 后台执行）。
+// 哈希计算属进程级长任务，统一绑定索引服务的进程生命周期上下文，
+// 使关闭/热重启时能中断在途计算，避免继续写即将关闭的数据库。
+func (s *Service) TriggerHash(_ context.Context) {
+	s.hashWorker.Trigger(s.lifecycleContext())
 }
 
 // GetHashProgress 获取哈希计算进度

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -44,6 +45,31 @@ type Service struct {
 	// Windows 会先上报目标路径的 Remove，再上报 Rename，按 Remove 软删会误删刚写入的索引。
 	uploadTargets   map[string]int
 	uploadTargetsMu sync.Mutex
+
+	// 进程生命周期上下文：关闭/热重启时取消，使全量扫描、哈希计算等后台长任务及时退出。
+	lifecycleMu  sync.RWMutex
+	lifecycleCtx context.Context
+}
+
+// SetLifecycleContext 注入进程生命周期上下文（由主循环在启动 worker 前设置）。
+// 未注入时后台任务退化为 Background 语义（与旧行为一致）。
+func (s *Service) SetLifecycleContext(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	s.lifecycleMu.Lock()
+	s.lifecycleCtx = ctx
+	s.lifecycleMu.Unlock()
+}
+
+// lifecycleContext 返回进程生命周期上下文。
+func (s *Service) lifecycleContext() context.Context {
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	if s.lifecycleCtx == nil {
+		return context.Background()
+	}
+	return s.lifecycleCtx
 }
 
 // TaskRecorder 任务记录接口（解耦 index 包对 services 包的依赖）
