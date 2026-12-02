@@ -33,6 +33,8 @@ const (
 	auditFlushInterval = time.Second
 	// ApiKeyCallRetentionDays 审计明细保留天数，超期由清理 worker 删除（避免明细表无界增长）
 	ApiKeyCallRetentionDays = 90
+	// auditDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
+	auditDrainTimeout = 10 * time.Second
 )
 
 // 审计中间件与鉴权闸门之间传递「本次请求使用了哪个 API Key」的上下文键。
@@ -153,10 +155,14 @@ func (w *ApiKeyAuditWriter) Submit(rec *models.ApiKeyCallLog) bool {
 	return true
 }
 
-// Stop 停止写入器，排空已排队记录后返回
+// Stop 停止写入器，排空已排队记录后返回；
+// 超过 auditDrainTimeout 仍未排空则放弃等待，避免 DB 卡顿拖住关闭流程。
 func (w *ApiKeyAuditWriter) Stop() {
 	w.once.Do(func() { close(w.done) })
-	w.wg.Wait()
+	if !utils.WaitGroupTimeout(&w.wg, auditDrainTimeout) {
+		utils.Warn("API Key 调用审计写入器排空超时，放弃等待",
+			utils.Int("timeout_seconds", int(auditDrainTimeout/time.Second)))
+	}
 	_ = w.spill.Close()
 }
 

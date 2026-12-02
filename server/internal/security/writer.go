@@ -24,6 +24,8 @@ const (
 	// writerFlushInterval 单个 worker 攒批落库的时间兜底：即使不满 writerBatchSize 也按该间隔刷库，
 	// 避免低流量时事件长期滞留内存（只有攒满一批或进程退出时才落库）
 	writerFlushInterval = time.Second
+	// writerDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
+	writerDrainTimeout = 10 * time.Second
 )
 
 // SecurityEventWriter 有界异步安全事件写入器。
@@ -145,10 +147,14 @@ func (w *SecurityEventWriter) Submit(ev *models.SecurityEvent) bool {
 	return true
 }
 
-// Stop 停止写入器，等待所有 worker 处理完已排队记录后返回
+// Stop 停止写入器，等待所有 worker 处理完已排队记录后返回；
+// 超过 writerDrainTimeout 仍未排空则放弃等待，避免 DB 卡顿拖住关闭流程（未写完的记录已在应急文件里）。
 func (w *SecurityEventWriter) Stop() {
 	w.once.Do(func() { close(w.done) })
-	w.wg.Wait()
+	if !utils.WaitGroupTimeout(&w.wg, writerDrainTimeout) {
+		utils.Warn("安全事件写入器排空超时，放弃等待",
+			utils.Int("timeout_seconds", int(writerDrainTimeout/time.Second)))
+	}
 	_ = w.spill.Close()
 }
 

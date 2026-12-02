@@ -22,6 +22,8 @@ const (
 	// recordWriterFlushInterval 攒批的最长等待时间：低流量下不满一批也要按时落库，
 	// 否则记录会一直滞留内存中，管理界面看不到（只能等攒满一批或进程退出时才写入）。
 	recordWriterFlushInterval = time.Second * 3
+	// recordWriterDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
+	recordWriterDrainTimeout = 10 * time.Second
 )
 
 // RecordWriter 有界异步操作记录写入器。
@@ -165,11 +167,15 @@ func (w *RecordWriter) Submit(rec *models.OperationRecord) bool {
 }
 
 // Stop 停止写入器，等待所有 worker 处理完已排队的记录后返回。
+// 超过 recordWriterDrainTimeout 仍未排空则放弃等待，避免 DB 卡顿拖住关闭流程。
 func (w *RecordWriter) Stop() {
 	w.once.Do(func() {
 		close(w.done)
 	})
-	w.wg.Wait()
+	if !utils.WaitGroupTimeout(&w.wg, recordWriterDrainTimeout) {
+		utils.Warn("操作记录写入器排空超时，放弃等待",
+			utils.Int("timeout_seconds", int(recordWriterDrainTimeout/time.Second)))
+	}
 	_ = w.spill.Close()
 }
 

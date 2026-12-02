@@ -19,6 +19,8 @@ const (
 	DownloadCountBuffer = 1024
 	// downloadCountBatchSize 单条 CASE 批量 UPDATE 覆盖的最大路径数
 	downloadCountBatchSize = 500
+	// downloadCountDrainTimeout 退出时等待排空的上限：排空是尽力而为，DB 卡顿时不能让关闭流程无限期挂住
+	downloadCountDrainTimeout = 10 * time.Second
 )
 
 // downloadCountRecorder 下载计数批量记录器。
@@ -79,6 +81,7 @@ func SubmitDownloadCountIncrement(fullPath string) {
 }
 
 // StopDownloadCountRecorder 停止记录器并排空未落库计数（进程退出/热重启前调用）。
+// 超过 downloadCountDrainTimeout 仍未排空则放弃等待，避免 DB 卡顿拖住关闭流程。
 func StopDownloadCountRecorder() {
 	countRecLock.Lock()
 	r := countRec
@@ -90,7 +93,10 @@ func StopDownloadCountRecorder() {
 	close(r.done)
 	countRecLock.Unlock()
 
-	r.wg.Wait()
+	if !utils.WaitGroupTimeout(&r.wg, downloadCountDrainTimeout) {
+		utils.Warn("下载计数记录器排空超时，放弃等待",
+			utils.Int("timeout_seconds", int(downloadCountDrainTimeout/time.Second)))
+	}
 }
 
 func (r *downloadCountRecorder) worker() {
