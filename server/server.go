@@ -39,6 +39,11 @@ func (rt *runCtx) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// 索引服务的后台长任务（全量扫描、哈希计算）绑定主上下文：
+	// 关闭进程时随 cancel() 中断，避免继续写即将关闭的数据库；
+	// 配置热重启不取消主上下文，因此这些任务不受热重启影响。
+	rt.indexService.SetLifecycleContext(ctx)
+
 	// 注册热更新钩子（内联处理无需重启的逻辑，信号通知主循环重启 worker）
 	appconfig.AddOnSaveHook(func() {
 		// 1. JWT 密钥热更新（简单内联处理，无需重启）
