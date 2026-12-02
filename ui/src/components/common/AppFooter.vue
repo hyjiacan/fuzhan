@@ -117,7 +117,7 @@
                   <div class="tab-scroll">
                     <h4>端点</h4>
                     <ul>
-                      <li>服务地址：<code>{{ mcpEndpoint }}</code>（仅支持 streamable-HTTP）</li>
+                      <li>服务地址：<code>{{ mcpEndpoint }}</code>（仅支持 streamable-HTTP，非流式）</li>
                       <li>凭证：完全复用 Open API —— 管理后台创建的 API Key，或登录后的 Web 会话 JWT；<strong>不支持匿名访问</strong></li>
                       <li>权限：API Key 的 scope 与允许路径与 Open API 一致；越权操作返回权限不足</li>
                     </ul>

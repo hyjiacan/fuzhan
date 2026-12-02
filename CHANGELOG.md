@@ -23,6 +23,7 @@
 
 ### 更改
 
+- **MCP 改为非流式**：`/api/v1/mcp` 关闭 SSE 监听流（`mcpserver.WithDisableStreaming`）——`POST` 响应恒为单个 `application/json`，`GET` 按规范返回 `405`，`DELETE` 在无状态模式下无实际动作。服务端本就不发送通知/sampling/roots，长连接只白占连接与 goroutine，还会在调用审计/访问日志里表现为「耗时数秒至数分钟」的假慢请求，并容易被反向代理空闲超时切断而引发客户端周期性重连。客户端（Claude Desktop、Cursor 等）收到 405 会静默放弃监听，工具调用不受影响。(hyjiacan, 2026-12-02)
 - **前端构建移除 legacy 产物**：删除 `@vitejs/plugin-legacy`（含 `modernPolyfills`），主应用与 scalar 文档页统一 `build.target: 'es2020'` / `cssTarget: 'chrome90'`，`server/web` 产物由 218 文件 / 4.98MB 降至 141 文件 / 2.47MB；老旧浏览器不再有编译期兜底，改由 `ui/index.html` 内联守卫（能力探测 / `nomodule` / 资源与脚本错误 / 15s 看门狗）提示后跳转 `/lite`。(hyjiacan, 2026-12-02)
 - **版本号注入与发布流程规范**：构建脚本通过 `-ldflags -X fuzhan/internal/version.Version=<version>` 把发布版本注入二进制，`/api/v1/web/health`、`/api/v1/web/ready` 与 OpenAPI `info.version` 不再硬编码 `1.0.0`，与实际发布版本一致；发布流程（SemVer 版本号、CHANGELOG 定稿、打包、打标签、双远端推送与 Releases 回验）已写入开发指南。(hyjiacan, 2026-11-09)
 - **就绪检查移入受保护范围**：`GET /api/v1/ready` 迁移为 `GET /api/v1/web/ready`，改由登录守卫（LoginGate）保护；强制登录开启后未登录访问返回 401，避免就绪探测绕过登录边界。前端页脚健康状态、健康检查 `/api/v1/web/health` 仍保持匿名。(hyjiacan, 2026-10-31)

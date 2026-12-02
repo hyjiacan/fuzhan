@@ -190,7 +190,7 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 
 	// MCP 服务（基于 Open API 的 streamable-HTTP 端点）
 	// 功能开关独立（mcp.enabled），身份与授权复用 Open API：IP 白名单 / 频率限制 / auth_mode / scope；
-	// 不加 ResponseWrapperMiddleware：MCP 是 JSON-RPC + SSE 协议，响应由 mcp-go 直接写出，不能被统一响应信封包裹。
+	// 不加 ResponseWrapperMiddleware：MCP 是裸 JSON-RPC 协议（已禁用流式），响应由 mcp-go 直接写出，不能被统一响应信封包裹。
 	// 鉴权通过后把调用者身份（scope / 允许路径 / 角色）注入请求上下文，工具执行时进程内复用既有 handler。
 	mcpHandler := mcpmcp.NewHTTPHandler(mcpmcp.Handlers{
 		File:            rt.openAPIHandler,
@@ -218,6 +218,7 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	}
 	// 同时注册空路径与 catch-all：MCP 客户端常带尾斜杠，POST 不能依赖 301 重定向。
+	// GET 仍然注册：服务端已禁用流式，由 handler 按规范返回 405（未注册会变成 404）。
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
 		mcpGroup.Handle(method, "", serveMCP)
 		mcpGroup.Handle(method, "/*path", serveMCP)

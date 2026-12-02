@@ -611,12 +611,15 @@ Content-Type: application/json
 | 项目 | 说明 |
 |------|------|
 | 端点 | `/api/v1/mcp`（同时注册空路径与 `/*path`，兼容客户端尾斜杠） |
-| 传输 | 仅 streamable-HTTP（JSON-RPC + SSE），方法 `POST` / `GET` / `DELETE` |
+| 传输 | 仅 streamable-HTTP，**非流式**（见下方说明），方法 `POST` / `GET` / `DELETE` |
 | 功能开关 | `mcp.enabled`（与 `open_api.enabled` 独立，保存后热生效，关闭时返回 404） |
 | 鉴权 | 完全复用 Open API：`open_api.auth_mode`、IP 访问控制、频率限制、API Key scope 与允许路径 |
-| 响应信封 | **不使用**统一响应信封（JSON-RPC/SSE 由 mcp-go 直接写出） |
+| 响应信封 | **不使用**统一响应信封（裸 JSON-RPC 由 mcp-go 直接写出） |
 
 > 任何模式都不允许匿名访问：未开启强制登录时也必须携带 API Key 或已登录 Web 会话。
+
+**非流式说明**：服务端不发送任何服务端主动消息（工具变更通知已关闭），因此不提供 SSE 监听流——
+`POST` 响应恒为单个 `application/json`；`GET` 按规范返回 `405 Method Not Allowed`（客户端应静默放弃监听，不影响工具调用）；`DELETE` 在无状态模式下无实际动作，返回成功。
 
 ### 客户端接入示例
 

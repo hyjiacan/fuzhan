@@ -171,7 +171,7 @@ user, utils, webdav, webhook
 - `services`：业务服务（§5.2 关键文件：`upload_service/session/storage/finalizer`、`download_*`、`session_*`、`record_writer`、`task_service`、`temp_file_service`、`file_service`、`search_service`、`admin_service`、`auth_service`、`monitor_service`、`storage_alert_service`、`user_cleanup`、`disk_space_*`、`prealloc_*`、`builder.go`）。
 - `storage`：`storage.go`（接口）+ `local.go` / `s3.go` / `oss.go` / `webdav.go` + `factory.go`。
 - `file`：公开文件浏览/下载/预览/分片上传/私有存储/最近列表等 handler。
-- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。`mcp`：MCP streamable-HTTP handler 与 25 个工具定义（`mcp.go`，依赖 `github.com/mark3labs/mcp-go` v1.6.0）。
+- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。`mcp`：MCP streamable-HTTP handler（已禁用流式）与 25 个工具定义（`mcp.go`，依赖 `github.com/mark3labs/mcp-go` v1.6.0）。
 - `repositories`：审计/操作记录存储接口。`response`：统一响应体。
 
 ### 5.2 服务装配（`bootstrap.go` 阶段3，按顺序）
@@ -477,8 +477,9 @@ API Key / 索引记录 / Open API / 日志 / 资源
   - `GET /docs`（301 → `/scalar.html`）、`GET /openapi.json`：独立分组，走 `LoginRequiredWhenForced`，未开启强制登录时匿名可读，开启后需凭证，不做 scope 校验
   - 中间件链：功能开关 → IP 白名单 → 频率限制 → `ApiKeyAuditMiddleware`（API Key 调用审计，位于鉴权之前以覆盖 401/403）→ `AuthGateMiddleware` → `CallStatMiddleware` → `ResponseWrapperMiddleware`
   - API Key 的 `allowedPaths` 路径授权：越界操作 403；列表/搜索/重复文件按允许路径裁剪（搜索建议词在启用路径限制时为空）；Web 会话不受限制
-- `/api/v1/mcp`（`server/internal/mcp`）：MCP streamable-HTTP 端点，`POST|GET|DELETE`，同时注册空路径与 `/*path`（兼容客户端尾斜杠，避免 POST 被 301）
-  - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `ApiKeyAuditMiddleware` → `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（JSON-RPC/SSE 不能被统一信封包裹）
+- `/api/v1/mcp`（`server/internal/mcp`）：MCP streamable-HTTP 端点，**非流式**（`WithDisableStreaming`），`POST|GET|DELETE`，同时注册空路径与 `/*path`（兼容客户端尾斜杠，避免 POST 被 301）
+  - GET 监听流禁用：按规范直接返回 405，POST 响应恒为单个 `application/json`（服务端不发通知/sampling/roots，长连接无意义）
+  - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `ApiKeyAuditMiddleware` → `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（裸 JSON-RPC 不能被统一信封包裹）
   - 鉴权：与 `/api/v1/open` 完全一致，由 `open_api.auth_mode` 决定 —— `none` 模式接受 API Key 或已登录 Web 会话，`api_key` 模式只接受 API Key；任何模式都不允许匿名
   - 工具分三组（共 25 个）：
     - 文件操作：`files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates`、`files_rename`、`files_delete`

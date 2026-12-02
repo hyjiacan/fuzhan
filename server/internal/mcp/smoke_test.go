@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fuzhan/internal/openapi"
 
@@ -28,6 +29,35 @@ func mcpCall(t *testing.T, h http.Handler, body string) *httptest.ResponseRecord
 	return w
 }
 
+// TestStreamingDisabled 验证端点不提供 SSE 监听流：
+// GET 按规范直接 405（而不是挂起长连接），POST 响应保持普通 JSON。
+func TestStreamingDisabled(t *testing.T) {
+	h := NewHTTPHandler(Handlers{})
+
+	codes := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/mcp", nil)
+		req.Header.Set("Accept", "text/event-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		codes <- w.Code
+	}()
+	select {
+	case code := <-codes:
+		if code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET 应返回 405，实际 %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("GET 挂起了长连接，说明流式未被禁用")
+	}
+
+	w := mcpCall(t, h, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("POST 响应应为 application/json，实际 %s", ct)
+	}
+}
+
+// TestToolsListAndScopeGating 验证 tools/list 与未鉴权调用的行为。
 func TestToolsListAndScopeGating(t *testing.T) {
 	h := NewHTTPHandler(Handlers{})
 

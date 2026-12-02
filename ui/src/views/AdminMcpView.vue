@@ -41,7 +41,7 @@
         <template #header>
           <div class="card-head">
             <span>接入地址</span>
-            <span class="card-sub">仅支持 streamable-HTTP</span>
+            <span class="card-sub">仅支持 streamable-HTTP（非流式）</span>
           </div>
         </template>
         <el-form label-width="120px">
@@ -95,6 +95,7 @@
           <li>批量写备注需要 scope <code>open_api:files:notes</code>，<code>writer</code> 及以上权限默认包含。</li>
           <li><code>admin_*</code> 工具要求管理员 Web 会话，API Key 无法授予该权限。</li>
           <li>文件上传与二进制下载无法通过 MCP 传输，请直接调用 Open API。</li>
+          <li>端点为非流式：<code>POST</code> 返回普通 JSON，<code>GET</code> 监听流返回 405；服务端不推送通知，不影响工具调用。</li>
         </ul>
       </el-card>
     </template>

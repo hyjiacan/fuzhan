@@ -481,7 +481,7 @@ ftp://localhost:2121
 服务端内置 MCP（Model Context Protocol）服务，可让 Claude Desktop、Cursor 等 AI 客户端直接读写文件、查询索引与管理系统。
 
 - **开关与说明**：管理后台 → 「AI 集成」页 → 启用 MCP（对应配置项 `mcp.enabled`，保存后立即生效，无需重启）。该页同时展示接入地址、客户端配置片段、25 个工具清单与使用约束。
-- **端点**：`http://<host>:<port>/api/v1/mcp`，仅支持 streamable-HTTP。
+- **端点**：`http://<host>:<port>/api/v1/mcp`，仅支持 streamable-HTTP，且为**非流式**（`POST` 返回普通 JSON，`GET` 监听流返回 405，服务端不推送通知，不影响工具调用）。
 - **凭证**：完全复用 Open API —— 在管理后台创建 API Key，或直接使用登录后的 Web 会话 JWT；**不支持匿名访问**。
 - **接入示例**（写入客户端的 MCP Servers 配置，字段名以各客户端文档为准）：
 

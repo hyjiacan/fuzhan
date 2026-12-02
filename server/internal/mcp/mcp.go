@@ -2,6 +2,7 @@
 //
 // 实现要点：
 //   - 仅提供 streamable-HTTP 传输（挂载在 /api/v1/mcp），无 stdio；
+//   - 不提供流式能力：GET 监听流直接 405，POST 响应恒为单个 JSON，避免长连接占用与代理超时；
 //   - 工具直接进程内调用既有 handler，不走 HTTP 自调用，避免额外一跳；
 //   - 调用者身份（API Key 的 scope / 允许路径 / Web 会话角色）由路由中间件解析后注入 context，
 //     工具执行前按与 HTTP 路由一致的权限规则做前置校验。
@@ -53,6 +54,8 @@ type toolset struct {
 
 // NewHTTPHandler 构造 MCP streamable-HTTP 端点（http.Handler），可直接交给 gin 的 handler 转发。
 // 使用无状态模式：每个请求独立处理，不维护 MCP 会话，便于与现有路由/负载均衡共存。
+// 禁用流式：本服务不发送任何服务端主动消息（工具变更通知已关闭），SSE 监听流没有意义；
+// 关掉后 GET 返回 405（规范允许），POST 保持普通 JSON，不会留下悬挂的长连接。
 func NewHTTPHandler(h Handlers) http.Handler {
 	ts := &toolset{h: h}
 	s := mcpserver.NewMCPServer(
@@ -81,6 +84,9 @@ func NewHTTPHandler(h Handlers) http.Handler {
 		// 服务通常部署在反向代理之后（回环地址 + 公网 Host），
 		// 该保护会误拒正常请求；访问控制由 API Key 鉴权与 IP 白名单中间件承担。
 		mcpserver.WithDisableLocalhostProtection(true),
+		// 非流式：GET 直接 405，POST 恒为 JSON。工具全部是请求-响应式，
+		// 服务端不发通知/sampling/roots，无需保留 SSE 长连接。
+		mcpserver.WithDisableStreaming(true),
 	)
 	return mcpServer
 }

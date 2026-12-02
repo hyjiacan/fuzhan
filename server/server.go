@@ -214,7 +214,7 @@ func (rt *runCtx) run() {
 			srv := &http.Server{
 				Addr:    address,
 				Handler: r,
-				// 请求上下文挂到 workerCtx：关闭时 cancel() 会让在途请求（如 MCP 的 SSE 长连接）
+				// 请求上下文挂到 workerCtx：关闭时 cancel() 会让在途请求（如日志/资源的 SSE 长连接）
 				// 的 ctx 同步失效，handler 主动返回，无需等满优雅关闭超时后被强制断开。
 				BaseContext: func(net.Listener) context.Context { return workerCtx },
 			}
