@@ -262,8 +262,10 @@ func authFailureReason(c *gin.Context) string {
 // 普通读取请求的 401（令牌过期、未登录浏览）不构成安全事件。
 func recordRejectedSecurityEvent(c *gin.Context) {
 	status := c.Writer.Status()
-	// 降噪：前端 token 过期导致的自动轮询 GET 401 不是攻击行为，即便是管理端轮询也不入库
-	if status == http.StatusUnauthorized && isNonActivityRequest(c.Request.Method, c.Request.URL.Path) {
+	// 降噪：前端 token 过期导致的自动轮询 GET 401 不是攻击行为，即便是管理端轮询也不入库。
+	// 使用路由模板（FullPath）而非真实路径，避免用户可控路径以 /tasks 等结尾时绕过安全事件入库，
+	// 同时与 monitoring.go 的轮询判定保持同源。
+	if status == http.StatusUnauthorized && isNonActivityRequest(c.Request.Method, c.FullPath()) {
 		return
 	}
 

@@ -345,7 +345,9 @@ export const ChannelUtils = {
     web: { label: 'Web', type: '' },
     ftp: { label: 'FTP', type: 'warning' },
     webdav: { label: 'WebDAV', type: 'success' },
-    openapi: { label: 'Open API', type: 'danger' }
+    openapi: { label: 'Open API', type: 'danger' },
+    mcp: { label: 'MCP', type: 'info' },
+    cli: { label: 'CLI', type: 'info' }
   },
 
   // 渠道标识转展示名，未知/空值返回空串，交由调用方决定占位符

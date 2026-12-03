@@ -36,6 +36,8 @@ const (
 	GuardWebDAV      = "webdav"      // WebDAV
 	GuardFTP         = "ftp"         // FTP
 	GuardDDoS        = "ddos"        // 高频/DDoS 检测
+	GuardOpenAPI     = "openapi"     // 开放 API
+	GuardMCP         = "mcp"         // MCP 服务
 )
 
 // SecurityEvent 安全事件记录

@@ -114,7 +114,7 @@ lightshare/
 - SQLite 默认：`<work_dir>/data/fuzhan.db`；`GetDataDir()` = `filepath.Join(WorkDir, "data")`；日志目录 `<work_dir>/logs`。
 - `database.driver`：空/`sqlite`、`mysql`、`postgres`。**MariaDB 也填 `mysql`**（10.2+，10.5 已验证）——GORM 的 `Dialector.Name()` 对 MariaDB 返回 `mysql`，方言分支无需区分；MariaDB 同样不支持部分索引。注意 MariaDB 默认 `sql_mode` 不含 `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松。
 - 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
-- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。
+- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（页面入口）、`api.log`（Web 界面 API）、`webdav.log`、`openapi.log`、`mcp.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
 - 配置保存后执行 `RunOnSaveHooks`（热生效）；`AddOnSaveHook` 在 `server.go` 与 `runScanTimerWorker` 中注册。
 - **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook/message/logs`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
 
@@ -157,7 +157,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 ```
 access, accessguard, admin, appconfig, appconfig/api, auth,
 behavioranalytics, captcha, cli, constants, downloadticket, file, filedir,
-ftp, githubReleaseGetter, health, index, lite, mailer, mcp, message, middleware, models,
+ftp, githubReleaseGetter, health, index, lite, logchannel, mailer, mcp, message, middleware, models,
 monitor, online, openapi, repositories, resource, resources,
 response, search, security, services, setup, storage, telemetry, temp, uploadutil,
 user, utils, webdav, webhook
@@ -167,6 +167,7 @@ user, utils, webdav, webhook
 
 - `appconfig`：配置结构、加载/校验/写入/热保存钩子、DB 初始化（`database.go`）。
 - `middleware`：`auth.go`（AuthRequired/AuthOptional/RequireAdmin/LoginGate）、`cookie_auth.go`、`token_refresh.go`、`monitoring.go`、`audit.go`、`api_activity.go`、`response_wrapper.go`、`static_assets.go`、`download_guard.go`、`upload_guard.go`、`telemetry_guard.go`、`web_action.go`。
+- `logchannel`：按请求路径解析调用渠道（web/cli/mcp/openapi/webdav）与未匹配路由，供访问日志、在线 IP、错误分流共用。
 - `models`：GORM 模型（§6）。
 - `index`：索引表扫描/写入/一致性/依赖/哈希 worker/写入门控/文件监听（`scanner*.go`、`walker.go`、`syncer.go`、`hashworker.go`、`write_gate.go`、`file_gate.go`、`watch.go`、`watcher.go`、`consistency.go`、`scan_timer.go`、`records_service.go`、`scan_facade.go`、`service.go`、`handler.go`、`dependency*.go`、`upload_target.go`）。
 - `search`：Bluge 全文检索 + 文件名联想/纠错（`SearchIndex`、`ReconcileIndex`、`Handler`）。

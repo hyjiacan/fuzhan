@@ -207,5 +207,8 @@ func (rt *runCtx) newRouter() (*gin.Engine, *ftp.FTPHandler) {
 	// 顶层快捷入口与 Open API 路由组
 	rt.registerTopLevelRoutes(r)
 
+	// 启动校验：/api/v1/web 路由是否都登记了业务操作名，未登记的在启动日志中告警（不阻断启动）。
+	middleware.ValidateWebActionCoverage(r.Routes())
+
 	return r, ftpHandler
 }

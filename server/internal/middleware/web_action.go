@@ -1,8 +1,19 @@
 package middleware
 
-// webActionFallback 未登记路由的兜底操作名。
+import (
+	"net/http"
+	"strings"
+
+	"fuzhan/internal/constants"
+	"fuzhan/internal/utils"
+
+	"github.com/gin-gonic/gin"
+)
+
+// webActionFallback 未登记业务动作名的路由兜底操作名。
+// 未登记业务动作名的路由，配合 unmapped=true 字段便于检索；不再谎称是 Web 操作。
 // 新增 Web 路由时建议在此表补充具体业务操作名，便于在 api.log 中直接看出做了什么。
-const webActionFallback = "Web界面操作"
+const webActionFallback = "未登记操作"
 
 // webRouteActions 将「方法 + 路由模板」映射为具体业务操作名。
 // 键取自 gin 的 c.FullPath()（如 /api/v1/web/admin/users/:uuid/reset-password），
@@ -15,6 +26,10 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/config":            "读取系统配置",
 	"POST /api/v1/web/config":           "保存系统配置",
 	"GET /api/v1/web/config/partitions": "获取磁盘分区",
+	"GET /api/v1/web/runtime-config":    "读取运行时配置",
+
+	// 埋点
+	"POST /api/v1/web/telemetry/lite-fallback": "上报降级埋点",
 
 	// 监控统计
 	"GET /api/v1/web/monitor/storage":       "查看存储统计",
@@ -39,6 +54,9 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/auth/identity-confirm":                 "查询账号确认状态",
 	"POST /api/v1/web/auth/identity-confirm/bind":           "确认并绑定本地账号",
 	"POST /api/v1/web/auth/identity-confirm/create-account": "创建独立账号",
+	"POST /api/v1/web/auth/identity-notice/ack":             "确认身份提示",
+	"PUT /api/v1/web/auth/profile":                          "更新个人资料",
+	"DELETE /api/v1/web/auth/account":                       "注销账号",
 
 	// 个人中心
 	"GET /api/v1/web/user/login-logs":          "查看登录记录",
@@ -65,6 +83,9 @@ var webRouteActions = map[string]string{
 	"HEAD /api/v1/web/download/*path":           "下载文件",
 	"POST /api/v1/web/download/ticket":          "获取下载票据",
 	"POST /api/v1/web/files/url-info":           "获取文件信息",
+	"POST /api/v1/web/files/rename":             "重命名文件",
+	"POST /api/v1/web/files/move":               "移动文件",
+	"DELETE /api/v1/web/files":                  "删除文件",
 	"GET /api/v1/web/search/*query":             "搜索文件",
 	"GET /api/v1/web/search-suggest":            "搜索联想",
 	"GET /api/v1/web/search-spellcheck":         "搜索拼写纠错",
@@ -143,6 +164,9 @@ var webRouteActions = map[string]string{
 	// 管理端：用户与会话
 	"GET /api/v1/web/admin/users":                            "查看用户列表",
 	"POST /api/v1/web/admin/users":                           "创建用户",
+	"POST /api/v1/web/admin/users/batch-delete":              "批量删除用户",
+	"POST /api/v1/web/admin/users/batch-disable":             "批量禁用用户",
+	"POST /api/v1/web/admin/users/batch-convert-local":       "批量转为本地账号",
 	"PUT /api/v1/web/admin/users/:id/reset-password":         "重置用户密码",
 	"POST /api/v1/web/admin/users/:id/auth-bindings":         "绑定外部身份",
 	"POST /api/v1/web/admin/users/:id/convert-local":         "转为本地账号",
@@ -174,6 +198,7 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/admin/behavior-analytics/heatmap":   "查看下载热力图",
 	"GET /api/v1/web/admin/behavior-analytics/aggregate": "查看行为聚合数据",
 	"GET /api/v1/web/admin/behavior-analytics/lifecycle": "查看文件生命周期分析",
+	"GET /api/v1/web/admin/behavior-analytics/channels":  "查看渠道分析",
 
 	// 管理端：证书与网络
 	"POST /api/v1/web/admin/tls/certificate":   "上传 TLS 证书",
@@ -181,9 +206,12 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/admin/network-interfaces": "获取网卡列表",
 
 	// 管理端：文件管理
-	"GET /api/v1/web/admin/files/list/*path": "管理端浏览目录",
-	"POST /api/v1/web/admin/files/move":      "移动文件",
-	"DELETE /api/v1/web/admin/files":         "删除文件",
+	"GET /api/v1/web/admin/files/list/*path":       "管理端浏览目录",
+	"POST /api/v1/web/admin/files/move":            "移动文件",
+	"POST /api/v1/web/admin/files/mkdir":           "创建目录",
+	"POST /api/v1/web/admin/files/check-dirs":      "检查目录",
+	"GET /api/v1/web/admin/files/download-records": "查看下载记录",
+	"DELETE /api/v1/web/admin/files":               "删除文件",
 
 	// 管理端：URL 下载任务
 	"GET /api/v1/web/admin/url-tasks":            "查看 URL 下载任务",
@@ -200,6 +228,7 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/admin/api-keys":            "查看 API Key 列表",
 	"POST /api/v1/web/admin/api-keys":           "创建 API Key",
 	"GET /api/v1/web/admin/api-keys/:id":        "查看 API Key 详情",
+	"PUT /api/v1/web/admin/api-keys/:id":        "更新 API Key",
 	"PUT /api/v1/web/admin/api-keys/:id/status": "更新 API Key 状态",
 	"DELETE /api/v1/web/admin/api-keys/:id":     "删除 API Key",
 
@@ -221,23 +250,66 @@ var webRouteActions = map[string]string{
 	"DELETE /api/v1/web/admin/index/dependencies/:id":      "删除文件依赖",
 
 	// 管理端：OpenAPI 统计
-	"GET /api/v1/web/admin/open-api/stats":  "查看开放 API 调用统计",
-	"GET /api/v1/web/admin/open-api/scopes": "查看开放 API 权限目录",
+	"GET /api/v1/web/admin/open-api/stats":               "查看开放 API 调用统计",
+	"GET /api/v1/web/admin/open-api/scopes":              "查看开放 API 权限目录",
+	"GET /api/v1/web/admin/open-api/call-logs":           "查看 API 调用日志",
+	"GET /api/v1/web/admin/open-api/call-logs/aggregate": "查看 API 调用聚合",
 
 	// 管理端：日志与资源监控
-	"GET /api/v1/web/admin/logs/files":        "查看日志文件列表",
-	"GET /api/v1/web/admin/logs/tail":         "读取日志内容",
-	"GET /api/v1/web/admin/logs/stream":       "订阅日志流",
-	"GET /api/v1/web/admin/resource/snapshot": "查看服务器资源快照",
-	"GET /api/v1/web/admin/resource/history":  "查看服务器资源历史",
-	"GET /api/v1/web/admin/resource/stream":   "订阅服务器资源流",
+	"GET /api/v1/web/admin/logs/files":              "查看日志文件列表",
+	"GET /api/v1/web/admin/logs/tail":               "读取日志内容",
+	"GET /api/v1/web/admin/logs/stream":             "订阅日志流",
+	"GET /api/v1/web/admin/resource/snapshot":       "查看服务器资源快照",
+	"GET /api/v1/web/admin/resource/history":        "查看服务器资源历史",
+	"GET /api/v1/web/admin/resource/stream":         "订阅服务器资源流",
+	"GET /api/v1/web/admin/telemetry/lite-fallback": "查看降级埋点",
 }
 
-// webActionLabel 返回 Web 渠道请求的业务操作名，用于访问日志的 message。
-// 未登记的路由回退到通用名称，路由详情仍由 action 字段记录。
-func webActionLabel(method, route string) string {
+// webActionLabel 返回 Web 渠道请求的业务操作名与是否命中兜底（未登记）。
+func webActionLabel(method, route string) (label string, unmapped bool) {
 	if label, ok := webRouteActions[method+" "+route]; ok {
-		return label
+		return label, false
 	}
-	return webActionFallback
+	return webActionFallback, true
+}
+
+// webEntryActionLabel 返回浏览器页面入口（非 /api/）请求的动作名，写入 access.log。
+// route 为 gin 路由模板；未匹配路由已在渠道分派中按 unmatched 处理，不会走到这里。
+func webEntryActionLabel(method, route string) string {
+	switch {
+	case route == "/" && method == http.MethodGet:
+		return "访问首页"
+	case route == "/share/:code" && method == http.MethodGet:
+		return "分享下载"
+	case route == "/download/*path" && (method == http.MethodGet || method == http.MethodHead):
+		return "下载文件"
+	case route == "/lite/*path" && (method == http.MethodGet || method == http.MethodPost):
+		return "轻量版访问"
+	case route == "/scalar.html" && method == http.MethodGet:
+		return "查看 API 文档"
+	default:
+		return "HTTP请求"
+	}
+}
+
+// ValidateWebActionCoverage 检查已注册的 /api/v1/web 路由是否都在 webRouteActions 中登记，
+// 返回缺失清单（"METHOD 路由模板"）；生产环境仅告警，不阻断启动。
+func ValidateWebActionCoverage(routes []gin.RouteInfo) []string {
+	missing := make([]string, 0)
+	for _, route := range routes {
+		if !strings.HasPrefix(route.Path, constants.WebPathPrefix) {
+			continue
+		}
+		key := route.Method + " " + route.Path
+		if _, ok := webRouteActions[key]; !ok {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		utils.Warn("存在未登记业务操作名的 Web 路由",
+			utils.Int("count", len(missing)),
+			utils.String("routes", strings.Join(missing, ", ")),
+		)
+	}
+	return missing
 }

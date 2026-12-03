@@ -6,6 +6,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fuzhan/internal/constants"
+
 	"gorm.io/gorm"
 )
 
@@ -90,10 +92,10 @@ const (
 
 	// Channel 操作渠道（operation_records.channel），区分「通过哪种接入方式」产生该操作。
 	// 不设数据库默认值（见 OperationRecord.Channel 注释），各写入点显式赋值。
-	ChannelWeb     = "web"     // Web 页面与 /api/v1/web HTTP 接口
-	ChannelFTP     = "ftp"     // FTP 服务
-	ChannelWebDAV  = "webdav"  // WebDAV 服务
-	ChannelOpenAPI = "openapi" // Open API（/api/v1/open）
+	ChannelWeb     = constants.ChannelWeb     // Web 页面与 /api/v1/web HTTP 接口
+	ChannelFTP     = constants.ChannelFTP     // FTP 服务
+	ChannelWebDAV  = constants.ChannelWebDAV  // WebDAV 服务
+	ChannelOpenAPI = constants.ChannelOpenAPI // Open API（/api/v1/open）
 )
 
 // OperationRecord 操作记录

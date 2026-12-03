@@ -30,13 +30,15 @@ var logFileNames = []string{
 	"webdav.log",
 	"ftp.log",
 	"openapi.log",
+	"mcp.log",
+	"cli.log",
 	"login.log",
 	"register.log",
 }
 
 // logRotatedPattern 匹配 lumberjack 轮转产物：<name>-2026-10-25T14-30-05.123.log
 var logRotatedPattern = regexp.MustCompile(
-	`^(app|error|access|api|webdav|ftp|openapi|login|register)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}\.log$`,
+	`^(app|error|access|api|webdav|ftp|openapi|mcp|cli|login|register)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}\.log$`,
 )
 
 // logANSIRe 匹配终端颜色转义序列（旧版本 app.log/error.log 曾使用

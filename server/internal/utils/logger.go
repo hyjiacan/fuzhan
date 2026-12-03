@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fuzhan/internal/constants"
+	"fuzhan/internal/logchannel"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"gopkg.in/natefinch/lumberjack.v2"
@@ -49,6 +50,9 @@ type LoggerManager struct {
 	webdavLogger  *zap.Logger
 	ftpLogger     *zap.Logger
 	openapiLogger *zap.Logger
+	// MCP / CLI 客户端调用
+	mcpLogger *zap.Logger
+	cliLogger *zap.Logger
 	// 认证类事件日志按事件类型分离（access_log 开启时生效）：
 	// 登录事件写入 login.log，注册事件写入 register.log，便于分别审计与排查。
 	loginLogger    *zap.Logger
@@ -143,6 +147,12 @@ func (lm *LoggerManager) syncLoggers() {
 	}
 	if lm.openapiLogger != nil {
 		lm.openapiLogger.Sync()
+	}
+	if lm.mcpLogger != nil {
+		lm.mcpLogger.Sync()
+	}
+	if lm.cliLogger != nil {
+		lm.cliLogger.Sync()
 	}
 	if lm.loginLogger != nil {
 		lm.loginLogger.Sync()
@@ -244,6 +254,8 @@ func (lm *LoggerManager) setup() error {
 		lm.webdavLogger = lm.createChannelLogger("webdav.log", encoderConfig)
 		lm.ftpLogger = lm.createChannelLogger("ftp.log", encoderConfig)
 		lm.openapiLogger = lm.createChannelLogger("openapi.log", encoderConfig)
+		lm.mcpLogger = lm.createChannelLogger("mcp.log", encoderConfig)
+		lm.cliLogger = lm.createChannelLogger("cli.log", encoderConfig)
 
 		// 认证事件日志按事件类型分离：login.log / register.log。
 		// 登录与注册互不干扰，便于分别审计与排查。
@@ -256,6 +268,8 @@ func (lm *LoggerManager) setup() error {
 		lm.webdavLogger = nil
 		lm.ftpLogger = nil
 		lm.openapiLogger = nil
+		lm.mcpLogger = nil
+		lm.cliLogger = nil
 		lm.loginLogger = nil
 		lm.registerLogger = nil
 	}
@@ -418,6 +432,16 @@ func OpenAPIAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.openapiLogger })
 }
 
+// MCPAccessLogger 获取 MCP 访问日志器（mcp.log）
+func MCPAccessLogger() *zap.Logger {
+	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.mcpLogger })
+}
+
+// CLIAccessLogger 获取 CLI 访问日志器（cli.log）
+func CLIAccessLogger() *zap.Logger {
+	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.cliLogger })
+}
+
 // LoginLogger 获取登录事件日志器（login.log）
 func LoginLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.loginLogger })
@@ -429,20 +453,23 @@ func RegisterLogger() *zap.Logger {
 }
 
 // IsWebDAVPath 判断请求路径是否属于 WebDAV 渠道。
+// 兼容旧调用点的薄封装，判定逻辑统一由 logchannel.Resolve 提供。
 func IsWebDAVPath(path string) bool {
-	return path == constants.WebDAVPathPrefix || strings.HasPrefix(path, constants.WebDAVPathPrefix+"/")
+	return logchannel.Resolve(path) == constants.ChannelWebDAV
 }
 
-// IsAPIPath 判断请求路径是否属于 HTTP API 渠道（WebDAV 亦以 /api/ 开头，
-// 调用方需先判定 IsWebDAVPath）。
+// IsAPIPath 判断请求路径是否属于 HTTP API 渠道（WebDAV / 开放 API 除外）。
+// 兼容旧调用点的薄封装：语义为「非 webdav 也非 openapi 的 API 或页面入口请求」，
+// 因此 mcp、cli 渠道同样返回 true，调用方若有更细的渠道需求请直接使用 logchannel.Resolve。
 func IsAPIPath(path string) bool {
-	return strings.HasPrefix(path, constants.APIPathPrefix)
+	kind := logchannel.Resolve(path)
+	return kind != "" && kind != constants.ChannelWebDAV && kind != constants.ChannelOpenAPI
 }
 
-// IsOpenAPIPath 判断请求路径是否属于开放 API 渠道（同样以 /api/ 开头，
-// 调用方需在 IsWebDAVPath 之后、IsAPIPath 之前判定）。
+// IsOpenAPIPath 判断请求路径是否属于开放 API 渠道。
+// 兼容旧调用点的薄封装，判定逻辑统一由 logchannel.Resolve 提供。
 func IsOpenAPIPath(path string) bool {
-	return path == constants.OpenAPIPathPrefix || strings.HasPrefix(path, constants.OpenAPIPathPrefix+"/")
+	return logchannel.Resolve(path) == constants.ChannelOpenAPI
 }
 
 // Debug 调试日志
@@ -590,6 +617,16 @@ func OpenAPIDebug(msg string, fields ...zap.Field) {
 	OpenAPIAccessLogger().Debug(msg, fields...)
 }
 
+// MCPAccess 记录 MCP 客户端访问日志（写入 mcp.log）。
+func MCPAccess(msg string, fields ...zap.Field) {
+	MCPAccessLogger().Info(msg, fields...)
+}
+
+// CLIAccess 记录 CLI 客户端访问日志（写入 cli.log）。
+func CLIAccess(msg string, fields ...zap.Field) {
+	CLIAccessLogger().Info(msg, fields...)
+}
+
 // OpenAPIWarn 开放 API 警告日志（写入 openapi.log）
 func OpenAPIWarn(msg string, fields ...zap.Field) {
 	OpenAPIAccessLogger().Warn(msg, fields...)
@@ -639,6 +676,12 @@ func Sync() {
 	}
 	if lm.openapiLogger != nil {
 		lm.openapiLogger.Sync()
+	}
+	if lm.mcpLogger != nil {
+		lm.mcpLogger.Sync()
+	}
+	if lm.cliLogger != nil {
+		lm.cliLogger.Sync()
 	}
 	if lm.loginLogger != nil {
 		lm.loginLogger.Sync()

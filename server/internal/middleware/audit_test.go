@@ -88,7 +88,7 @@ func collectRejectedWith(t *testing.T, method, path string, markGuard bool, stat
 func TestAudit_ReadUnauthorized_NotRecorded(t *testing.T) {
 	// 普通读取请求的 401（令牌过期、未登录浏览）不构成安全事件
 	for _, path := range []string{
-		"/api/v1/admin/security/events/unread-summary", // 轮询类
+		"/api/v1/web/admin/security/events/unread-summary", // 轮询类
 		"/api/v1/files", // 普通读取
 	} {
 		if evs := collectRejected(t, "GET", path, false, http.StatusUnauthorized); len(evs) != 0 {
