@@ -527,6 +527,35 @@ type Config struct {
 	Resource  ResourceConfig    `yaml:"resource"` // 服务器资源监控配置
 	Webhook   WebhookConfig     `yaml:"webhook"`  // Webhook 通知配置
 	Message   MessageConfig     `yaml:"message"`  // 消息中心配置
+	Logs      LogsConfig        `yaml:"logs"`     // 数据库日志自动清理配置
+}
+
+// LogsConfig 数据库日志自动清理配置。
+// 覆盖登录日志（login_logs）、安全事件（security_events）与降级埋点（lite_fallback_events）。
+// 默认关闭：审计类数据默认不自动删除，需管理员显式开启并确认保留天数。
+type LogsConfig struct {
+	// AutoCleanupEnabled 是否启用自动清理，默认 false。
+	AutoCleanupEnabled bool `yaml:"auto_cleanup_enabled"`
+	// CleanupCronExpression 清理周期（5 段 cron），默认 "0 5 * * *"（每天 05:00）。
+	CleanupCronExpression string `yaml:"cleanup_cron_expression,omitempty"`
+	// RetentionDays 日志保留天数（按 created_at 判断），默认 90。
+	RetentionDays int `yaml:"retention_days,omitempty"`
+}
+
+// EffectiveCleanupCron 返回清理周期（空值时取默认每天 05:00）。
+func (c LogsConfig) EffectiveCleanupCron() string {
+	if strings.TrimSpace(c.CleanupCronExpression) == "" {
+		return "0 5 * * *"
+	}
+	return c.CleanupCronExpression
+}
+
+// EffectiveRetentionDays 返回日志保留天数（<=0 时取默认 90）。
+func (c LogsConfig) EffectiveRetentionDays() int {
+	if c.RetentionDays <= 0 {
+		return 90
+	}
+	return c.RetentionDays
 }
 
 // MessageConfig 消息中心配置。

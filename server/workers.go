@@ -9,10 +9,12 @@ import (
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/index"
+	"fuzhan/internal/models"
 	"fuzhan/internal/openapi"
 	"fuzhan/internal/utils"
 
 	"github.com/robfig/cron/v3"
+	"gorm.io/gorm"
 )
 
 // runFTPWorker 运行 FTP 服务器，响应上下文取消时优雅关闭
@@ -159,6 +161,119 @@ func (rt *runCtx) runApiKeyCallRetentionWorker(ctx context.Context) {
 	}
 	runOnce("startup")
 	rt.runCronJob(ctx, "API Key 调用审计保留期清理", "30 4 * * *", "30 4 * * *", func() { runOnce("timer") })
+}
+
+// runDBCleanupWorker 按配置周期清理数据库内的日志类数据
+// （登录日志 login_logs、安全事件 security_events、降级埋点 lite_fallback_events）。
+// 默认关闭：审计数据默认不自动删除，需管理员在设置页显式开启并确认保留天数。
+func (rt *runCtx) runDBCleanupWorker(ctx context.Context) {
+	db := rt.db
+	if db == nil {
+		<-ctx.Done()
+		return
+	}
+
+	cleanupOnce := func(trigger string) {
+		cfg := appconfig.GlobalConfig.Logs
+		if !cfg.AutoCleanupEnabled {
+			return
+		}
+		retentionDays := cfg.EffectiveRetentionDays()
+		before := time.Now().UTC().AddDate(0, 0, -retentionDays)
+
+		var summaries []string
+		for _, target := range []struct {
+			name  string
+			model interface{}
+		}{
+			{"登录日志", &models.LoginLog{}},
+			{"安全事件", &models.SecurityEvent{}},
+			{"降级埋点", &models.LiteFallbackEvent{}},
+		} {
+			deleted, err := purgeBeforeBatched(db, target.model, before)
+			if err != nil {
+				utils.Warn("数据库日志清理失败",
+					utils.String("table", target.name), utils.Err(err))
+				continue
+			}
+			summaries = append(summaries, fmt.Sprintf("%s %d 条", target.name, deleted))
+		}
+		utils.Info("数据库日志清理完成",
+			utils.String("trigger", trigger),
+			utils.String("detail", strings.Join(summaries, "，")),
+			utils.Int("retention_days", retentionDays))
+	}
+
+	// 启动时先执行一次（仅开启时生效），之后按配置周期执行
+	cleanupOnce("startup")
+
+	// 周期解析结果保存在循环内，保存配置后自动按新表达式重算下次执行时间（热生效），
+	// 因此这里不复用 runCronJob（它在启动时固定表达式）。
+	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	const defaultExpr = "0 5 * * *"
+	var (
+		curExpr string
+		sched   cron.Schedule
+		next    time.Time
+	)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		expr := appconfig.GlobalConfig.Logs.EffectiveCleanupCron()
+		if expr != curExpr || sched == nil {
+			parsed, err := parser.Parse(expr)
+			if err != nil {
+				utils.Warn("数据库日志清理 cron 表达式无效，回退默认值",
+					utils.String("cron", expr), utils.String("default", defaultExpr), utils.Err(err))
+				parsed, _ = parser.Parse(defaultExpr)
+				expr = defaultExpr
+			}
+			sched = parsed
+			curExpr = expr
+			next = sched.Next(time.Now())
+			utils.Info("数据库日志清理下次执行时间",
+				utils.String("cron", expr), utils.String("next", next.Format("2006-01-02 15:04:05")))
+		}
+
+		if !next.IsZero() && !time.Now().Before(next) {
+			cleanupOnce("timer")
+			next = sched.Next(time.Now())
+			utils.Info("数据库日志清理下次执行时间",
+				utils.String("cron", curExpr), utils.String("next", next.Format("2006-01-02 15:04:05")))
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// purgeBeforeBatched 分批删除 created_at 早于 before 的记录，避免大表一次性删除产生长事务。
+// batchSize 控制单批条数（默认 2000），直到没有可删记录为止。
+func purgeBeforeBatched(db *gorm.DB, model interface{}, before time.Time) (int64, error) {
+	const batchSize = 2000
+	var total int64
+	for {
+		var ids []uint
+		if err := db.Model(model).Where("created_at < ?", before).
+			Limit(batchSize).Pluck("id", &ids).Error; err != nil {
+			return total, err
+		}
+		if len(ids) == 0 {
+			return total, nil
+		}
+		res := db.Where("id IN ?", ids).Delete(model)
+		total += res.RowsAffected
+		if res.Error != nil {
+			return total, res.Error
+		}
+		if len(ids) < batchSize {
+			return total, nil
+		}
+	}
 }
 
 // runIndexScanWorker 启动时按 scope 检测索引表是否为空，为空则触发全量扫描

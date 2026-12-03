@@ -96,6 +96,7 @@ lightshare/
 | search-reconcile | `runSearchReconcileWorker` | 等初始扫描结束 → cron 检索索引对齐 |
 | resource-monitor | `resourceCollector.Run` | 资源采样 |
 | storage-alert | `storageAlertService.Run` | 非 nil 才启动 |
+| db-log-cleanup | `runDBCleanupWorker` | `logs.auto_cleanup_enabled` 开启时启动即清理一次 + 按 `logs.cleanup_cron_expression` 周期清理（配置保存后自动重算周期，热生效） |
 
 - 收到 SIGINT/SIGTERM：取消 worker（`cancel()` 同时取消索引服务生命周期上下文，中断在途全量扫描/哈希计算）→ 等待（上限 30s，超时打印 goroutine 堆栈）→ 停 Watcher → 关检索索引 writer → 停 URL 上传调度器（取消在途下载，任务保留 `downloading` 待下次启动续传）→ 依次排空 `StopRecordWriter` / `StopDDoSDetector` / `StopWriter` / `StopApiKeyAuditWriter` / `StopDownloadCountRecorder` / `webhook.Stop()`。各写入器排空均有 10s 超时兜底（`utils.WaitGroupTimeout`），超时告警后放弃等待。第二次信号直接 `os.Exit(1)`。
 - Webhook 端点 worker 不在 `WorkerManager` 中：`webhook.Init` + `Start` 后常驻，每个端点一个 goroutine + 有界队列（默认 256）；配置保存钩子调用 `webhook.Sync` 增删端点 worker。`webhook.Stop()` 停止接收新事件，等待各端点队列排空（上限 10s），超时把剩余事件落盘到 `work_dir/webhook/spill/<url 哈希>.jsonl` 后关闭文件；队列满时同样落盘，由该端点 worker 在空闲/启动时按顺序回灌（认领文件后再投递，避免重复）。
@@ -115,13 +116,13 @@ lightshare/
 - 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
 - 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。
 - 配置保存后执行 `RunOnSaveHooks`（热生效）；`AddOnSaveHook` 在 `server.go` 与 `runScanTimerWorker` 中注册。
-- **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
+- **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook/message/logs`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
 
 ### 4.2 `Config` 结构（`internal/appconfig/config.go`，约 474 行）
 
 ```
 work_dir, app, account, server, database, storage, upload, download,
-ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, webhook, message
+ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, webhook, message, logs
 ```
 
 常用子项（`fuzhan.sample.yaml` 为准）：
@@ -144,6 +145,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `open_api`：`enabled`、`ip_access_mode`、`ip_whitelist`、`ip_blacklist`、`domain_whitelist`、`rate_limit_enabled`、`requests_per_minute`、`burst_size`、`auth_mode`（`none` / `api_key`）
 - `mcp`：仅 `enabled`。MCP（`/api/v1/mcp`）拥有独立功能开关，但**身份与授权完全复用 `open_api`**（`auth_mode`、IP 访问控制、频率限制、API Key scope 与路径授权），不单独维护第二套鉴权配置
 - `message`：`dedup_window_minutes`（同类消息聚合去重窗口，默认 5）、`retention_days`（消息保留天数，默认 90，每日 04:00 清理）。需在 `config_load.go` 的匿名 struct 与 `GlobalConfig` 赋值处同时登记，否则静默失效
+- `logs`：`auto_cleanup_enabled`（数据库日志自动清理开关，默认 false）、`cleanup_cron_expression`（清理周期，默认 `0 5 * * *`）、`retention_days`（保留天数，默认 90）。清理对象为 `login_logs`、`security_events`、`lite_fallback_events`，由 `runDBCleanupWorker` 分批删除 `created_at` 早于保留期的记录；同样需在 `config_load.go` 匿名 struct 与赋值处登记
 - 大小字段支持 `B/K/M/G/T`（含 `KB/MB/GB/TB`），无单位=字节；`ParseQuotaString` 解析。
 
 ---
@@ -511,6 +513,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runSearchReconcileWorker` | 等扫描结束 → `idxSearch` 为 nil 则不启动 → `ReconcileIndex` 并记录任务进度/详情 | `0 5 * * *` |
 | `runMessageRetentionWorker` | 启动立即清理一次，之后每日删除 `last_seen_at` 超过 `message.retention_days`（默认 90 天）的消息 | `0 4 * * *` |
 | `runApiKeyCallRetentionWorker` | 启动立即清理一次，之后每日删除 `created_at` 早于 90 天的 API Key 调用审计明细 | `30 4 * * *` |
+| `runDBCleanupWorker` | `logs.auto_cleanup_enabled` 开启时生效：启动立即清理一次 + 周期清理，分批（每批 2000）删除 `created_at` 早于 `logs.retention_days`（默认 90 天）的 `login_logs` / `security_events` / `lite_fallback_events` | `0 5 * * *` |
 | `runFTPWorker` | 启动 FTP，ctx 取消时 Stop；Stop 先主动 `Close()` 驱动记录的全部在线控制连接再关监听器（ftpserverlib 的 `Stop()` 只关监听器，在线连接不会自行退出，热重启会残留会话），关闭中拒绝新连接 | — |
 
 - 后台长任务（全量扫描、哈希计算）与检索索引对齐均绑定进程生命周期：`server.go` 的 `run()` 启动时调用 `indexService.SetLifecycleContext(ctx)`，`cancel()` 时在途任务随之中断（扫描 5s/2s 轮询改为 `select` 监听 ctx，哈希 `TriggerHash` 忽略调用方 ctx、统一用生命周期 ctx）。被取消时不写库、不置任务失败，交给下次启动重扫。

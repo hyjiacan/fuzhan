@@ -220,6 +220,7 @@ type SaveConfigRequest struct {
 	Security          appconfig.SecurityConfigDTO  `json:"security"`
 	Auth              appconfig.AuthConfigDTO      `json:"auth"`
 	Webhook           *appconfig.WebhookConfigDTO  `json:"webhook"`
+	Logs              appconfig.LogsConfigDTO      `json:"logs"`
 }
 
 // validateRootDirNames 校验共享目录名（路径最后一段）：不得与系统保留命名空间
@@ -847,6 +848,21 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		if req.Resource.RetentionDays > 0 {
 			appconfig.GlobalConfig.Resource.RetentionDays = req.Resource.RetentionDays
 			updates.Add("resource.retention_days", req.Resource.RetentionDays)
+		}
+	}
+
+	// —— 数据库日志自动清理 ——
+	// 周期与保留天数仅在提交有效值时写回，避免部分提交把既有配置清空。
+	if present("logs") {
+		appconfig.GlobalConfig.Logs.AutoCleanupEnabled = req.Logs.AutoCleanupEnabled
+		updates.Add("logs.auto_cleanup_enabled", req.Logs.AutoCleanupEnabled)
+		if expr := strings.TrimSpace(req.Logs.CleanupCronExpression); expr != "" {
+			appconfig.GlobalConfig.Logs.CleanupCronExpression = expr
+			updates.Add("logs.cleanup_cron_expression", expr)
+		}
+		if req.Logs.RetentionDays > 0 {
+			appconfig.GlobalConfig.Logs.RetentionDays = req.Logs.RetentionDays
+			updates.Add("logs.retention_days", req.Logs.RetentionDays)
 		}
 	}
 

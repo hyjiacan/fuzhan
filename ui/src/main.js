@@ -6,7 +6,7 @@ import store from '@/store'
 import { SetupApi, SystemApi, AuthApi } from '@/api'
 import { promptIdentityNotice } from '@/utils/identityNotice'
 import { AppError, ErrorCategory } from '@/utils/error'
-import { isCompatError, fallbackToLite } from '@/utils/compat'
+import { isCompatError, isAssetLoadError, fallbackToLite } from '@/utils/compat'
 
 // ElMessage / ElMessageBox 为 JS 函数式调用，不会被 unplugin-vue-components 的
 // ElementPlusResolver 自动注入样式，需在此按需导入，否则弹层无样式
@@ -130,9 +130,21 @@ async function loadConfigAndCheckSetup() {
     // 首屏骨架不必再等待登录态探测与完整配置。
     ensureMounted()
   } catch (e) {
-    // options/status 阶段失败：区分两类原因，避免「代码层不兼容」也被渲染成
+    // options/status 阶段失败：区分三类原因，避免「代码层不兼容」也被渲染成
     // 「后端不可用」的 Vue 占位页（此时 Vue 自身可能已经崩溃，占位页根本渲染不出来）。
-    if (isCompatError(e)) {
+    if (isAssetLoadError(e)) {
+      // 静态资源/分块 404：通常是前后端版本不一致，刷新即可恢复。
+      // 交给 index.html 守卫展示「仅刷新」提示，不引导降级到简洁模式。
+      if (typeof window.__FUZHAN_FALLBACK === 'function') {
+        compatFallbackTriggered = true
+        window.__FUZHAN_FALLBACK('chunk')
+      } else {
+        // 守卫不可用（理论上极少）时退回启动异常占位页，由用户手动刷新
+        isStartupError = true
+        store.setStartupError(true)
+        ensureMounted()
+      }
+    } else if (isCompatError(e)) {
       // 兼容/代码层错误：交给 index.html 内联守卫统一降级到简洁模式，不设置启动错误态。
       // 标记后 finally 不再兜底挂载：此时 Vue 可能已无法正常工作，挂载只会得到半残页面。
       compatFallbackTriggered = true

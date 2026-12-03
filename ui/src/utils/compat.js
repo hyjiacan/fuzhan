@@ -2,16 +2,19 @@
 // 判定规则与 index.html 内联守卫保持一致，避免两处判定漂移。
 // 兜底动作统一跳转到简洁模式（/lite），便于按 reason 归因。
 
-// 已知兼容性错误特征：
-// 1) 语法/模块加载层失败（老浏览器无法解析或加载现代产物）；
-// 2) 动态 import 分块加载失败（部署更新后旧 chunk 失效等）。
+// 已知兼容性错误特征（仅「浏览器跑不动」类，会导致完整版无法启动）。
 // 注意：`xxx is not a function|is not a constructor` 这类宽泛匹配会误伤真实业务 bug，
 // 因此这里只匹配「App 真正依赖、缺失必然崩溃」的已知 API 名白名单。
 const COMPAT_PATTERNS = [
   /SyntaxError|Unexpected token/i,
   /Importing a module script failed/i,
-  /dynamically imported module|Loading chunk|ChunkLoadError/i,
   /(Proxy|ResizeObserver|IntersectionObserver|structuredClone|Promise|Symbol|Map|Set|fetch|URL|crypto\.randomUUID) is not (a function|a constructor|defined)/i
+]
+
+// 资源加载失败特征：静态资源/分块 404，通常是前后端版本不一致或发布期间网络中断。
+// 这类问题刷新页面即可恢复，与浏览器能力无关，因此不降级到简洁模式。
+const ASSET_LOAD_PATTERNS = [
+  /dynamically imported module|Loading chunk|ChunkLoadError/i
 ]
 
 // 自动跳转偏好（localStorage）：'yes' 表示下次命中降级条件时直接跳转不再询问，
@@ -26,7 +29,7 @@ export const LITE_REASONS = {
   ua: { kind: '浏览器兼容', title: '浏览器内核过旧' },
   runtime: { kind: '浏览器兼容', title: '页面脚本运行出错' },
   asset: { kind: '资源加载', title: '页面资源加载失败' },
-  chunk: { kind: '资源加载', title: '页面分块资源加载失败' },
+  chunk: { kind: '资源加载', title: '页面资源版本不一致' },
   timeout: { kind: '性能', title: '页面加载超时' },
   jank: { kind: '性能', title: '页面响应缓慢' }
 }
@@ -38,7 +41,20 @@ export const LITE_REASONS = {
  */
 export function isCompatError(err) {
   const msg = String((err && (err.message || err)) || '') + ' ' + ((err && err.stack) || '')
+  // 资源加载失败不属于浏览器能力问题，交由 isAssetLoadError 单独处理
+  if (ASSET_LOAD_PATTERNS.some((re) => re.test(msg))) return false
   return COMPAT_PATTERNS.some((re) => re.test(msg))
+}
+
+/**
+ * 判断错误是否属于「静态资源 / 分块加载失败」（前后端版本不一致、资源 404）。
+ * 这类问题刷新页面即可恢复，不引导用户降级到简洁模式。
+ * @param {*} err 捕获到的异常
+ * @returns {boolean}
+ */
+export function isAssetLoadError(err) {
+  const msg = String((err && (err.message || err)) || '') + ' ' + ((err && err.stack) || '')
+  return ASSET_LOAD_PATTERNS.some((re) => re.test(msg))
 }
 
 /**

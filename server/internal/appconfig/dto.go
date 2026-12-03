@@ -38,6 +38,7 @@ type ConfigDTO struct {
 	Security          SecurityConfigDTO  `json:"security"`
 	Auth              AuthConfigDTO      `json:"auth"`
 	Webhook           *WebhookConfigDTO  `json:"webhook"`
+	Logs              LogsConfigDTO      `json:"logs"`
 }
 
 // AuthConfigDTO 认证配置 DTO
@@ -426,6 +427,13 @@ type ResourceConfigDTO struct {
 	RetentionDays    int  `json:"retention_days"`
 }
 
+// LogsConfigDTO 数据库日志自动清理配置 DTO
+type LogsConfigDTO struct {
+	AutoCleanupEnabled    bool   `json:"auto_cleanup_enabled"`
+	CleanupCronExpression string `json:"cleanup_cron_expression"`
+	RetentionDays         int    `json:"retention_days"`
+}
+
 // ParseOrDefault 解析配额字符串，失败时返回默认值
 func ParseOrDefault(s string, defaultVal int64) int64 {
 	if s == "" {
@@ -701,6 +709,11 @@ func (c *Config) ToDTO() ConfigDTO {
 				InsecureSkipVerify: c.Auth.OAuth2.InsecureSkipVerify,
 			},
 		},
+		Logs: LogsConfigDTO{
+			AutoCleanupEnabled:    c.Logs.AutoCleanupEnabled,
+			CleanupCronExpression: c.Logs.EffectiveCleanupCron(),
+			RetentionDays:         c.Logs.EffectiveRetentionDays(),
+		},
 	}
 }
 
@@ -898,6 +911,11 @@ func ConfigFromDTO(dto ConfigDTO) Config {
 	cfg.Resource.SamplingInterval = dto.Resource.SamplingInterval
 	cfg.Resource.CollectInterval = dto.Resource.CollectInterval
 	cfg.Resource.RetentionDays = dto.Resource.RetentionDays
+
+	// 数据库日志自动清理配置
+	cfg.Logs.AutoCleanupEnabled = dto.Logs.AutoCleanupEnabled
+	cfg.Logs.CleanupCronExpression = dto.Logs.CleanupCronExpression
+	cfg.Logs.RetentionDays = dto.Logs.RetentionDays
 
 	// 安全配置
 	cfg.Security.TrustProxy = dto.Security.TrustProxy

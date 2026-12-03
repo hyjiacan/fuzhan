@@ -444,3 +444,15 @@ resource:
 # message:
 #   dedup_window_minutes: 5     # 同类消息聚合去重窗口（分钟），默认 5
 #   retention_days: 90          # 消息保留天数，默认 90（超期消息每日 04:00 清理）
+
+# ----------------------------------------
+# 数据库日志自动清理
+# ----------------------------------------
+# 登录日志（login_logs）、安全事件（security_events）与降级埋点（lite_fallback_events）
+# 可按周期自动删除过期数据，避免审计类表无限增长。默认关闭；
+# 开启后按 cleanup_cron_expression 周期执行，删除 created_at 早于 retention_days 的记录。
+# 也可在管理后台「系统作业」弹窗中在线修改（保存后即时生效）。
+# logs:
+#   auto_cleanup_enabled: false         # 是否启用自动清理，默认 false
+#   cleanup_cron_expression: "0 5 * * *" # 清理周期，默认每天 05:00
+#   retention_days: 90                  # 日志保留天数，默认 90

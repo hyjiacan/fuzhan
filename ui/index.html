@@ -114,13 +114,13 @@
           asset: {
             kind: '资源加载',
             title: '页面资源加载失败',
-            hint: '脚本或样式文件没有加载完成，通常是网络中断或前后端版本不一致。',
+            hint: '页面脚本或样式与当前服务版本不一致（或网络中断），刷新页面即可恢复正常。',
             retry: true
           },
           chunk: {
             kind: '资源加载',
-            title: '页面分块资源加载失败',
-            hint: '升级后旧的资源文件已失效，或网络中断导致分块下载失败。',
+            title: '页面资源版本不一致',
+            hint: '检测到前后端版本不一致，旧的资源文件已失效，刷新页面即可恢复正常。',
             retry: true
           },
           timeout: {
@@ -241,6 +241,61 @@
             hint: '完整版页面在当前环境中无法正常运行。',
             retry: false
           }
+          /* 资源类失败（静态资源 404 / 分块失效）本质是前后端版本不一致，
+             刷新即可恢复，与浏览器能力无关，因此不提供「切换到简洁模式」入口，
+             也不自动跳转（避免把可自愈的问题引导成降级）。 */
+          if (code === 'asset' || code === 'chunk') {
+            var rbox = document.createElement('div')
+            rbox.id = 'compat-fallback'
+            rbox.style.cssText =
+              'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;' +
+              'justify-content:center;background:#f5f5f5;font:14px/1.6 -apple-system,"Microsoft YaHei",sans-serif;color:#303133'
+            rbox.innerHTML =
+              '<div style="max-width:520px;padding:26px 30px;background:#fff;border-radius:10px;' +
+              'box-shadow:0 4px 24px rgba(0,0,0,.08)">' +
+              '<div style="font-size:12px;color:#b25a00;margin-bottom:6px;letter-spacing:.5px">' +
+              esc(info.kind) +
+              '</div>' +
+              '<div style="font-size:17px;font-weight:600;margin-bottom:10px">' +
+              esc(info.title) +
+              '</div>' +
+              '<div style="color:#606266;line-height:1.7">' +
+              esc(info.hint) +
+              '</div>' +
+              (detail
+                ? '<div style="margin-top:6px;color:#909399;font-size:12px;line-height:1.6;word-break:break-all">具体信息：' +
+                  esc(detail) +
+                  '</div>'
+                : '') +
+              '<div style="margin-top:16px">' +
+              '<a id="compat-retry" href="javascript:void(0)" style="text-decoration:none">' +
+              '<span style="display:inline-block;padding:8px 20px;border-radius:6px;background:#b25a00;' +
+              'color:#fff;font-size:14px">刷新页面</span></a></div>' +
+              '<div style="margin-top:12px;font-size:13px">' +
+              '<a id="compat-stay" href="javascript:void(0)" style="color:#909399;text-decoration:none">暂不刷新，继续使用</a>' +
+              '</div>' +
+              '</div>'
+            ;(document.body || document.documentElement).appendChild(rbox)
+            var rretry = document.getElementById('compat-retry')
+            if (rretry) {
+              rretry.onclick = function () {
+                report('retry', code, { detail: detail })
+                location.reload()
+              }
+            }
+            // 允许关闭提示：缺失的非关键资源（如字体/图标样式）不影响主流程时，
+            // 不应把整页锁死在提示层上。
+            var rstay = document.getElementById('compat-stay')
+            if (rstay) {
+              rstay.onclick = function () {
+                report('stay', code, { detail: detail, auto: false })
+                rbox.parentNode && rbox.parentNode.removeChild(rbox)
+              }
+            }
+            report('prompt_shown', code, { detail: detail, auto: false })
+            return
+          }
+
           var pref = readPref()
           /* 自动跳转策略：
              1) 用户选过「下次自动跳转」→ 自动；选过「不自动」→ 只提示手动按钮；

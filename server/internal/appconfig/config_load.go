@@ -69,6 +69,7 @@ func readConfig() {
 		Resource  ResourceConfig    `yaml:"resource"`
 		Webhook   WebhookConfig     `yaml:"webhook"`
 		Message   MessageConfig     `yaml:"message"`
+		Logs      LogsConfig        `yaml:"logs"`
 	}
 
 	if err := yaml.Unmarshal(data, &tempConfig); err != nil {
@@ -139,6 +140,9 @@ func readConfig() {
 
 	// 加载消息中心配置
 	GlobalConfig.Message = tempConfig.Message
+
+	// 加载数据库日志自动清理配置
+	GlobalConfig.Logs = tempConfig.Logs
 
 	// 转换私有文件配额
 	var globalQuota, perUserQuota int64

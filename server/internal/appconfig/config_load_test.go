@@ -65,6 +65,10 @@ mcp:
 message:
   dedup_window_minutes: 15
   retention_days: 30
+logs:
+  auto_cleanup_enabled: true
+  cleanup_cron_expression: "0 6 * * *"
+  retention_days: 45
 `
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, ConfigFileName)
@@ -150,6 +154,17 @@ message:
 	}
 	if got := GlobalConfig.Message.EffectiveRetentionDays(); got != 30 {
 		t.Errorf("Message.RetentionDays = %d, want 30", got)
+	}
+
+	// logs 顶层节必须被 readConfig 加载，否则数据库日志自动清理配置静默失效
+	if !GlobalConfig.Logs.AutoCleanupEnabled {
+		t.Errorf("Logs.AutoCleanupEnabled = false, want true")
+	}
+	if got := GlobalConfig.Logs.EffectiveCleanupCron(); got != "0 6 * * *" {
+		t.Errorf("Logs.CleanupCronExpression = %q, want %q", got, "0 6 * * *")
+	}
+	if got := GlobalConfig.Logs.EffectiveRetentionDays(); got != 45 {
+		t.Errorf("Logs.RetentionDays = %d, want 45", got)
 	}
 }
 

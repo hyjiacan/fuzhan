@@ -309,6 +309,45 @@ func TestSecurityConfigDTORoundTrip(t *testing.T) {
 	}
 }
 
+// TestLogsConfigDTORoundTrip 验证数据库日志自动清理配置在
+// ToDTO -> ConfigFromDTO 链路上无损往返（设置页读取/保存所依赖的序列化路径），
+// 并确认零值下会下发稳定的默认值（关闭 + 每天 05:00 + 90 天）。
+func TestLogsConfigDTORoundTrip(t *testing.T) {
+	cfg := Config{
+		Logs: LogsConfig{
+			AutoCleanupEnabled:    true,
+			CleanupCronExpression: "0 6 * * *",
+			RetentionDays:         45,
+		},
+	}
+
+	dto := cfg.ToDTO()
+	if !dto.Logs.AutoCleanupEnabled {
+		t.Error("ToDTO: AutoCleanupEnabled = false, want true")
+	}
+	if dto.Logs.CleanupCronExpression != "0 6 * * *" {
+		t.Errorf("ToDTO: CleanupCronExpression = %q", dto.Logs.CleanupCronExpression)
+	}
+	if dto.Logs.RetentionDays != 45 {
+		t.Errorf("ToDTO: RetentionDays = %d, want 45", dto.Logs.RetentionDays)
+	}
+
+	restored := ConfigFromDTO(dto)
+	if !restored.Logs.AutoCleanupEnabled || restored.Logs.CleanupCronExpression != "0 6 * * *" || restored.Logs.RetentionDays != 45 {
+		t.Errorf("ConfigFromDTO: Logs = %+v", restored.Logs)
+	}
+
+	// 零值：默认关闭；周期/保留天数下发有效默认值，避免前端拿到空值
+	emptyCfg := Config{}
+	def := emptyCfg.ToDTO().Logs
+	if def.AutoCleanupEnabled {
+		t.Error("ToDTO(零值): AutoCleanupEnabled = true, want false")
+	}
+	if def.CleanupCronExpression != "0 5 * * *" || def.RetentionDays != 90 {
+		t.Errorf("ToDTO(零值): Logs = %+v, want cron 0 5 * * * / 90 天", def)
+	}
+}
+
 // TestSecurityConfigDTODefaults 验证安全配置零值往返：默认关闭信任代理、
 // 来源为空列表，保证未配置时前端拿到稳定默认值。
 func TestSecurityConfigDTODefaults(t *testing.T) {

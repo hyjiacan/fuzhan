@@ -189,6 +189,22 @@
           <cron-editor ref="consistencyCheckCronEditorRef" v-model="scheduleDraft.consistencyCheckCronExpression" />
           <div class="field-hint">校验索引与文件系统是否一致；启动首轮在初始扫描完成后，默认 <code>0 3 * * *</code>（每天 03:00）</div>
         </el-form-item>
+        <el-divider content-position="left">数据库日志自动清理</el-divider>
+        <el-form-item label="自动清理">
+          <el-switch v-model="scheduleDraft.logsAutoCleanupEnabled" />
+          <div class="field-hint">开启后按下方周期删除登录日志、安全事件与降级埋点中的过期数据，默认关闭</div>
+        </el-form-item>
+        <el-form-item label="清理周期">
+          <cron-editor ref="logsCleanupCronEditorRef" v-model="scheduleDraft.logsCleanupCronExpression" />
+          <div class="field-hint">自动清理的执行周期，默认 <code>0 5 * * *</code>（每天 05:00）；未启用时不生效</div>
+        </el-form-item>
+        <el-form-item label="日志保留天数">
+          <div class="inline-number">
+            <el-input-number v-model="scheduleDraft.logsRetentionDays" :min="1" :max="3650" />
+            <span>天</span>
+          </div>
+          <div class="field-hint">按记录创建时间保留，超过该天数的日志会被清理，默认 90 天</div>
+        </el-form-item>
       </el-form>
 
       <el-divider content-position="left">其它系统作业（配置入口见说明）</el-divider>
@@ -358,13 +374,17 @@ const schedule = ref({
   scanCronExpression: '0 1 * * *',
   searchReconcileCronExpression: '0 5 * * *',
   cleanupCronExpression: '0 * * * *',
-  consistencyCheckCronExpression: '0 3 * * *'
+  consistencyCheckCronExpression: '0 3 * * *',
+  logsAutoCleanupEnabled: false,
+  logsCleanupCronExpression: '0 5 * * *',
+  logsRetentionDays: 90
 })
 const scheduleDraft = ref({ ...schedule.value })
 const scanCronEditorRef = ref(null)
 const reconcileCronEditorRef = ref(null)
 const cleanupCronEditorRef = ref(null)
 const consistencyCheckCronEditorRef = ref(null)
+const logsCleanupCronEditorRef = ref(null)
 
 // 其它系统作业：调度由固定周期、独立配置页或事件驱动，本弹窗不提供编辑入口，仅展示全貌
 const otherSystemJobs = [
@@ -380,12 +400,16 @@ const loadSchedule = async () => {
     const res = await ConfigApi.get()
     if (res.success && res.data) {
       const idx = res.data.index || {}
+      const logs = res.data.logs || {}
       schedule.value = {
         scanStartDelaySeconds: idx.scan_start_delay_seconds || 10,
         scanCronExpression: idx.scan_cron_expression || '0 1 * * *',
         searchReconcileCronExpression: idx.search_reconcile_cron_expression || '0 5 * * *',
         cleanupCronExpression: idx.cleanup_cron_expression || '0 * * * *',
-        consistencyCheckCronExpression: idx.consistency_check_cron_expression || '0 3 * * *'
+        consistencyCheckCronExpression: idx.consistency_check_cron_expression || '0 3 * * *',
+        logsAutoCleanupEnabled: logs.auto_cleanup_enabled ?? false,
+        logsCleanupCronExpression: logs.cleanup_cron_expression || '0 5 * * *',
+        logsRetentionDays: logs.retention_days || 90
       }
       scheduleLoaded.value = true
     }
@@ -416,7 +440,11 @@ const saveSchedule = async () => {
   const consistencyCheckValid = consistencyCheckCronEditorRef.value
     ? consistencyCheckCronEditorRef.value.validate()
     : /^(\S+\s+){4}\S+$/.test((draft.consistencyCheckCronExpression || '').trim())
-  if (!scanValid || !reconcileValid || !cleanupValid || !consistencyCheckValid) {
+  // 日志清理周期仅在启用时校验：关闭状态下保留原值即可
+  const logsCleanupValid = !draft.logsAutoCleanupEnabled || (logsCleanupCronEditorRef.value
+    ? logsCleanupCronEditorRef.value.validate()
+    : /^(\S+\s+){4}\S+$/.test((draft.logsCleanupCronExpression || '').trim()))
+  if (!scanValid || !reconcileValid || !cleanupValid || !consistencyCheckValid || !logsCleanupValid) {
     ElMessage.error('请填写有效的 cron 表达式')
     return
   }
@@ -430,6 +458,11 @@ const saveSchedule = async () => {
         search_reconcile_cron_expression: draft.searchReconcileCronExpression.trim(),
         cleanup_cron_expression: draft.cleanupCronExpression.trim(),
         consistency_check_cron_expression: draft.consistencyCheckCronExpression.trim()
+      },
+      logs: {
+        auto_cleanup_enabled: draft.logsAutoCleanupEnabled,
+        cleanup_cron_expression: (draft.logsCleanupCronExpression || '').trim(),
+        retention_days: draft.logsRetentionDays
       }
     })
     if (res.success) {

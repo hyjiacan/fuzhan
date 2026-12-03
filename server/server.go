@@ -248,6 +248,7 @@ func (rt *runCtx) run() {
 		}
 		workerStart(wm, "message-retention", rt.runMessageRetentionWorker)
 		workerStart(wm, "api-key-call-retention", rt.runApiKeyCallRetentionWorker)
+		workerStart(wm, "db-log-cleanup", rt.runDBCleanupWorker)
 
 		// ===== 启动完成 =====
 		utils.Info("========================================")
