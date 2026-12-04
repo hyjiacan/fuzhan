@@ -19,6 +19,8 @@ import (
 // nonActivityRoutes 前端定时轮询/状态类请求的「方法 + 路由模板」精确集合。
 // 这类请求不是用户主动操作，不计入在线 IP 活跃度；使用路由模板而非真实路径，
 // 避免用户可控路径（如 /webdav/public/tasks）被构造为轮询请求。
+// resource/snapshot 在 SSE 不可用（无 token / 连续失败）时被前端降级按采样间隔轮询，
+// 与 stream 同属自动拉取；手动「刷新」会同时请求 resource/history，用户主动操作仍会计入活跃度。
 var nonActivityRoutes = map[string]struct{}{
 	"GET /api/v1/web/admin/index/scan/status":              {},
 	"GET /api/v1/web/admin/index/scan/progress":            {},
@@ -26,6 +28,7 @@ var nonActivityRoutes = map[string]struct{}{
 	"GET /api/v1/web/admin/online-ips":                     {},
 	"GET /api/v1/web/monitor/recent":                       {},
 	"GET /api/v1/web/admin/resource/stream":                {},
+	"GET /api/v1/web/admin/resource/snapshot":              {},
 	"GET /api/v1/web/admin/security/events/unread-summary": {},
 	"GET /api/v1/web/messages/unread-count":                {},
 }
@@ -57,6 +60,14 @@ func isStaticAssetRequest(path string) bool {
 // MonitoringMiddleware 监控中间件
 func MonitoringMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// CORS 预检：浏览器自动发起的 OPTIONS 不命中任何业务路由（c.FullPath() 为空），
+		// 由 CORSMiddleware 直接应答 204。若继续走收尾会被判为未匹配路由，写入 api.log
+		// 并污染在线渠道与 Prometheus 标签，因此整条链路跳过（不计数、不记录在线、不落日志）。
+		// WebDAV 的 OPTIONS 是真实 DAV 方法、有已注册路由，仍按正常渠道记录。
+		if c.Request.Method == http.MethodOptions && c.FullPath() == "" {
+			c.Next()
+			return
+		}
 		start := utils.Now()
 		clientIP := utils.GetClientIP(c)
 		path := c.Request.URL.Path

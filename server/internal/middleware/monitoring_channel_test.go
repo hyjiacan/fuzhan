@@ -95,6 +95,34 @@ func TestUnmatchedRouteLogging(t *testing.T) {
 	}
 }
 
+// TestOptionsPreflightSkipped 验证 CORS 预检（未命中路由的 OPTIONS）不写入访问日志，
+// 避免被记成「未匹配路由」并污染在线渠道与 Prometheus 标签。
+func TestOptionsPreflightSkipped(t *testing.T) {
+	dir := initActivityTestLogger(t)
+	defer utils.CloseLogger()
+
+	r := gin.New()
+	r.Use(MonitoringMiddleware())
+	r.Use(CORSMiddleware())
+	r.GET("/api/v1/web/ping", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"success": true})
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodOptions, "/api/v1/web/ping", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("预检应返回 204，got %d", w.Code)
+	}
+	// 再发一条正常请求，确保 api.log 会被创建
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/ping", nil))
+	utils.Sync()
+
+	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	if strings.Contains(content, "未匹配路由") || strings.Contains(content, "OPTIONS") {
+		t.Errorf("CORS 预检不应写入访问日志\n%s", content)
+	}
+}
+
 // TestNonActivityExactMatch 验证「非活动请求」改为方法 + 路由模板精确匹配：
 // 用户主动查询（admin/tasks）计入活动，用户可控真实路径（/webdav/public/tasks）不被误判。
 func TestNonActivityExactMatch(t *testing.T) {
@@ -108,6 +136,9 @@ func TestNonActivityExactMatch(t *testing.T) {
 		{"WebDAV 用户可控路径", http.MethodGet, "/webdav/public/tasks", false},
 		{"未读消息轮询", http.MethodGet, "/api/v1/web/messages/unread-count", true},
 		{"扫描状态轮询", http.MethodGet, "/api/v1/web/files/scan/status", true},
+		// SSE 不可用时前端降级为轮询快照，与 stream 同属自动拉取，不计入活跃度。
+		{"资源快照降级轮询", http.MethodGet, "/api/v1/web/admin/resource/snapshot", true},
+		{"资源快照主动刷新与轮询同模板", http.MethodGet, "/api/v1/web/admin/resource/history", false},
 		{"非 GET 不算轮询", http.MethodPost, "/api/v1/web/messages/unread-count", false},
 		{"空路由不算轮询", http.MethodGet, "", false},
 	}
