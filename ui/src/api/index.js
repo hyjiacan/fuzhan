@@ -984,6 +984,10 @@ export const BehaviorAnalyticsApi = {
   // 客户端降级/卡顿埋点统计（兼容兜底与卡顿提示的触发、接受与否决情况）
   getLiteFallbackStats(params) {
     return request.get('/admin/telemetry/lite-fallback', { params: snakeParams(params) })
+  },
+  // 外部引流来源统计（其他站点/地址跳转进入的访问，按来源站点聚合）
+  getReferrerStats(params) {
+    return request.get('/admin/telemetry/referrers', { params: snakeParams(params) })
   }
 }
 

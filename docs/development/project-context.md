@@ -145,7 +145,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `open_api`：`enabled`、`ip_access_mode`、`ip_whitelist`、`ip_blacklist`、`domain_whitelist`、`rate_limit_enabled`、`requests_per_minute`、`burst_size`、`auth_mode`（`none` / `api_key`）
 - `mcp`：仅 `enabled`。MCP（`/api/v1/mcp`）拥有独立功能开关，但**身份与授权完全复用 `open_api`**（`auth_mode`、IP 访问控制、频率限制、API Key scope 与路径授权），不单独维护第二套鉴权配置
 - `message`：`dedup_window_minutes`（同类消息聚合去重窗口，默认 5）、`retention_days`（消息保留天数，默认 90，每日 04:00 清理）。需在 `config_load.go` 的匿名 struct 与 `GlobalConfig` 赋值处同时登记，否则静默失效
-- `logs`：`auto_cleanup_enabled`（数据库日志自动清理开关，默认 false）、`cleanup_cron_expression`（清理周期，默认 `0 5 * * *`）、`retention_days`（保留天数，默认 90）。清理对象为 `login_logs`、`security_events`、`lite_fallback_events`，由 `runDBCleanupWorker` 分批删除 `created_at` 早于保留期的记录；同样需在 `config_load.go` 匿名 struct 与赋值处登记
+- `logs`：`auto_cleanup_enabled`（数据库日志自动清理开关，默认 false）、`cleanup_cron_expression`（清理周期，默认 `0 5 * * *`）、`retention_days`（保留天数，默认 90）。清理对象为 `login_logs`、`security_events`、`lite_fallback_events`、`referrer_visits`，由 `runDBCleanupWorker` 分批删除 `created_at` 早于保留期的记录；同样需在 `config_load.go` 匿名 struct 与赋值处登记
 - 大小字段支持 `B/K/M/G/T`（含 `KB/MB/GB/TB`），无单位=字节；`ParseQuotaString` 解析。
 
 ---
@@ -191,7 +191,7 @@ user, utils, webdav, webhook
 
 ## 6. 数据模型（`server/internal/models`）
 
-文件：`api_key`、`api_key_call`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`login_log`、`message`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
+文件：`api_key`、`api_key_call`、`file_dependency`、`file_record`、`file`、`identity_conflict`、`lite_fallback`、`login_log`、`message`、`referrer_visit`、`resource_metric`、`scan_record`、`security_event`、`task_record`、`temp_file`、`upload`、`url_download_task`、`user`。
 
 **AutoMigrate 清单**（`bootstrap.go:85`，改模型时同步此处）：
 
@@ -199,7 +199,7 @@ user, utils, webdav, webhook
 UploadSession, UploadedChunk, OperationRecord, User, TempFile, URLDownloadTask,
 FileRecordPublic, FileRecordTemp, FileRecordPrivate, FileDependency, ApiKey,
 OAuthClient, AuthRecord, ScanRecord, TaskRecord, ResourceMetric, SecurityEvent,
-LoginLog, Message, IdentityConflict, ApiKeyCallLog, AppMeta
+LoginLog, Message, IdentityConflict, ApiKeyCallLog, LiteFallbackEvent, ReferrerVisit, AppMeta
 ```
 
 ### 6.0 消息中心（`message.go`，表 `messages`）
@@ -257,6 +257,9 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 - 写入侧：`writeBatch` 先在批内按合并键聚合 → 命中 `utils.LogDedupCache` 的走 `UpdateMerged`（按主键覆盖计数）→ 未命中的批量 `CreateBatch` 后写入缓存；插入撞唯一约束（进程重启/缓存淘汰）时回退 `AccumulateByDedupKey` 并 `LookupMerged` 接管行号，回退全部落库即视为成功（否则应急文件会被重复回灌）。缓存按「合并键 → 行状态」有界（4096 条，超出按 3/4 比例淘汰，同一键 `Repeat` 只增不减）。`writeMu` 临界区只覆盖「缓存判读 + `UpdateMerged`」（绝对值必须原子成对），插入与回退在锁外执行。
 - 查询侧：`ApiKeyCallRepository.Aggregate`、行为分析渠道统计、安全事件 `CountBySeverity`/`UnreadSummary`/趋势/Top 全部按 `repeat_count` 加权，合并前后口径一致；列表接口分页仍按「行」翻页，前端以「次数」列展示 `×N`。
 
+写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底 / 落库前窗口合并），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。安全事件写入器（`security.SecurityEventWriter`，`internal/security/writer.go`）链路相同并同样做窗口合并。
+
+保留期：明细默认保留 90 天（`openapi.ApiKeyCallRetentionDays`），由 `runApiKeyCallRetentionWorker` 在启动时与每日 04:30 调用 `PurgeBefore` 清理。
 
 ### 6.0.2 客户端降级/卡顿埋点（`lite_fallback.go`，表 `lite_fallback_events`）
 
@@ -272,9 +275,19 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 索引：`idx__lite_fallback_events__created_reason_event`（时间范围 + 原因分组）、`idx__lite_fallback_events__session_reason_event`（**唯一**，同会话同类事件只记一条，重复上报静默丢弃）。由 `EnsureLiteFallbackEventIndexes` 通过 `appmeta.RunOnce` 门控创建。统计口径：`reject_rate = dismissed / (switch_confirmed + dismissed)`，是误报率的近似值。
 
-写入链路：`openapi.ApiKeyAuditMiddleware`（挂在鉴权闸门**之前**，因此 401/403 也会落审计）→ 仅当请求携带 API Key 凭证（成功校验，或凭证形如 8 位 hex `keyID:secret` 但校验失败）时提交 → `openapi.SubmitApiKeyCall` → 全局 `ApiKeyAuditWriter`（2 worker / 32768 缓冲 / 200 条攒批 / 1s 兜底 / 落库前窗口合并），队列满降级写 `logs/api-key-calls-spilled.jsonl`，下次启动回灌。匿名与 JWT 请求不产生审计记录。安全事件写入器（`security.SecurityEventWriter`，`internal/security/writer.go`）链路相同并同样做窗口合并。
+### 6.0.3 外部引流来源（`referrer_visit.go`，表 `referrer_visits`）
 
-保留期：明细默认保留 90 天（`openapi.ApiKeyCallRetentionDays`），由 `runApiKeyCallRetentionWorker` 在启动时与每日 04:30 调用 `PurgeBefore` 清理。
+页面访问级的外部引流统计，用于看各站点/地址跳转进入本系统的访问量（管理端「行为分析」页「外部引流来源」区）：
+
+| 字段 | 说明 |
+|---|---|
+| `VisitDate`(10) | UTC 日期 `YYYY-MM-DD`（按日聚合，不做分钟级明细） |
+| `Host`(255) | 来源站点域名（小写、去端口；由服务端从 `document.referrer` 解析） |
+| `IP`(45) / `Path`(512) | 访客 IP、落地站内路径（去查询串/hash） |
+| `Hits` | 该来源在该日该 IP 的访问次数（重复上报累加） |
+| `CreatedAt` / `UpdatedAt` | 时间（UTC） |
+
+口径：**只统计外部系统引流**——`referrer` 为空、解析失败或 host 等于请求 Host（站内跳转）时后端静默丢弃，直接访问不计入。粒度 = IP + 日期 + 来源站点，同一来源站点同一天同一 IP 只保留一行并累加 `Hits`，表规模有界。索引：`idx__referrer_visits__date_host_ip`（**唯一**，去重）、`idx__referrer_visits__date_host`（统计），由 `EnsureReferrerVisitIndexes` 门控创建。上报匿名可写（`POST /telemetry/referrer`），统计需管理员（`GET /admin/telemetry/referrers`）。
 
 ### 6.1 文件索引记录（`file_record.go`，public/temp/private 三表共用字段）
 
@@ -347,6 +360,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 - `GET /monitor/storage|access`（AuthRequired+RequireAdmin）、`/monitor/keywords|recent|rankings|hot-downloads`（热门榜单与热门关键词只统计 web 渠道：`hot-downloads` 读 `download_count_web`，`keywords` 过滤 `channel='web'`）
 - `GET /options`、`GET /runtime-config`（AuthOptional）
 - `POST /telemetry/lite-fallback`（匿名可写，在 LoginGate 白名单内，+TelemetryRateLimit 每 IP 60/min）：客户端降级/卡顿埋点上报
+- `POST /telemetry/referrer`（匿名可写，同在白名单内，+TelemetryRateLimit）：外部引流来源上报；仅接受 host 非空且不等于本站 Host 的引用页，站内跳转与直接访问静默丢弃
 
 认证 `/auth`
 
@@ -448,6 +462,7 @@ WebDAV / CLI
 - `GET /admin/behavior-analytics/{summary,trend,top-files,sources,failures,file,heatmap,aggregate,lifecycle,channels}`
   - `channels`：统一汇总（`overview`）+ web/ftp/webdav/openapi/unknown 分渠道指标。web 关注搜索/预览→下载转化与热门文件/关键词；ftp 关注传输量、活跃账号、失败原因；webdav 关注同步行为（上传/下载/删除/目录操作）；openapi 关注 API Key 调用量、拒绝率、平均耗时与 Top Key（数据源 `api_key_call_logs`）。
 - `GET /admin/telemetry/lite-fallback`：客户端降级/卡顿埋点统计（提示数、接受/暂不、否决率、按原因与置信度分布）
+- `GET /admin/telemetry/referrers`：外部引流来源统计（按来源站点聚合访问次数、独立 IP、热门落地路径；仅统计其他站点跳转，`?from&to&limit`）
 
 证书/网络/文件
 
@@ -516,7 +531,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `runSearchReconcileWorker` | 等扫描结束 → `idxSearch` 为 nil 则不启动 → `ReconcileIndex` 并记录任务进度/详情 | `0 5 * * *` |
 | `runMessageRetentionWorker` | 启动立即清理一次，之后每日删除 `last_seen_at` 超过 `message.retention_days`（默认 90 天）的消息 | `0 4 * * *` |
 | `runApiKeyCallRetentionWorker` | 启动立即清理一次，之后每日删除 `created_at` 早于 90 天的 API Key 调用审计明细 | `30 4 * * *` |
-| `runDBCleanupWorker` | `logs.auto_cleanup_enabled` 开启时生效：启动立即清理一次 + 周期清理，分批（每批 2000）删除 `created_at` 早于 `logs.retention_days`（默认 90 天）的 `login_logs` / `security_events` / `lite_fallback_events` | `0 5 * * *` |
+| `runDBCleanupWorker` | `logs.auto_cleanup_enabled` 开启时生效：启动立即清理一次 + 周期清理，分批（每批 2000）删除 `created_at` 早于 `logs.retention_days`（默认 90 天）的 `login_logs` / `security_events` / `lite_fallback_events` / `referrer_visits` | `0 5 * * *` |
 | `runFTPWorker` | 启动 FTP，ctx 取消时 Stop；Stop 先主动 `Close()` 驱动记录的全部在线控制连接再关监听器（ftpserverlib 的 `Stop()` 只关监听器，在线连接不会自行退出，热重启会残留会话），关闭中拒绝新连接 | — |
 
 - 后台长任务（全量扫描、哈希计算）与检索索引对齐均绑定进程生命周期：`server.go` 的 `run()` 启动时调用 `indexService.SetLifecycleContext(ctx)`，`cancel()` 时在途任务随之中断（扫描 5s/2s 轮询改为 `select` 监听 ctx，哈希 `TriggerHash` 忽略调用方 ctx、统一用生命周期 ctx）。被取消时不写库、不置任务失败，交给下次启动重扫。
@@ -654,6 +669,7 @@ cd ui; yarn dev
 11. **兼容兜底**：唯一入口是 `ui/index.html` 的内联 ES5 兼容守卫（`window.__FUZHAN_FALLBACK(code, detail)`，能力探测 / `nomodule` / 资源加载失败 / 错误聚合 / 15s 挂载看门狗），判定规则同步在 `ui/src/utils/compat.js`；跳转统一 `/lite?from=spa-compat&reason=<code>` 并用 `sessionStorage` 防循环。**原因目录（reason code）必须三处一致**：`ui/index.html` 的 `REASONS`、`ui/src/utils/compat.js` 的 `LITE_REASONS`、`server/internal/lite/lite.go` 的 `compatReasons`——`cap`(缺 API)/`nomodule`(无 ES 模块)/`ua`(服务端 UA 判定)/`runtime`(脚本报错)/`asset`(资源加载失败)/`chunk`(分块失效)/`timeout`(15s 未挂载)/`jank`(卡顿)，归入「浏览器兼容 / 资源加载 / 性能」三类分别提示，`/lite` 顶部据此渲染降级原因横幅。`localStorage.lite_auto_jump`（`yes`/`no`）保存「下次自动跳转」选择，弹框与守卫共用；`yes` 时 `fallbackToLite(reason, { direct: true })` 跳过守卫提示层直接跳转。服务端 `isIEBrowser`（`runctx.go`）只做 UA 快速通道，挂在 SPA 导航与 NoRoute。该守卫**不得依赖 Vue 或任何构建产物**。构建侧不再产出 legacy 副本（`build.target:'es2020'`），新增前端代码不得引入超出该目标的语法/API 而无兜底说明。
     - **卡顿检测口径**（`ui/src/composables/useLiteModeSuggestion.js`）：Long Task API 只统计单次 ≥200ms 的长任务，15s 滑动窗口内「单次 ≥2s」判高置信、「≥3 次且累计 ≥1.5s」判中置信；无 longtask 支持时退回 500ms 心跳，仅统计页面可见状态且停滞 ≥5s。提示文案必须带判定依据（次数/最长/累计）与置信度。
     - **埋点**（`ui/src/utils/telemetry.js` + `server/internal/telemetry`）：守卫与卡顿弹框在 `prompt_shown / auto_jump / switch_confirmed / dismissed / stay / retry / pref_changed` 时上报 `reason + 证据 + 偏好`；守卫走 `sendBeacon`（无则 XHR），SPA 走 `fetch(keepalive)`，失败静默。数据落 `lite_fallback_events`，管理端「行为分析」页底部展示提示数、接受率与用户否决率（误报近似）。
+    - **外部引流来源**：`ui/src/main.js` 启动时调用 `ui/src/utils/telemetry.js` 的 `reportReferrer()`，仅当 `document.referrer` 指向其他站点时上报一次 `referrer + 落地 path`；后端比对 Host 丢弃站内引用与空引用，落 `referrer_visits`（IP+日期+站点去重累加）。管理端「行为分析」页「外部引流来源」区展示来源站点访问次数、独立 IP 与热门落地页。
 12. **请求超时按路由分级**：用 `middleware.RequestTimeout(d)` 分组挂载，不设全局 `http.Server` 超时（会截断大文件下载）；热点读路径必须透传 `c.Request.Context()`，否则 504 无法中断慢查询。
 13. **config 保存钩子**：`server.go`（JWT/日志/重启信号）与 `runScanTimerWorker`（扫描定时器/监听器重启）两处，新增热配置项时确认是否需要钩子。
 14. **性能红线**：写锁内不做 IO/fsync/Bluge 调用；不得在已持锁函数内重复加锁；大文件与导出必须流式；缓存/限流表必须有界并淘汰；大结果集列表接口应分页。前端高频数据用 `shallowRef` + 节流，异步结果带令牌或 `AbortController`，定时器/观察器必须成对清理，禁止 `deep: true` watch 大对象。细则见 `development-guide.md#性能规范后端-go` 与 `#性能规范前端-vue`。

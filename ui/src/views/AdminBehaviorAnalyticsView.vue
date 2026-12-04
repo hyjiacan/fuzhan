@@ -376,6 +376,38 @@
       </p>
     </el-card>
 
+    <!-- ============ 外部引流来源（引用页分析） ============ -->
+    <div class="section-title">
+      <span class="section-title-text">外部引流来源</span>
+      <span class="section-title-sub">其他站点/地址跳转进入本系统的访问，站内跳转与直接访问不计入</span>
+    </div>
+    <el-card shadow="never" class="chart-card" v-loading="referrerLoading">
+      <section class="metric-grid">
+        <div class="metric-card">
+          <div class="metric-value">{{ referrerStats.total_visits || 0 }}</div>
+          <div class="metric-title">外部引流访问</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ referrerStats.total_hosts || 0 }}</div>
+          <div class="metric-title">来源站点数</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">{{ referrerStats.total_ips || 0 }}</div>
+          <div class="metric-title">引流独立 IP</div>
+        </div>
+      </section>
+      <div ref="referrersEl" class="chart-box small"></div>
+      <el-table :data="referrerStats.sources || []" border size="small" class="top-table">
+        <el-table-column type="index" label="#" width="44" align="center" />
+        <el-table-column prop="host" label="来源站点" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="visits" label="访问次数" width="110" align="right" />
+        <el-table-column prop="unique_ips" label="独立 IP" width="110" align="right" />
+        <el-table-column label="热门落地页" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">{{ (row.top_paths || []).join('、') || '-' }}</template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     </div>
     <!-- ============ 单文件详情弹框 ============ -->
     <el-dialog
@@ -469,6 +501,11 @@ const sourcesRows = ref([])
 // 客户端降级/卡顿埋点统计
 const liteStats = ref({})
 const liteLoading = ref(false)
+
+// 外部引流来源（引用页分析）
+const referrerStats = ref({})
+const referrerLoading = ref(false)
+const referrersEl = ref(null)
 
 // ================= 渠道分析 =================
 // unified：全渠道汇总（原有内容）；channel：按接入渠道拆分，各渠道关注不同指标。
@@ -770,6 +807,39 @@ async function loadLiteFallbackStats() {
   }
 }
 
+// 外部引流来源统计（独立接口，失败不影响其它卡片）
+async function loadReferrers() {
+  const { from, to } = resolveRange()
+  referrerLoading.value = true
+  try {
+    const res = await BehaviorAnalyticsApi.getReferrerStats({ from, to, limit: 20 })
+    if (res.success && res.data) referrerStats.value = res.data
+    renderReferrerChart()
+  } catch (e) {
+    // 引流统计为辅助信息，失败时保持上一次结果
+  } finally {
+    referrerLoading.value = false
+  }
+}
+
+// 外部引流来源横向柱状图（按访问次数 Top 10）
+function renderReferrerChart() {
+  const rows = (referrerStats.value.sources || []).slice(0, 10)
+  if (rows.length === 0) {
+    renderChart('referrers', referrersEl.value, emptyHorizBarOption())
+    return
+  }
+  const c = axisColors()
+  renderChart('referrers', referrersEl.value, {
+    color: ['#2080f0'],
+    tooltip: { trigger: 'axis' },
+    grid: baseGridOpt(),
+    xAxis: { type: 'value', minInterval: 1, axisLabel: { color: c.tick }, splitLine: { lineStyle: { color: c.line } } },
+    yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.host), axisLabel: { color: c.text, formatter: (v) => truncateLabel(v, 140) }, axisLine: { show: false } },
+    series: [{ type: 'bar', barMaxWidth: 18, data: rows.map((r) => r.visits) }]
+  })
+}
+
 async function loadTrend() {
   const { from, to } = resolveRange()
   const params = { from, to, granularity: granularity.value }
@@ -999,7 +1069,8 @@ const chartLoaders = {
   topFiles: () => loadTopFiles(),
   sources: () => loadSources(),
   aggregate: () => loadAggregate(),
-  failures: () => loadFailures()
+  failures: () => loadFailures(),
+  referrers: () => loadReferrers()
 }
 const lazyJob = {}
 // 已成功加载过的分块：滚动回到该卡片时不再重复请求
@@ -1043,7 +1114,8 @@ function setupLazyObserver() {
     [topFilesEl.value, 'topFiles'],
     [sourcesEl.value, 'sources'],
     [aggregateEl.value, 'aggregate'],
-    [failEl.value, 'failures']
+    [failEl.value, 'failures'],
+    [referrersEl.value, 'referrers']
   ]
   for (const [el, key] of map) {
     if (!el) continue
@@ -1072,7 +1144,7 @@ async function loadAll() {
   loading.value = true
   try {
     const jobs = [
-      loadSummary(), loadTrend(), loadTopFiles(), loadSources(), loadFailures(), loadHeatmap(), loadLifecycle(), loadAggregate(), loadLiteFallbackStats()
+      loadSummary(), loadTrend(), loadTopFiles(), loadSources(), loadFailures(), loadHeatmap(), loadLifecycle(), loadAggregate(), loadLiteFallbackStats(), loadReferrers()
     ]
     if (analysisScope.value === 'channel') {
       jobs.push(loadChannels())

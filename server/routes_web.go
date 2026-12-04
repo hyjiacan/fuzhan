@@ -77,6 +77,8 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	// 按 IP 固定限流；只做写入，不返回业务数据。
 	if h := rt.telemetryHandler; h != nil {
 		web.POST("/telemetry/lite-fallback", middleware.RequestTimeout(requestTimeoutNormal), middleware.TelemetryRateLimit(), h.SubmitLiteFallback)
+		// 外部引流来源上报：只统计其他站点/地址跳转进入的访问（站内与直接访问由后端丢弃）
+		web.POST("/telemetry/referrer", middleware.RequestTimeout(requestTimeoutNormal), middleware.TelemetryRateLimit(), h.SubmitReferrer)
 	}
 
 	// 完整运行时配置（业务配置 + 共享目录列表）：面向 Web 界面所有访问者。

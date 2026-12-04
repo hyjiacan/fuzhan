@@ -189,6 +189,7 @@ func (rt *runCtx) runDBCleanupWorker(ctx context.Context) {
 			{"登录日志", &models.LoginLog{}},
 			{"安全事件", &models.SecurityEvent{}},
 			{"降级埋点", &models.LiteFallbackEvent{}},
+			{"引流埋点", &models.ReferrerVisit{}},
 		} {
 			deleted, err := purgeBeforeBatched(db, target.model, before)
 			if err != nil {

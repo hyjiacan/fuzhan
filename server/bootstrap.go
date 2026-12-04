@@ -93,7 +93,7 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	})
 
 	// 自动迁移数据库表（创建表结构，未发版前不做结构迁移）
-	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &models.ApiKeyCallLog{}, &models.LiteFallbackEvent{}, &appmeta.AppMeta{})
+	db.AutoMigrate(&models.UploadSession{}, &models.UploadedChunk{}, &models.OperationRecord{}, &models.User{}, &models.TempFile{}, &models.URLDownloadTask{}, &models.FileRecordPublic{}, &models.FileRecordTemp{}, &models.FileRecordPrivate{}, &models.FileDependency{}, &models.ApiKey{}, &models.OAuthClient{}, &models.AuthRecord{}, &models.ScanRecord{}, &models.TaskRecord{}, &models.ResourceMetric{}, &models.SecurityEvent{}, &models.LoginLog{}, &models.Message{}, &models.IdentityConflict{}, &models.ApiKeyCallLog{}, &models.LiteFallbackEvent{}, &models.ReferrerVisit{}, &appmeta.AppMeta{})
 
 	// 存量告警消息迁移：把 alert_messages 一次性搬入统一消息表（幂等，迁移后旧表只保留不删作回滚兜底）
 	message.MigrateAlertMessages(db)
@@ -119,6 +119,8 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 	models.EnsureApiKeyCallLogIndexes(db)
 	// 为客户端降级埋点表创建索引（含会话去重唯一索引）
 	models.EnsureLiteFallbackEventIndexes(db)
+	// 为外部引流来源表创建索引（含日期+站点+IP 去重唯一索引）
+	models.EnsureReferrerVisitIndexes(db)
 
 	// 回填公共文件下载次数（从下载记录统计，升级/启动时执行一次）
 	services.BackfillPublicDownloadCounts(db)

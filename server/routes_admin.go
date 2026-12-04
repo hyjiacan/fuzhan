@@ -77,6 +77,8 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 	// 客户端降级埋点统计（兼容兜底/卡顿提示的触发与用户决策，用于评估误报）
 	if h := rt.telemetryHandler; h != nil {
 		admin.GET("/telemetry/lite-fallback", timeoutAggregate, h.LiteFallbackStatsHandle)
+		// 外部引流来源统计（按来源站点聚合访问次数、独立 IP 与热门落地路径）
+		admin.GET("/telemetry/referrers", timeoutAggregate, h.ReferrerStatsHandle)
 	}
 
 	// TLS 证书上传路由（上传不挂超时）

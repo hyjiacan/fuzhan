@@ -7,6 +7,7 @@ import { SetupApi, SystemApi, AuthApi } from '@/api'
 import { promptIdentityNotice } from '@/utils/identityNotice'
 import { AppError, ErrorCategory } from '@/utils/error'
 import { isCompatError, isAssetLoadError, fallbackToLite } from '@/utils/compat'
+import { reportReferrer } from '@/utils/telemetry'
 
 // ElMessage / ElMessageBox 为 JS 函数式调用，不会被 unplugin-vue-components 的
 // ElementPlusResolver 自动注入样式，需在此按需导入，否则弹层无样式
@@ -50,6 +51,10 @@ function ensureMounted() {
 
 // 初始化 AnonymousID（首次访问页面时生成）
 initAnonymousId()
+
+// 首次加载上报外部引流来源（引用页分析）：仅 document.referrer 指向其他站点时发送，
+// SPA 内路由跳转不改变 referrer，因此整页只上报一次。
+reportReferrer()
 
 // 先加载公开配置与初始化状态（在 mount 之前完成，确保首屏路由守卫能读到 requireLogin 等配置），
 // 因此「强制登录」模式下可正确将未登录用户重定向到登录页。

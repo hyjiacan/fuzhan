@@ -30,6 +30,7 @@ var webRouteActions = map[string]string{
 
 	// 埋点
 	"POST /api/v1/web/telemetry/lite-fallback": "上报降级埋点",
+	"POST /api/v1/web/telemetry/referrer":      "上报引流来源",
 
 	// 监控统计
 	"GET /api/v1/web/monitor/storage":       "查看存储统计",
@@ -263,6 +264,7 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/admin/resource/history":        "查看服务器资源历史",
 	"GET /api/v1/web/admin/resource/stream":         "订阅服务器资源流",
 	"GET /api/v1/web/admin/telemetry/lite-fallback": "查看降级埋点",
+	"GET /api/v1/web/admin/telemetry/referrers":     "查看引流来源",
 }
 
 // webActionLabel 返回 Web 渠道请求的业务操作名与是否命中兜底（未登记）。
