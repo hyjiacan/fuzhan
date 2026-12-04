@@ -187,7 +187,7 @@ func truncate(s string, maxLen int) string {
 
 // recordDownloadFailure 记录一次失败的下载尝试（行为分析失败/异常维度）。
 // 失败的尝试同样复用 recordDownload 的全局有界记录器 + 同步回退写入。
-func (ds *DownloadService) recordDownloadFailure(fileName, subPath, rootName, fullPath, ip, reason string) {
+func (ds *DownloadService) recordDownloadFailure(fileName, subPath, rootName, fullPath, ip, userAgent, reason string) {
 	if ds.recordRepo == nil {
 		return
 	}
@@ -199,6 +199,7 @@ func (ds *DownloadService) recordDownloadFailure(fileName, subPath, rootName, fu
 		RootName:   truncate(rootName, 64),
 		FileSize:   0,
 		ClientIP:   truncate(ip, 45),
+		UserAgent:  userAgent,
 		CreatedAt:  utils.Now(),
 		Status:     models.RecordStatusFailed,
 		FailReason: truncate(reason, 255),
@@ -253,7 +254,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 
 	if hash == "" {
 		utils.Warn("下载请求缺少哈希值")
-		ds.recordDownloadFailure(hash, hash, "", "", ip, "哈希值不能为空")
+		ds.recordDownloadFailure(hash, hash, "", "", ip, r.UserAgent(), "哈希值不能为空")
 		utils.EncodeResponse(w, nil, "哈希值不能为空", http.StatusBadRequest)
 		return
 	}
@@ -262,7 +263,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 	fullPath, rootName, err := ds.searchService.FindFilePathByHash(hash)
 	if err != nil {
 		utils.Warn("未找到对应文件", utils.String("hash", hash), utils.Err(err))
-		ds.recordDownloadFailure(hash, "", rootName, "", ip, "未找到对应文件")
+		ds.recordDownloadFailure(hash, "", rootName, "", ip, r.UserAgent(), "未找到对应文件")
 		utils.EncodeResponse(w, nil, "未找到对应文件", http.StatusNotFound)
 		return
 	}
@@ -271,7 +272,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 	st, _, ok := ds.storageFor(rootName)
 	if !ok {
 		utils.Warn("根目录不存在", utils.String("rootName", rootName))
-		ds.recordDownloadFailure(filepath.Base(fullPath), fullPath, rootName, "/"+rootName+fullPath, ip, "根目录不存在")
+		ds.recordDownloadFailure(filepath.Base(fullPath), fullPath, rootName, "/"+rootName+fullPath, ip, r.UserAgent(), "根目录不存在")
 		utils.EncodeResponse(w, nil, "根目录不存在", http.StatusBadRequest)
 		return
 	}
@@ -282,7 +283,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 	info, err := st.Stat(storageContext, relPath)
 	if err != nil || info.IsDir {
 		utils.Warn("指定文件不存在", utils.String("path", fullPath))
-		ds.recordDownloadFailure(filepath.Base(fullPath), fullPath, rootName, fullPath, ip, "文件不存在")
+		ds.recordDownloadFailure(filepath.Base(fullPath), fullPath, rootName, fullPath, ip, r.UserAgent(), "文件不存在")
 		utils.EncodeResponse(w, nil, "指定的文件不存在", http.StatusBadRequest)
 		return
 	}
@@ -315,6 +316,7 @@ func (ds *DownloadService) DownloadByHash(w http.ResponseWriter, r *http.Request
 			FileSize:   info.Size,
 			RootName:   rootName,
 			ClientIP:   ip,
+			UserAgent:  r.UserAgent(),
 			CreatedAt:  utils.Now(),
 			SourceType: models.SourceTypePublic,
 			Channel:    models.ChannelWeb,
@@ -401,7 +403,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 	if len(parts) < 2 {
 		utils.Warn("指定路径格式不正确，应为 '根目录名/子路径'", utils.String("path", filename))
 		if record {
-			ds.recordDownloadFailure(filepath.Base(filename), filename, "", filename, ip, "路径格式错误")
+			ds.recordDownloadFailure(filepath.Base(filename), filename, "", filename, ip, r.UserAgent(), "路径格式错误")
 		}
 		utils.EncodeResponse(w, nil, "路径格式错误", http.StatusBadRequest)
 		return
@@ -414,7 +416,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		utils.Warn("指定的根目录名不存在", utils.String("root_name", rootName))
 		if record {
-			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, "目录不存在")
+			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, r.UserAgent(), "目录不存在")
 		}
 		utils.EncodeResponse(w, nil, "指定的目录不存在", http.StatusBadRequest)
 		return
@@ -426,7 +428,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 	if cleanSubPath == ".." || strings.HasPrefix(cleanSubPath, ".."+string(filepath.Separator)) {
 		utils.Warn("检测到路径越权尝试", utils.String("path", subPath))
 		if record {
-			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, "路径越权")
+			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, r.UserAgent(), "路径越权")
 		}
 		utils.EncodeResponse(w, nil, "路径越权", http.StatusBadRequest)
 		return
@@ -441,7 +443,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 	if err != nil || info.IsDir {
 		utils.Warn("指定路径不存在", utils.String("path", subPath))
 		if record {
-			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, "文件不存在")
+			ds.recordDownloadFailure(filepath.Base(subPath), subPath, rootName, "/"+rootName+"/"+strings.TrimPrefix(subPath, "/"), ip, r.UserAgent(), "文件不存在")
 		}
 		utils.EncodeResponse(w, nil, "指定的文件不存在", http.StatusBadRequest)
 		return
@@ -475,6 +477,7 @@ func (ds *DownloadService) downloadFile(w http.ResponseWriter, r *http.Request, 
 			FileSize:   info.Size,
 			RootName:   rootName,
 			ClientIP:   ip,
+			UserAgent:  r.UserAgent(),
 			CreatedAt:  utils.Now(),
 			SourceType: models.SourceTypePublic,
 			Channel:    models.ChannelWeb,

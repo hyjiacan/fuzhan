@@ -277,6 +277,7 @@
             <el-radio-button label="ip">按 IP</el-radio-button>
             <el-radio-button label="user">按用户</el-radio-button>
             <el-radio-button label="channel">按渠道</el-radio-button>
+            <el-radio-button label="browser">按浏览器</el-radio-button>
           </el-radio-group>
         </div>
       </template>
@@ -567,13 +568,18 @@ function litePercent(v) {
 const sourceLabel = computed(() => {
   if (sourceBy.value === 'user') return '用户'
   if (sourceBy.value === 'channel') return '渠道'
+  if (sourceBy.value === 'browser') return '浏览器'
   return 'IP 地址'
 })
 
-// 渠道维度下把原始标识转成展示名，其余维度原样返回
+// 渠道维度下把原始标识转成展示名，浏览器维度把工具类标识做可读化，其余维度原样返回
 function formatSourceKey(key) {
-  if (sourceBy.value !== 'channel') return key
-  return ChannelUtils.label(key) || key
+  if (sourceBy.value === 'channel') return ChannelUtils.label(key) || key
+  if (sourceBy.value === 'browser') {
+    const labels = { curl: '命令行 curl', wget: '命令行 wget', Python: 'Python 脚本', Go: 'Go 程序' }
+    return labels[key] || key
+  }
+  return key
 }
 
 const trendEl = ref()

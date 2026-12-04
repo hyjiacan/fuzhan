@@ -455,7 +455,7 @@ func (s *Service) Sources(from, to time.Time, by string, limit int) ([]SourceSta
 	if limit > 100 {
 		limit = 100
 	}
-	if by != "user" && by != "channel" {
+	if by != "user" && by != "channel" && by != "browser" {
 		by = "ip"
 	}
 
@@ -468,6 +468,11 @@ func (s *Service) Sources(from, to time.Time, by string, limit int) ([]SourceSta
 	case "channel":
 		col = "channel"
 		emptyFilter = "channel != ''"
+	case "browser":
+		// browser 由写入侧 BeforeCreate 从 UA 派生并落库，此处直接按等值列分组，
+		// 存量记录该列为空字符串，用 browser != '' 自然排除未采集到 UA 的历史数据。
+		col = "browser"
+		emptyFilter = "browser != ''"
 	}
 
 	v, err := s.cached(cacheKey("sources", from, to, by, strconv.Itoa(limit)), func() (interface{}, error) {

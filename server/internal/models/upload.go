@@ -123,7 +123,13 @@ type OperationRecord struct {
 	// FileRecordID 关联的公共文件索引记录 ID，用于移动/重命名后身份关联
 	FileRecordID uint       `gorm:"index" json:"file_record_id"`    // 公共文件索引记录 ID（0 表示未关联/历史数据）
 	ClientIP     string     `gorm:"size:45;index" json:"client_ip"` // 客户端IP
-	UserID       string     `gorm:"size:64;index" json:"user_id"`   // 用户ID
+	// UserAgent 原始 User-Agent 头（截断到 512，与登录日志一致），用于行为分析的浏览器维度统计
+	UserAgent string `gorm:"size:512" json:"user_agent"`
+	// Browser 由 UserAgent 解析出的浏览器族（Chrome/Edge/Firefox/Safari/...），
+	// 由 BeforeCreate 统一派生，供行为分析按浏览器分组，避免 GROUP BY 函数包裹 UA 导致全表扫描。
+	// 不设默认值：AutoMigrate 加列会把存量行回填成默认值造成误标，历史存量保持为空。
+	Browser      string `gorm:"size:32" json:"browser"`
+	UserID       string `gorm:"size:64;index" json:"user_id"` // 用户ID
 	UploadType   TargetType `gorm:"size:20;not null;default:regular" json:"upload_type"`
 	Action       string     `gorm:"size:20;default:upload;index" json:"action"` // 操作类型: upload, download, search, preview, delete, rename, mkdir
 	// Overwritten 上传记录是否覆盖了已存在的同名文件（仅 action=upload 有意义）
@@ -170,7 +176,58 @@ func (o *OperationRecord) BeforeCreate(_ *gorm.DB) error {
 		o.DlOk = 1
 	}
 	o.SearchWord = NormalizeSearchWord(o.SearchQuery)
+	o.UserAgent = TruncateUserAgent(o.UserAgent)
+	o.Browser = ParseBrowser(o.UserAgent)
 	return nil
+}
+
+// UserAgentMaxLength 与 OperationRecord.UserAgent 列宽（size:512）保持一致。
+const UserAgentMaxLength = 512
+
+// TruncateUserAgent 把 UA 截断到列宽，避免超长头导致写库失败。
+func TruncateUserAgent(ua string) string {
+	if len(ua) <= UserAgentMaxLength {
+		return ua
+	}
+	return ua[:UserAgentMaxLength]
+}
+
+// BrowserUnknown 无法从 UA 识别浏览器族时的展示值。
+const BrowserUnknown = "未知"
+
+// ParseBrowser 从 User-Agent 解析浏览器族。
+// 判定顺序按 UA 兼容性从具体到通用：Edge 同时含 Chrome 标识、Chrome 同时含 Safari 标识，
+// 因此必须先匹配更特化的标识；空 UA 或无法识别时返回 BrowserUnknown。
+func ParseBrowser(ua string) string {
+	if ua == "" {
+		return BrowserUnknown
+	}
+	low := strings.ToLower(ua)
+	// 顺序敏感：Edg/ 必须早于 Chrome；OPR/ 必须早于 Chrome；Chrome 必须早于 Safari。
+	switch {
+	case strings.Contains(low, "edg/") || strings.Contains(low, "edge/"):
+		return "Edge"
+	case strings.Contains(low, "opr/") || strings.Contains(low, "opera"):
+		return "Opera"
+	case strings.Contains(low, "firefox/"):
+		return "Firefox"
+	case strings.Contains(low, "chrome/") || strings.Contains(low, "crios/"):
+		return "Chrome"
+	case strings.Contains(low, "safari/"):
+		return "Safari"
+	}
+	// 常见命令行/下载工具（非浏览器），单独归类便于区分“真实浏览器访问”与“脚本拉取”。
+	switch {
+	case strings.Contains(low, "curl/"):
+		return "curl"
+	case strings.Contains(low, "wget/"):
+		return "wget"
+	case strings.Contains(low, "python-requests") || strings.Contains(low, "python/"):
+		return "Python"
+	case strings.Contains(low, "go-http-client"):
+		return "Go"
+	}
+	return BrowserUnknown
 }
 
 // SearchWordMaxLength 与 OperationRecord.SearchWord 的列宽（size:256）保持一致。

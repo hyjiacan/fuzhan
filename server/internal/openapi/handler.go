@@ -610,6 +610,7 @@ func (h *Handler) DownloadFile(c *gin.Context) {
 		FileSize:     record.FileSize,
 		RootName:     record.RootName,
 		ClientIP:     c.ClientIP(),
+		UserAgent:    c.Request.UserAgent(),
 		FileRecordID: record.ID,
 		SourceID:     record.ID,
 		SourceType:   models.SourceTypePublic,
