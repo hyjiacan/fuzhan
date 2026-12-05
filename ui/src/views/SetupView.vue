@@ -91,6 +91,22 @@
           <!-- Database Config Section -->
           <div class="setup-section">
             <h3 class="section-title">数据库配置</h3>
+            <el-alert type="info" :closable="false" show-icon class="db-advice">
+              <template #title>数据库选型建议</template>
+              <template #default>
+                <div>
+                  默认 SQLite 无需额外安装，适合 <strong>≤ 10 万文件</strong>的小型单机部署；
+                  <strong>≥ 10 万文件</strong>建议改用 MySQL / PostgreSQL，避免大记录量下 SQLite 写锁竞争与全量扫描写盘放大。
+                </div>
+                <div class="db-advice-list">
+                  <span>≤ 1 万：1 核 / 512MB / SQLite</span>
+                  <span>1–10 万：2 核 / 1–2GB / SQLite 或 MySQL</span>
+                  <span>10–50 万：4 核 / 2–4GB / MySQL 或 PostgreSQL</span>
+                  <span>&gt; 50 万：8 核+ / 4GB+ / MySQL 或 PostgreSQL</span>
+                </div>
+                <div>数据盘（数据库 + 检索索引）随文件规模增长，文件本体按实际存储量另备；完整规划见《系统配置与资源规划》。</div>
+              </template>
+            </el-alert>
             <el-form ref="dbFormRef" :model="form" label-position="top">
               <el-form-item label="数据库类型" prop="dbDriver">
                 <el-radio-group v-model="form.dbDriver" size="large">
@@ -754,6 +770,18 @@ onMounted(async () => {
   display: flex;
   gap: 24px;
   flex-wrap: wrap;
+}
+
+.db-advice {
+  margin-bottom: 16px;
+
+  .db-advice-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 6px 0;
+    color: @text-color-secondary;
+  }
 }
 
 .db-option {

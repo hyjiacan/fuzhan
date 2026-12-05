@@ -133,6 +133,32 @@
         </el-form>
       </el-card>
     </el-col>
+    <el-col :span="24" :xs="24" style="margin-bottom: 16px;">
+      <el-card>
+        <template #header><span>功能开启与资源开销</span></template>
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="按实际需要开启服务，未使用的高开销功能不必常开。"
+        >
+          <template #default>
+            下表为各功能开启后的主要资源开销（不含文件本体存储）。整体 CPU / 内存 / 磁盘基线按索引文件数评估，
+            可在「系统设置 › 数据库」页对照规模建议。
+          </template>
+        </el-alert>
+        <el-table :data="featureCosts" size="small" border class="cost-table">
+          <el-table-column prop="feature" label="功能" width="180" />
+          <el-table-column prop="cost" label="主要开销" min-width="260" />
+        </el-table>
+        <ul class="cost-notes">
+          <li>FTP / FTPS / WebDAV 为网络 I/O 型，每活跃会话建议预留 0.2–0.5 核；峰值带宽通常比 CPU 更早成为瓶颈。</li>
+          <li>开启全量哈希（重复文件检测）会读一遍全部活动文件内容，10G 文件库约产生 10G 读 I/O，建议 ≥ 2 核并安排在低峰。</li>
+          <li>中文分词（存储与索引页）常驻约 130MB 内存，简体+繁体约 198MB；关闭后不提供搜索联想与纠错。</li>
+          <li>URL 上传、OpenAPI、MCP 受并发/频率限制约束，单次开销低，但并发拉取会同时占用出网带宽与磁盘写 I/O。</li>
+        </ul>
+      </el-card>
+    </el-col>
   </el-row>
 </template>
 
@@ -147,6 +173,19 @@ const props = defineProps({
 
 const message = ElMessage
 const ipOptions = ref([])
+
+// 各功能开启后的额外资源开销（与《系统配置与资源规划》§2 保持一致）
+const featureCosts = [
+  { feature: '基础服务（默认）', cost: '1 核 / 256MB 起；空转占用极低' },
+  { feature: '文件索引扫描（必开）', cost: 'CPU + 目录 I/O 密集，内存 200MB 起，随文件数线性增长' },
+  { feature: '哈希 / 重复文件检测', cost: '读取全部活动文件内容，CPU + 磁盘读 I/O 密集，建议 ≥ 2 核' },
+  { feature: '中文分词检索（Bluge）', cost: '常驻约 130–198MB 内存；索引每万文件约几十 MB 磁盘' },
+  { feature: '临时 / 私有存储', cost: '磁盘需 ≥ 各自 global 配额；后台周期清理开销低' },
+  { feature: 'FTP / FTPS / WebDAV', cost: '每活跃会话 0.2–0.5 核；主要受带宽与并发连接数制约' },
+  { feature: 'URL 上传', cost: '每任务一份磁盘写 I/O + 出网带宽，流式落盘、内存开销低' },
+  { feature: 'OpenAPI / MCP', cost: '单次调用开销同普通接口，受频率限制约束，内存以定长环形缓冲为主' },
+  { feature: '一致性校验（每日）', cost: '开销近似一次全量扫描，自动跳过扫描进行中的时段' }
+]
 
 // 加载网络接口列表（初始化后使用管理员接口，避免 setup 路由返回 404）
 const loadNetworkInterfaces = async () => {
@@ -201,3 +240,22 @@ onMounted(() => {
   loadNetworkInterfaces()
 })
 </script>
+
+<style lang="less" scoped>
+@import '@/styles/variables.less';
+
+.cost-table {
+  margin-top: 12px;
+}
+
+.cost-notes {
+  margin: 12px 0 0;
+  padding-left: 20px;
+
+  li {
+    color: @text-color-secondary;
+    font-size: @font-size-sm;
+    line-height: 1.8;
+  }
+}
+</style>
