@@ -11,11 +11,14 @@ const MOVE_DIALOG_MAX_WINDOW = 860
 
 /**
  * 文件操作：索引扫描、移动/重命名、预览/下载、删除。
- * currentPath/currentFile/checkedRowKeys/loadCurrentDir/displayList 由视图注入。
+ * currentPath/currentFile/checkedRowKeys/loadCurrentDir/displayList 由视图注入；
+ * refreshList 用于操作后刷新（搜索态重跑搜索，浏览态重载目录），缺省回退 loadCurrentDir。
  */
 export const useFileActions = ({
-  currentPath, currentFile, checkedRowKeys, loadCurrentDir, displayList
+  currentPath, currentFile, checkedRowKeys, loadCurrentDir, displayList, refreshList
 }) => {
+  const refresh = refreshList || loadCurrentDir
+
   // ============ 索引扫描 ============
   const scanning = ref(false)
   const scanProgress = ref({ status: 'idle', scanned_files: 0, total_files: 0, current_file: '', error_message: '' })
@@ -109,7 +112,7 @@ export const useFileActions = ({
         ElMessage.success('操作成功')
         moveModalVisible.value = false
         targetSubPath.value = ''
-        loadCurrentDir()
+        refresh()
       } else {
         ElMessage.error(data.message || '操作失败')
       }
@@ -190,7 +193,7 @@ export const useFileActions = ({
       }
       batchMoveModalVisible.value = false
       checkedRowKeys.value = []
-      loadCurrentDir()
+      refresh()
     } finally {
       batchMoving.value = false
     }
@@ -243,7 +246,7 @@ export const useFileActions = ({
       const data = await AdminApi.delete(deletePath)
       if (data.success) {
         ElMessage.success('删除成功')
-        loadCurrentDir()
+        refresh()
       } else {
         ElMessage.error(data.message || '删除失败')
       }
@@ -287,7 +290,7 @@ export const useFileActions = ({
       }
       ElMessage.success(`已删除 ${successCount} 个文件`)
       checkedRowKeys.value = []
-      loadCurrentDir()
+      refresh()
     } catch (e) {
       ElMessage.error('删除失败')
     } finally {

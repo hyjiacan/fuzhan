@@ -222,6 +222,8 @@ const actions = useFileActions({
   currentFile: table.currentFile,
   checkedRowKeys: table.checkedRowKeys,
   loadCurrentDir: table.loadCurrentDir,
+  // 操作后刷新：搜索态重跑搜索，浏览态重载目录
+  refreshList: () => handleRefresh(),
   displayList: search.displayList
 })
 
@@ -348,7 +350,7 @@ const {
 } = actions
 
 // 刷新：若搜索框有关键字则重跑搜索，否则刷新当前目录
-const handleRefresh = () => {
+function handleRefresh() {
   if (searchQuery.value.trim()) {
     searchFiles()
   } else {

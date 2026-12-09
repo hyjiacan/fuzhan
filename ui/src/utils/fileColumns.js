@@ -57,6 +57,8 @@ export function buildFileColumns({
 } = {}) {
   const isAdmin = typeof adminDownloadHref === 'function'
   const highlight = highlightKeyword || ((text) => text)
+  // 搜索态（结果可能来自任意目录，操作不依赖当前所在目录）
+  const isSearchMode = () => Boolean(isSearching?.value || searchCompleted?.value)
 
   // 文件名单元格
   const renderFileNameCell = (row) => {
@@ -200,12 +202,13 @@ export function buildFileColumns({
     headerCellRenderer: () => h(ElCheckbox, {
       modelValue: isAllSelected.value,
       indeterminate: isIndeterminate.value,
-      disabled: isAtRoot.value,
+      // 仅根目录浏览态禁用勾选；搜索结果不受当前目录限制
+      disabled: isAtRoot.value && !isSearchMode(),
       onChange: (val) => toggleSelectAll(val)
     }),
     cellRenderer: ({ rowData: row }) => h(ElCheckbox, {
       modelValue: checkedRowKeys.value.includes(row.path),
-      disabled: isAtRoot.value,
+      disabled: isAtRoot.value && !isSearchMode(),
       onChange: (val) => handleSingleCheck(row, val)
     })
   }
@@ -332,8 +335,8 @@ export function buildFileColumns({
     key: 'actions',
     width: 200,
     cellRenderer: ({ rowData: row }) => {
-      // 根目录不显示操作按钮
-      if (isAtRoot.value) {
+      // 根目录浏览态不显示操作按钮（根目录本身不可操作）；搜索结果照常展示
+      if (isAtRoot.value && !isSearchMode()) {
         return null
       }
       return h('div', { class: 'action-buttons' }, [
