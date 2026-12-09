@@ -79,9 +79,9 @@ type FileRecordInfo struct {
 	DependencyCount int64 `json:"dependency_count"`
 	// CanManage 三种操作中任一可执行即为 true（兼容旧前端）
 	CanManage  bool   `json:"can_manage"`
-	CanRename  bool   `json:"can_rename"`             // 当前请求者能否重命名
-	CanMove    bool   `json:"can_move"`               // 当前请求者能否移动
-	CanDelete  bool   `json:"can_delete"`             // 当前请求者能否删除
+	CanRename  bool   `json:"can_rename"`            // 当前请求者能否重命名
+	CanMove    bool   `json:"can_move"`              // 当前请求者能否移动
+	CanDelete  bool   `json:"can_delete"`            // 当前请求者能否删除
 	UploaderIP string `json:"uploader_ip,omitempty"` // 上传者IP，仅管理员请求时返回
 }
 
@@ -212,6 +212,19 @@ func (fh *FileHandlers) syncDirectoryChain(rootName, relPath string) {
 				utils.String("root", rootName), utils.String("path", prefix), utils.Err(err))
 		}
 	}
+}
+
+// directoryIndexed 判断公开目录是否已有活跃索引记录（列表与目录选择均以数据库为准）。
+func (fh *FileHandlers) directoryIndexed(rootName, relPath string) bool {
+	if fh.DB == nil {
+		return false
+	}
+	var count int64
+	fh.DB.Model(&models.FileRecordPublic{}).
+		Where("root_name = ? AND file_path = ? AND is_dir = ? AND status = ?",
+			rootName, relPath, true, models.FileStatusActive).
+		Count(&count)
+	return count > 0
 }
 
 // CreateDirectoriesHandler 批量创建公开目录（管理员），支持任意层级。
@@ -656,9 +669,17 @@ func (fh *FileHandlers) MoveFileHandler(c *gin.Context) {
 	}
 
 	middleware.LogOperation(c, "file.move", req.Path+" -> "+req.TargetPath, nil)
-	if oldRoot, oldRel := splitPath(req.Path); oldRoot != "" {
-		if newRoot, newRel := splitPath(req.TargetPath); newRoot != "" {
-			fh.syncIndexMove(oldRoot, oldRel, newRoot, newRel)
+	oldRoot, oldRel := splitPath(req.Path)
+	newRoot, newRel := splitPath(req.TargetPath)
+	if oldRoot != "" && newRoot != "" {
+		fh.syncIndexMove(oldRoot, oldRel, newRoot, newRel)
+		// 移动到新子目录时目标父目录由存储层 Rename/copy 时创建（磁盘上已存在，
+		// 但索引表没有目录记录，列表按数据库查询会漏掉它）。这里补齐目标父目录链
+		// 的索引，刷新后即可看到新目录，无需等待 watcher 或手动扫描。
+		if parent := path.Dir(newRel); parent != "" && parent != "/" && parent != "." {
+			if !fh.directoryIndexed(newRoot, parent) {
+				fh.syncDirectoryChain(newRoot, parent)
+			}
 		}
 	}
 	utils.HandleSuccess(c, http.StatusOK, "移动成功", nil)
