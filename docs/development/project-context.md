@@ -493,7 +493,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 - `/cli`：`GET /`、`GET /search/*query`、`GET /list/*path`、`GET /install.sh`、`GET /fuzhan.sh`（与 `/api/v1/cli` 等价别名）
 - `/download/*path`：`GET|HEAD`
 - WebDAV 顶层别名：`constants.WebDAVAliasPathPrefix`
-- `/lite`：`GET|POST /*path`（老旧浏览器轻量页面；IE 访问 SPA 会 302 到 `/lite`）。内部按 path 分发：`/lite/login`、`/lite/register`、`/lite/logout`、`/lite/setup`（未初始化引导页，功能与完整版 `/#/setup` 一致，`GET` 渲染 / `POST` 提交，白名单匿名可访问；未初始化时其余 `/lite` 页面一律 302 到 `/lite/setup`，已初始化后访问该页 302 回 `/lite`；表单类请求跳转用 303），其余为浏览/检索。初始化保存逻辑与 JSON 接口共用 `setup.ApplyConfig`；证书/密钥支持在页面上直接上传，落盘到 `<配置目录>/certs`（表单为 `multipart/form-data`）。老旧浏览器访问 SPA（`/` 与 NoRoute）时同样按初始化状态分流：未初始化直接 302 到 `/lite/setup`，已初始化 302 到 `/lite?from=spa-compat&reason=ua`。
+- `/lite`：`GET|POST|HEAD /*path`（老旧浏览器轻量页面；IE 访问 SPA 会 302 到 `/lite`；HEAD 与 GET 共用分发，避免探测请求落到 SPA fallback）。内部按 path 分发（尾部斜杠等价处理）：`/lite/login`、`/lite/register`、`/lite/logout`、`/lite/setup`（未初始化引导页，功能与完整版 `/#/setup` 一致，`GET` 渲染 / `POST` 提交，白名单匿名可访问；未初始化时其余 `/lite` 页面一律 302 到 `/lite/setup`，已初始化后访问该页 302 回 `/lite`，且提交成功后立即 303 回 `/lite`（不再停留渲染完成页）；表单类请求跳转用 303），其余为浏览/检索。初始化保存逻辑与 JSON 接口共用 `setup.ApplyConfig`；证书/密钥仅支持上传（页面上无路径输入框），落盘到 `<配置目录>/certs`（表单为 `multipart/form-data`）。老旧浏览器访问 SPA（`/` 与 NoRoute）时同样按初始化状态分流：未初始化直接 302 到 `/lite/setup`，已初始化 302 到 `/lite?from=spa-compat&reason=ua`。
 - `/api/v1/open`（scope 校验）：
   - `GET /files/list/*path`、`GET /files/search`、`GET /files/download/*path`（Reader scope）
   - `GET /files/info/*path`、`POST /files/exists`、`POST /files/upload`、`POST /files/upload/init|chunk|finalize`、`GET /files/upload/:id`

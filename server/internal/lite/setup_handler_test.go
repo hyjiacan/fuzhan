@@ -149,6 +149,17 @@ func TestLiteSetupPageRender(t *testing.T) {
 			t.Errorf("初始化页缺少 %q", want)
 		}
 	}
+	// 证书/密钥只允许上传，不再提供路径输入框
+	for _, want := range []string{`type="file" name="tls_cert_upload"`, `type="file" name="tls_key_upload"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("初始化页缺少上传控件 %q", want)
+		}
+	}
+	for _, banned := range []string{`type="text" name="tls_cert_file"`, `type="text" name="tls_key_file"`} {
+		if strings.Contains(body, banned) {
+			t.Errorf("证书/密钥不应提供路径输入框 %q", banned)
+		}
+	}
 }
 
 // TestLiteSetupSubmitSuccess 验证提交后配置落盘、初始化置位、管理员创建。
@@ -174,11 +185,11 @@ func TestLiteSetupSubmitSuccess(t *testing.T) {
 	h := &Handlers{}
 	w := runLiteRequest(h, http.MethodPost, liteSetupPath, form)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("期望 200，实际 %d：%s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("初始化提交成功后应 303 跳离初始化页，实际 %d：%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "初始化完成") {
-		t.Errorf("提交成功应渲染完成页\n%s", w.Body.String())
+	if loc := w.Header().Get("Location"); loc != "/lite" {
+		t.Errorf("期望跳转 /lite，实际 %q", loc)
 	}
 	if !appconfig.GlobalConfig.App.Initialized {
 		t.Error("提交后应标记为已初始化")
@@ -299,8 +310,8 @@ func TestLiteSetupSubmitUploadTLS(t *testing.T) {
 	h.HandleAll(c)
 	c.Writer.WriteHeaderNow()
 
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "初始化完成") {
-		t.Fatalf("上传证书后提交应成功，实际 %d：%s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("上传证书后提交应成功并跳离初始化页，实际 %d：%s", w.Code, w.Body.String())
 	}
 	if !appconfig.GlobalConfig.Server.HTTPS.Enabled {
 		t.Error("应启用 HTTPS")
@@ -344,6 +355,12 @@ func TestLiteSetupUninitializedRedirect(t *testing.T) {
 	if loc := w.Header().Get("Location"); loc != liteSetupPath {
 		t.Errorf("POST /lite/logout 期望跳转 %s，实际 %q", liteSetupPath, loc)
 	}
+
+	// 尾部斜杠同样引导到初始化页，而不是落到浏览分支
+	w = runLiteRequest(h, http.MethodGet, "/lite/setup/", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="app_name"`) {
+		t.Errorf("未初始化时 /lite/setup/ 应直接渲染初始化表单，实际 %d", w.Code)
+	}
 }
 
 // TestLiteSetupInitializedRedirect 验证已初始化后初始化页回到浏览页。
@@ -368,5 +385,15 @@ func TestLiteSetupInitializedRedirect(t *testing.T) {
 	}
 	if loc := w.Header().Get("Location"); loc != "/lite" {
 		t.Errorf("POST 期望跳转 /lite，实际 %q", loc)
+	}
+
+	// 尾部斜杠与 HEAD 也必须走同一套状态判定，不能绕到浏览分支
+	w = runLiteRequest(h, http.MethodGet, liteSetupPath+"/", nil)
+	if w.Code != http.StatusFound {
+		t.Errorf("GET /lite/setup/ 期望 302，实际 %d", w.Code)
+	}
+	w = runLiteRequest(h, http.MethodHead, liteSetupPath, nil)
+	if w.Code != http.StatusFound {
+		t.Errorf("HEAD /lite/setup 期望 302，实际 %d", w.Code)
 	}
 }

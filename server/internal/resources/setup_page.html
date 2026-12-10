@@ -135,20 +135,6 @@ select {
   background: #fff8ef;
   color: #8F4800;
 }
-.done {
-  background: #fff;
-  border: 1px solid #e3e3e3;
-  padding: 16px;
-}
-.done .done-title {
-  font-size: 16px;
-  font-weight: bold;
-  color: #B25A00;
-  margin: 0 0 8px;
-}
-.done a {
-  color: #B25A00;
-}
 input:focus-visible,
 select:focus-visible,
 .btn:focus-visible,
@@ -167,14 +153,6 @@ a:focus-visible {
 </div>
 
 <div class="wrap">
-{{if .Success}}
-<div class="done">
-  <p class="done-title">初始化完成</p>
-  <p>配置已保存并热生效。</p>
-  {{if .SuccessURL}}<p>监听地址已变更，请访问新地址：<a href="{{.SuccessURL}}">{{.SuccessURL}}</a></p>{{end}}
-  <p><a href="/lite">进入轻量版</a> · <a href="/">进入完整版</a></p>
-</div>
-{{else}}
 <h2>初始化</h2>
 <p class="lead">首次启动需要完成基础配置，保存后立即生效。</p>
 
@@ -212,15 +190,17 @@ a:focus-visible {
     <tr>
       <th>证书文件</th>
       <td>
-        <input type="text" name="tls_cert_file" value="{{.Values.TLSCertFile}}" placeholder="证书路径（.pem / .crt）">
-        <div class="hint">或直接上传：<input type="file" name="tls_cert_upload" accept=".pem,.crt"></div>
+        <input type="file" name="tls_cert_upload" accept=".pem,.crt">
+        <input type="hidden" name="tls_cert_file" value="{{.Values.TLSCertFile}}">
+        <div class="hint">{{if .Values.TLSCertFile}}当前：{{.Values.TLSCertFile}}{{else}}支持 .pem / .crt 格式{{end}}</div>
       </td>
     </tr>
     <tr>
       <th>密钥文件</th>
       <td>
-        <input type="text" name="tls_key_file" value="{{.Values.TLSKeyFile}}" placeholder="私钥路径（.key）">
-        <div class="hint">或直接上传：<input type="file" name="tls_key_upload" accept=".key"></div>
+        <input type="file" name="tls_key_upload" accept=".key">
+        <input type="hidden" name="tls_key_file" value="{{.Values.TLSKeyFile}}">
+        <div class="hint">{{if .Values.TLSKeyFile}}当前：{{.Values.TLSKeyFile}}{{else}}支持 .key 格式{{end}}</div>
       </td>
     </tr>
   </table>
@@ -351,7 +331,6 @@ a:focus-visible {
 
 <button type="submit" class="btn">完成配置</button>
 </form>
-{{end}}
 </div>
 </body>
 </html>
