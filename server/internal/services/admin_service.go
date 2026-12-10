@@ -372,15 +372,15 @@ func (s *AdminService) CreateUser(callerUUID, username, displayName, password, r
 	}
 
 	username = strings.TrimSpace(username)
-	if len(username) < 3 || len(username) > 32 {
-		return nil, fmt.Errorf("用户名长度需在3到32个字符之间")
+	if msg := appconfig.ValidateUsername(username); msg != "" {
+		return nil, fmt.Errorf("%s", msg)
 	}
 	displayName = strings.TrimSpace(displayName)
 	if len([]rune(displayName)) > 64 {
 		return nil, fmt.Errorf("姓名过长")
 	}
-	if len(password) < 8 || len(password) > 128 {
-		return nil, fmt.Errorf("密码长度需在8到128个字符之间")
+	if msg := appconfig.ValidatePassword(username, password); msg != "" {
+		return nil, fmt.Errorf("%s", msg)
 	}
 	switch role {
 	case "", "user":
@@ -468,9 +468,9 @@ func (s *AdminService) ResetPassword(callerUUID, targetUUID, newPassword string)
 		return newUserIdentityError(http.StatusBadRequest, "请先将该用户转为本地账号")
 	}
 
-	// 管理员设密也需遵循最少 8 位的新密码强度要求
-	if len(newPassword) < 8 || len(newPassword) > 128 {
-		return fmt.Errorf("新密码长度需在8到128个字符之间")
+	// 管理员设密同样需遵循系统设置中的密码强度策略
+	if msg := appconfig.ValidatePassword(user.Username, newPassword); msg != "" {
+		return fmt.Errorf("%s", msg)
 	}
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
@@ -611,8 +611,8 @@ func (s *AdminService) ConvertUserToLocal(callerUUID, targetUUID, newPassword st
 	if user.AuthSource == "" || user.AuthSource == models.AuthSourceLocal {
 		return newUserIdentityError(http.StatusBadRequest, "该用户已是本地账号")
 	}
-	if len(newPassword) < 8 || len(newPassword) > 128 {
-		return newUserIdentityError(http.StatusBadRequest, "新密码长度需在8到128个字符之间")
+	if msg := appconfig.ValidatePassword(user.Username, newPassword); msg != "" {
+		return newUserIdentityError(http.StatusBadRequest, msg)
 	}
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

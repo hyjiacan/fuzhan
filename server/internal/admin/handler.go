@@ -147,14 +147,14 @@ func (h *Handler) UsersHandler(c *gin.Context) {
 // CreateUserHandler 处理管理员主动创建用户
 func (h *Handler) CreateUserHandler(c *gin.Context) {
 	var req struct {
-		Username    string `json:"username" binding:"required,min=3,max=32"`
+		Username    string `json:"username" binding:"required,max=128"`
 		DisplayName string `json:"display_name"`
-		Password    string `json:"password" binding:"required,min=8,max=128"`
+		Password    string `json:"password" binding:"required,max=128"`
 		Role        string `json:"role"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.create", req.Username, err)
-		utils.HandleBadRequest(c, "用户名需3-32个字符且密码至少8位", nil)
+		utils.HandleBadRequest(c, "请填写用户名与密码", nil)
 		return
 	}
 
@@ -190,11 +190,11 @@ func (h *Handler) ResetPasswordHandler(c *gin.Context) {
 	}
 
 	var req struct {
-		NewPassword string `json:"new_password" binding:"required,min=8"`
+		NewPassword string `json:"new_password" binding:"required,max=128"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.reset_password", uuid, err)
-		utils.HandleBadRequest(c, "新密码至少8位", nil)
+		utils.HandleBadRequest(c, "请填写新密码", nil)
 		return
 	}
 
@@ -268,11 +268,11 @@ func (h *Handler) ConvertUserToLocalHandler(c *gin.Context) {
 	}
 
 	var req struct {
-		NewPassword string `json:"new_password" binding:"required"`
+		NewPassword string `json:"new_password" binding:"required,max=128"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		middleware.LogOperation(c, "admin.user.convert_local", uuid, err)
-		utils.HandleBadRequest(c, "新密码至少8位", nil)
+		utils.HandleBadRequest(c, "请填写新密码", nil)
 		return
 	}
 
@@ -567,7 +567,7 @@ func (h *Handler) BatchDisableUsersHandler(c *gin.Context) {
 func (h *Handler) BatchConvertUsersToLocalHandler(c *gin.Context) {
 	var req struct {
 		UUIDs       []string `json:"uuids" binding:"required"`
-		NewPassword string   `json:"new_password" binding:"required"`
+		NewPassword string   `json:"new_password" binding:"required,max=128"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.HandleBadRequest(c, "请求参数错误：uuids 与 new_password 必填", nil)

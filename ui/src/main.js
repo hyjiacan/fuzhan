@@ -206,7 +206,10 @@ function applyConfig(d) {
     captchaMode: d.account?.captcha?.mode ?? 'disabled',
     captchaTriggerAfter: d.account?.captcha?.trigger_after ?? 3,
     // 服务端按当前 IP 判定的是否需要验证码，用作登录页初始值；验证码错误时再动态置位
-    captchaRequired: d.account?.captcha?.required ?? false
+    captchaRequired: d.account?.captcha?.required ?? false,
+    // 用户名/密码强度策略：所有设密入口据此生成提示与前端校验
+    usernamePolicy: d.account?.username_policy ?? null,
+    passwordPolicy: d.account?.password_policy ?? null
   })
   store.setConfigLoaded(true)
   // 更新页面标题

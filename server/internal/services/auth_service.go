@@ -63,9 +63,11 @@ func (s *AuthService) SetLDAPService(ldap LDAPAuthenticator) {
 }
 
 // RegisterRequest 注册请求
+// 用户名/密码长度与字符规则由「账户策略」动态校验（appconfig.ValidateUsername/ValidatePassword），
+// 这里只保留 required 与最大长度兜底。
 type RegisterRequest struct {
-	Username      string `json:"username" binding:"required,min=3,max=32"`
-	Password      string `json:"password" binding:"required,min=8,max=128"`
+	Username      string `json:"username" binding:"required,max=128"`
+	Password      string `json:"password" binding:"required,max=128"`
 	CaptchaID     string `json:"captcha_id"`
 	CaptchaAnswer string `json:"captcha_answer"`
 }
@@ -139,6 +141,14 @@ func (s *AuthService) Register(req *RegisterRequest) (*AuthResponse, error) {
 	// 注册功能仅由「允许注册」开关控制（与私有存储启用状态解耦）
 	if !appconfig.GlobalConfig.Account.AllowRegistration {
 		return nil, errors.New("注册功能已关闭")
+	}
+
+	// 用户名/密码强度按系统设置中的账户策略执行（默认 3-32 位用户名、8-128 位密码）
+	if msg := appconfig.ValidateUsername(req.Username); msg != "" {
+		return nil, errors.New(msg)
+	}
+	if msg := appconfig.ValidatePassword(req.Username, req.Password); msg != "" {
+		return nil, errors.New(msg)
 	}
 
 	for _, reserved := range appconfig.GetReservedUsernames() {
@@ -428,9 +438,9 @@ func (s *AuthService) ChangePassword(uuid, oldPassword, newPassword string) erro
 		return errors.New("当前密码错误")
 	}
 
-	// 验证新密码长度
-	if len(newPassword) < 8 {
-		return errors.New("新密码至少需要8位")
+	// 验证新密码强度（长度与字符类型要求来自系统设置中的账户策略）
+	if msg := appconfig.ValidatePassword(user.Username, newPassword); msg != "" {
+		return errors.New(msg)
 	}
 
 	// 更新密码

@@ -36,6 +36,16 @@ type authErrView struct {
 	Redirect string        // 登录成功后回跳地址（隐藏域 / 页间跳转链接，模板自动转义）
 	Username string        // 用户名回填（失败后保留用户输入，密码不回显）
 	Captcha  template.HTML // 验证码区块（已内嵌完整 HTML，空串表示无需验证码）
+
+	// 用户名/密码输入提示：由系统设置中的账户策略生成，注册页展示完整策略；
+	// 登录页密码提示固定为宽松的登录口径（策略只约束「设密」场景）
+	UsernameHint string
+	PasswordHint string
+	// 输入框长度约束：注册页取策略值，登录页使用宽松口径
+	UsernameMinLength int
+	UsernameMaxLength int
+	PasswordMinLength int
+	PasswordMaxLength int
 }
 
 // CaptchaImage 渲染验证码区块（零 JS，SSR 内嵌）：需要验证码时输出
@@ -129,22 +139,33 @@ func sanitizeRedirect(raw string) string {
 }
 
 // parseAuthForm 解析并校验登录/注册表单（POST urlencoded）。
-// 校验与本服务 JSON 接口一致：用户名 3-32（不含空白）、密码长度由调用方按场景传入
-// （登录沿用 >=6 兼容既有账号，注册/设置新密码按新策略要求 >=8）；
+// 登录只做非空与最大长度兜底（既有弱密码账号仍可登录，不迁移哈希）；
+// enforcePolicy 为 true（注册等「设密」场景）时按系统设置中的用户名/密码策略校验。
 // 返回校验错误信息（空串表示通过）与错误归属字段，便于页面把提示渲染到对应输入框下方。
-func parseAuthForm(c *gin.Context, minPasswordLen int) (authFormData, string) {
+func parseAuthForm(c *gin.Context, enforcePolicy bool) (authFormData, string) {
 	data := authFormData{
 		Username: strings.TrimSpace(c.PostForm("username")),
 		Password: c.PostForm("password"),
 		Redirect: sanitizeRedirect(c.PostForm("redirect")),
 	}
-	if len(data.Username) < 3 || len(data.Username) > 32 || strings.ContainsAny(data.Username, " \t\r\n") {
-		data.ErrField = authFieldUsername
-		return data, "用户名长度需在 3-32 位之间"
+	if enforcePolicy {
+		if msg := appconfig.ValidateUsername(data.Username); msg != "" {
+			data.ErrField = authFieldUsername
+			return data, msg
+		}
+		if msg := appconfig.ValidatePassword(data.Username, data.Password); msg != "" {
+			data.ErrField = authFieldPassword
+			return data, msg
+		}
+		return data, ""
 	}
-	if len(data.Password) < minPasswordLen || len(data.Password) > 128 {
+	if data.Username == "" || len(data.Username) > 64 {
+		data.ErrField = authFieldUsername
+		return data, "请输入用户名"
+	}
+	if data.Password == "" || len(data.Password) > 128 {
 		data.ErrField = authFieldPassword
-		return data, fmt.Sprintf("密码长度需在 %d-128 位之间", minPasswordLen)
+		return data, "请输入密码"
 	}
 	return data, ""
 }
@@ -179,16 +200,35 @@ func renderAuthPage(c *gin.Context, heading, errMsg string, data authFormData, s
 		http.Error(c.Writer, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	usernameHint := appconfig.CurrentUsernamePolicy().Hint()
+	passwordHint := appconfig.CurrentPasswordPolicy().Hint()
+	usernameMin, usernameMax := 1, 64
+	passwordMin, passwordMax := 6, 128
+	if heading == "注册" {
+		up := appconfig.CurrentUsernamePolicy()
+		pp := appconfig.CurrentPasswordPolicy()
+		usernameMin, usernameMax = up.MinLength, up.MaxLength
+		passwordMin, passwordMax = pp.MinLength, pp.MaxLength
+	} else {
+		// 登录不套用设密策略，仅提示宽松的登录口径
+		passwordHint = "登录密码 6-128 位"
+	}
 	v := authErrView{
-		Title:    appNameOf(appconfig.GlobalConfig.App.Name) + " - " + heading + " - " + liteName,
-		AppName:  appNameOf(appconfig.GlobalConfig.App.Name),
-		LogoPath: "/assets/icons/logo.png",
-		Heading:  heading,
-		Error:    errMsg,
-		ErrField: data.ErrField,
-		Redirect: data.Redirect,
-		Username: data.Username,
-		Captcha:  CaptchaImage(utils.GetClientIP(c)),
+		Title:             appNameOf(appconfig.GlobalConfig.App.Name) + " - " + heading + " - " + liteName,
+		AppName:           appNameOf(appconfig.GlobalConfig.App.Name),
+		LogoPath:          "/assets/icons/logo.png",
+		Heading:           heading,
+		Error:             errMsg,
+		ErrField:          data.ErrField,
+		Redirect:          data.Redirect,
+		Username:          data.Username,
+		Captcha:           CaptchaImage(utils.GetClientIP(c)),
+		UsernameHint:      usernameHint,
+		PasswordHint:      passwordHint,
+		UsernameMinLength: usernameMin,
+		UsernameMaxLength: usernameMax,
+		PasswordMinLength: passwordMin,
+		PasswordMaxLength: passwordMax,
 	}
 	c.Status(status)
 	if err := tmpl.Execute(c.Writer, v); err != nil {
@@ -221,8 +261,8 @@ func (h *Handlers) HandleLoginPage(c *gin.Context) {
 // HandleLoginSubmit POST /lite/login：校验 → 登录 → 写会话 Cookie → 302 回跳 /lite。
 // 失败时重新渲染登录页并携带错误提示；命中爆破锁定（429）时也渲染登录页提示稍后再试。
 func (h *Handlers) HandleLoginSubmit(c *gin.Context) {
-	// 登录沿用最低 6 位：既有弱密码用户不受影响（不迁移哈希，仅要求已知密码正确）
-	data, verr := parseAuthForm(c, 6)
+	// 登录沿用宽松校验：既有弱密码用户不受影响（不迁移哈希，仅要求已知密码正确）
+	data, verr := parseAuthForm(c, false)
 	if verr != "" {
 		renderAuthPage(c, "登录", verr, data, http.StatusBadRequest)
 		return
@@ -294,8 +334,8 @@ func (h *Handlers) HandleRegisterSubmit(c *gin.Context) {
 		return
 	}
 
-	// 注册是新设密码场景：按新策略强制最短 8 位
-	data, verr := parseAuthForm(c, 8)
+	// 注册是新设密码场景：按系统设置中的用户名/密码策略校验
+	data, verr := parseAuthForm(c, true)
 	if verr != "" {
 		renderAuthPage(c, "注册", verr, data, http.StatusBadRequest)
 		return

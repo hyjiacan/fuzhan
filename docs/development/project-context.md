@@ -141,7 +141,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `resource`：`enabled`、`sampling_interval`=5、`collect_interval`=60、`retention_days`=7
 - `security`：`trust_proxy`、`allowed_origins`
 - `auth`：`ldap{...}` 与 `oauth2{enabled,provider_id,provider_name,...}` **二选一**（同时启用会被保存/启动校验拒绝）；OAuth2 启用时 `provider_id` 必填，绑定记录使用 `oauth2:<provider_id>` 作为 provider key，LDAP 固定使用 `ldap`；`identity_conflict_mode`（`admin` / `self_service`，空值默认 `self_service`）决定 OAuth2 同名冲突时由管理员处置还是引导用户自助确认（输入本地密码绑定 / 创建独立账号）
-- `account`：含 `require_login`（强制登录，驱动 LoginGate）
+- `account`：含 `require_login`（强制登录，驱动 LoginGate）、`username_policy`（用户名长度 `min_length`/`max_length` 与可用字符 `charset`：`alnum` 仅字母数字 / `alnum_cjk` 字母数字汉字，默认 `alnum_cjk`；任何取值都不允许特殊符号与空白）、`password_policy`（密码长度与 `require_uppercase`/`require_lowercase`/`require_digit`/`require_special`/`forbid_username`）。两项策略由 `internal/appconfig/password_policy.go` 统一实现（`ValidateUsername`/`ValidatePassword`/`Hint`），注册、修改密码、管理员创建用户/重置密码/转本地、初始化管理员、lite 注册与 `-create-admin` 全部按策略校验；`/api/v1/web/options` 与 `/config` 下发策略及后端生成的 `hint` 文案，供所有设密入口展示提示。登录不校验密码策略（兼容既有弱密码账号）。
 - `open_api`：`enabled`、`ip_access_mode`、`ip_whitelist`、`ip_blacklist`、`domain_whitelist`、`rate_limit_enabled`、`requests_per_minute`、`burst_size`、`auth_mode`（`none` / `api_key`）
 - `mcp`：仅 `enabled`。MCP（`/api/v1/mcp`）拥有独立功能开关，但**身份与授权完全复用 `open_api`**（`auth_mode`、IP 访问控制、频率限制、API Key scope 与路径授权），不单独维护第二套鉴权配置
 - `message`：`dedup_window_minutes`（同类消息聚合去重窗口，默认 5）、`retention_days`（消息保留天数，默认 90，每日 04:00 清理）。需在 `config_load.go` 的匿名 struct 与 `GlobalConfig` 赋值处同时登记，否则静默失效

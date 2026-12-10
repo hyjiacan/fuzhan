@@ -356,11 +356,31 @@ func ResolvePreviewSwitch(p *bool) bool {
 
 // AccountResponse 账户配置 DTO
 type AccountResponse struct {
-	Anonymous         AnonymousResponse `json:"anonymous"`
-	ReservedUsernames []string          `json:"reserved_usernames"`
-	AllowRegistration bool              `json:"allow_registration"` // 是否允许用户自行注册
-	RequireLogin      bool              `json:"require_login"`      // 是否强制登录：开启后 Web 界面仅登录用户可交互
-	Captcha           CaptchaResponse   `json:"captcha"`            // 登录/注册图形验证码
+	Anonymous         AnonymousResponse      `json:"anonymous"`
+	ReservedUsernames []string               `json:"reserved_usernames"`
+	AllowRegistration bool                   `json:"allow_registration"` // 是否允许用户自行注册
+	RequireLogin      bool                   `json:"require_login"`      // 是否强制登录：开启后 Web 界面仅登录用户可交互
+	Captcha           CaptchaResponse        `json:"captcha"`            // 登录/注册图形验证码
+	UsernamePolicy    UsernamePolicyResponse `json:"username_policy"`    // 用户名强度策略
+	PasswordPolicy    PasswordPolicyResponse `json:"password_policy"`    // 密码强度策略
+}
+
+// UsernamePolicyResponse 用户名策略 DTO（输出的均为填充默认值后的生效值）
+type UsernamePolicyResponse struct {
+	MinLength int    `json:"min_length"`
+	MaxLength int    `json:"max_length"`
+	Charset   string `json:"charset"`
+}
+
+// PasswordPolicyResponse 密码强度策略 DTO（输出的均为填充默认值后的生效值）
+type PasswordPolicyResponse struct {
+	MinLength        int  `json:"min_length"`
+	MaxLength        int  `json:"max_length"`
+	RequireUppercase bool `json:"require_uppercase"`
+	RequireLowercase bool `json:"require_lowercase"`
+	RequireDigit     bool `json:"require_digit"`
+	RequireSpecial   bool `json:"require_special"`
+	ForbidUsername   bool `json:"forbid_username"`
 }
 
 // CaptchaResponse 验证码配置响应
@@ -483,6 +503,20 @@ func (c *Config) ToDTO() ConfigDTO {
 			Captcha: CaptchaResponse{
 				Mode:         c.Account.Captcha.Mode,
 				TriggerAfter: c.Account.Captcha.TriggerAfter,
+			},
+			UsernamePolicy: UsernamePolicyResponse{
+				MinLength: c.Account.UsernamePolicy.Effective().MinLength,
+				MaxLength: c.Account.UsernamePolicy.Effective().MaxLength,
+				Charset:   c.Account.UsernamePolicy.Effective().Charset,
+			},
+			PasswordPolicy: PasswordPolicyResponse{
+				MinLength:        c.Account.PasswordPolicy.Effective().MinLength,
+				MaxLength:        c.Account.PasswordPolicy.Effective().MaxLength,
+				RequireUppercase: c.Account.PasswordPolicy.RequireUppercase,
+				RequireLowercase: c.Account.PasswordPolicy.RequireLowercase,
+				RequireDigit:     c.Account.PasswordPolicy.RequireDigit,
+				RequireSpecial:   c.Account.PasswordPolicy.RequireSpecial,
+				ForbidUsername:   c.Account.PasswordPolicy.ForbidUsername,
 			},
 		},
 		Server: ServerResponse{
@@ -755,6 +789,20 @@ func ConfigFromDTO(dto ConfigDTO) Config {
 	cfg.Account.RequireLogin = dto.Account.RequireLogin
 	cfg.Account.Captcha.Mode = dto.Account.Captcha.Mode
 	cfg.Account.Captcha.TriggerAfter = dto.Account.Captcha.TriggerAfter
+	cfg.Account.UsernamePolicy = UsernamePolicyConfig{
+		MinLength: dto.Account.UsernamePolicy.MinLength,
+		MaxLength: dto.Account.UsernamePolicy.MaxLength,
+		Charset:   NormalizeUsernameCharset(dto.Account.UsernamePolicy.Charset),
+	}
+	cfg.Account.PasswordPolicy = PasswordPolicyConfig{
+		MinLength:        dto.Account.PasswordPolicy.MinLength,
+		MaxLength:        dto.Account.PasswordPolicy.MaxLength,
+		RequireUppercase: dto.Account.PasswordPolicy.RequireUppercase,
+		RequireLowercase: dto.Account.PasswordPolicy.RequireLowercase,
+		RequireDigit:     dto.Account.PasswordPolicy.RequireDigit,
+		RequireSpecial:   dto.Account.PasswordPolicy.RequireSpecial,
+		ForbidUsername:   dto.Account.PasswordPolicy.ForbidUsername,
+	}
 
 	cfg.Database.Driver = dto.Database.Driver
 	cfg.Database.DSN = dto.Database.DSN

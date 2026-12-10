@@ -98,9 +98,10 @@
         <el-form-item label="用户名" prop="username">
           <el-input
             v-model="createUserForm.username"
-            :maxlength="32"
-            placeholder="3-32位字符"
+            :maxlength="64"
+            :placeholder="usernamePlaceholder"
           />
+          <div class="policy-hint">{{ usernameHint }}</div>
         </el-form-item>
         <el-form-item label="姓名" prop="displayName">
           <el-input
@@ -115,8 +116,9 @@
             :maxlength="128"
             type="password"
             show-password
-            placeholder="至少6位"
+            :placeholder="passwordPlaceholder"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="角色" prop="role">
           <el-select v-model="createUserForm.role" style="width: 100%">
@@ -148,6 +150,7 @@
             show-password
             placeholder="请输入新密码"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -187,8 +190,9 @@
             :maxlength="128"
             type="password"
             show-password
-            placeholder="8-128位"
+            :placeholder="passwordPlaceholder"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -228,8 +232,9 @@
             :maxlength="128"
             type="password"
             show-password
-            placeholder="8-128位，将应用到全部选中用户"
+            :placeholder="passwordPlaceholder + '，将应用到全部选中用户'"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -395,6 +400,14 @@ import { ElMessage, ElMessageBox, ElButton, ElTag, ElProgress, ElTooltip, ElChec
 import { AuthApi, AdminApi } from '@/api'
 import { TableConst, TimeUtils, UserUtils } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
+import {
+  validateUsername,
+  validatePassword,
+  usernamePolicyHint,
+  passwordPolicyHint,
+  getUsernamePolicy,
+  getPasswordPolicy
+} from '@/utils/passwordPolicy'
 
 const RefreshIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '0 0 24 24', fill: 'currentColor', width: 16, height: 16 }, [
   h('path', { d: 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z' })
@@ -419,6 +432,18 @@ const batchRunning = ref(false)
 // 当前页是否已全选 / 部分选中，驱动表头 checkbox
 const pageAllSelected = computed(() => users.value.length > 0 && users.value.every(row => selectedUUIDs.value.includes(row.uuid)))
 const pageIndeterminate = computed(() => !pageAllSelected.value && users.value.some(row => selectedUUIDs.value.includes(row.uuid)))
+
+// 用户名/密码强度提示与占位文案：由系统设置中的账户策略生成
+const usernameHint = computed(() => usernamePolicyHint())
+const passwordHint = computed(() => passwordPolicyHint())
+const usernamePlaceholder = computed(() => {
+  const p = getUsernamePolicy()
+  return `${p.min_length}-${p.max_length} 个字符`
+})
+const passwordPlaceholder = computed(() => {
+  const p = getPasswordPolicy()
+  return `${p.min_length}-${p.max_length} 位`
+})
 
 const toggleSelect = (row, checked) => {
   const set = new Set(selectedUUIDs.value)
@@ -771,12 +796,14 @@ const showCreateUserModal = () => {
 }
 
 const handleCreateUser = async () => {
-  if (!createUserForm.value.username || createUserForm.value.username.trim().length < 3) {
-    ElMessage.error('用户名至少3个字符')
+  const usernameMsg = validateUsername(createUserForm.value.username.trim())
+  if (usernameMsg) {
+    ElMessage.error(usernameMsg)
     return
   }
-  if (createUserForm.value.password.length < 6) {
-    ElMessage.error('密码至少6位')
+  const passwordMsg = validatePassword(createUserForm.value.password, createUserForm.value.username.trim())
+  if (passwordMsg) {
+    ElMessage.error(passwordMsg)
     return
   }
 
@@ -823,8 +850,9 @@ const handleResetPassword = async () => {
     ElMessage.error('两次输入的密码不一致')
     return
   }
-  if (resetPasswordForm.value.newPassword.length < 8 || resetPasswordForm.value.newPassword.length > 128) {
-    ElMessage.error('密码长度需为8-128位')
+  const passwordMsg = validatePassword(resetPasswordForm.value.newPassword, resetPasswordForm.value.username)
+  if (passwordMsg) {
+    ElMessage.error(passwordMsg)
     return
   }
 
@@ -857,8 +885,9 @@ const showConvertLocalModal = (user) => {
 
 const handleConvertToLocal = async () => {
   const { uuid, username, newPassword, confirmPassword } = convertLocalForm.value
-  if (newPassword.length < 8 || newPassword.length > 128) {
-    ElMessage.error('密码长度需为8-128位')
+  const passwordMsg = validatePassword(newPassword, username)
+  if (passwordMsg) {
+    ElMessage.error(passwordMsg)
     return
   }
   if (newPassword !== confirmPassword) {
@@ -1150,8 +1179,9 @@ const showBatchConvertModal = () => {
 
 const handleBatchConvert = async () => {
   const { newPassword, confirmPassword } = batchConvertForm.value
-  if (newPassword.length < 8 || newPassword.length > 128) {
-    ElMessage.error('密码长度需为8-128位')
+  const passwordMsg = validatePassword(newPassword)
+  if (passwordMsg) {
+    ElMessage.error(passwordMsg)
     return
   }
   if (newPassword !== confirmPassword) {
@@ -1251,6 +1281,15 @@ onMounted(() => {
 @import '@/styles/variables.less';
 
 .admin-users-view {
+  // 用户名/密码策略提示：输入框下方灰色小字
+  .policy-hint {
+    width: 100%;
+    margin-top: 4px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
   .header-section {
     display: flex;
     justify-content: space-between;

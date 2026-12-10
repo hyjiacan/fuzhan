@@ -149,6 +149,7 @@
             placeholder="请输入新密码"
             autocomplete="new-password"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -209,6 +210,11 @@ import { Edit, Lock, Delete } from '@element-plus/icons-vue'
 import { AuthApi, PersonalApi } from '@/api'
 import { TimeUtils } from '@/utils'
 import { formatErrorMessage } from '@/utils/error'
+import {
+  buildPasswordRules,
+  buildConfirmPasswordRules,
+  passwordPolicyHint
+} from '@/utils/passwordPolicy'
 
 const router = useRouter()
 
@@ -357,23 +363,12 @@ const resetPasswordForm = () => {
   formRef.value?.clearValidate()
 }
 
-const validatePasswordSame = (rule, value) => {
-  if (value !== passwordForm.newPassword) {
-    return new Error('两次输入的密码不一致')
-  }
-  return true
-}
-
+// 新密码规则按系统设置中的密码强度策略生成（含「不得包含用户名」）
+const passwordHint = computed(() => passwordPolicyHint())
 const passwordRules = {
   oldPassword: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
-  newPassword: [
-    { required: true, message: '请输入新密码', trigger: 'blur' },
-    { min: 8, message: '密码至少8位', trigger: 'blur' }
-  ],
-  confirmPassword: [
-    { required: true, message: '请确认新密码', trigger: 'blur' },
-    { validator: validatePasswordSame, trigger: 'blur' }
-  ]
+  newPassword: buildPasswordRules(() => userInfo.value.username || ''),
+  confirmPassword: buildConfirmPasswordRules(() => passwordForm.newPassword)
 }
 
 const handleChangePassword = async () => {
@@ -463,6 +458,15 @@ const handleDeleteAccount = async () => {
 
 .user-info-section {
   padding: @container-padding;
+
+  // 密码策略提示：输入框下方灰色小字
+  .policy-hint {
+    width: 100%;
+    margin-top: 4px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
 
   .info-card {
     max-width: 600px;

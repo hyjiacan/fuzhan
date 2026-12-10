@@ -70,6 +70,10 @@ type AccountConfig struct {
 	RequireLogin bool `yaml:"require_login"`
 	// Captcha 登录/注册图形验证码
 	Captcha CaptchaConfig `yaml:"captcha"`
+	// UsernamePolicy 用户名强度策略：长度区间与允许的字符集
+	UsernamePolicy UsernamePolicyConfig `yaml:"username_policy"`
+	// PasswordPolicy 密码强度策略：长度区间与必须包含的字符类型
+	PasswordPolicy PasswordPolicyConfig `yaml:"password_policy"`
 }
 
 const (

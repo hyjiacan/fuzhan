@@ -288,13 +288,13 @@
                 <el-col :span="12" :xs="24">
                   <el-form-item label="管理员用户名" prop="adminUsername">
                     <el-input v-model="form.adminUsername" placeholder="admin" size="large" />
-                    <div class="field-hint">用于管理后台登录</div>
+                    <div class="field-hint">{{ usernameHint }}</div>
                   </el-form-item>
                 </el-col>
                 <el-col :span="12" :xs="24">
                   <el-form-item label="管理员密码" prop="adminPassword">
                     <el-input v-model="form.adminPassword" type="password" placeholder="设置管理员密码" show-password size="large" />
-                    <div class="field-hint">请妥善保管</div>
+                    <div class="field-hint">{{ passwordHint }}</div>
                   </el-form-item>
                 </el-col>
               </el-row>
@@ -333,13 +333,19 @@
 </template>
 
 <script setup>
-import { ref, reactive, h, onMounted } from 'vue'
+import { ref, reactive, h, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { setSetupRedirect } from '@/router'
 import { SetupApi, SystemApi } from '@/api'
 import { NumberUtils } from '@/utils'
 import { ErrorCode } from '@/utils/error'
+import {
+  validateUsername,
+  validatePassword,
+  usernamePolicyHint,
+  passwordPolicyHint
+} from '@/utils/passwordPolicy'
 
 const router = useRouter()
 const message = ElMessage
@@ -475,6 +481,10 @@ const form = reactive({
 // Validation rules
 const requiredRule = { required: true, message: '此项为必填' }
 
+// 管理员账号提示：按账户策略生成（初始化前使用默认策略）
+const usernameHint = computed(() => usernamePolicyHint())
+const passwordHint = computed(() => passwordPolicyHint())
+
 // Directory operations
 const addDir = () => form.rootDirs.push({ name: '', path: '', quota: '0', uploadEnabled: true, validating: false, validated: null, error: '' })
 const removeDir = (index) => {
@@ -538,9 +548,20 @@ const submitConfig = async () => {
     return
   }
 
-  // Validate admin password
+  // Validate admin username/password by the configured account policy
+  // （初始化阶段尚无自定义策略时使用与后端一致的默认策略）
+  const usernameMsg = validateUsername(form.adminUsername.trim())
+  if (usernameMsg) {
+    message.warning(usernameMsg)
+    return
+  }
   if (!form.adminPassword) {
     message.warning('请设置管理员密码')
+    return
+  }
+  const passwordMsg = validatePassword(form.adminPassword, form.adminUsername.trim())
+  if (passwordMsg) {
+    message.warning(passwordMsg)
     return
   }
 

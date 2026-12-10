@@ -601,9 +601,14 @@ func createAdminUser(db *gorm.DB, spec string) {
 	parts := splitAdminSpec(spec)
 	username, password := parts[0], parts[1]
 
-	// 命令行设密属于「设密」场景：非空口令需遵循最少 8 位的新策略
-	if password != "" && (len(password) < 8 || len(password) > 128) {
-		utils.Fatal("密码长度需在8到128个字符之间")
+	// 命令行设密同样遵循系统设置中的用户名/密码策略
+	if msg := appconfig.ValidateUsername(username); msg != "" {
+		utils.Fatal(msg)
+	}
+	if password != "" {
+		if msg := appconfig.ValidatePassword(username, password); msg != "" {
+			utils.Fatal(msg)
+		}
 	}
 
 	// 检查是否已存在
