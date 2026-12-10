@@ -32,6 +32,7 @@ type authErrView struct {
 	LogoPath string
 	Heading  string        // 表单区标题（登录/注册）
 	Error    string        // 错误提示（空串则不显示）
+	ErrField string        // 错误归属字段（username/password）；空表示页面级横幅
 	Redirect string        // 登录成功后回跳地址（隐藏域 / 页间跳转链接，模板自动转义）
 	Username string        // 用户名回填（失败后保留用户输入，密码不回显）
 	Captcha  template.HTML // 验证码区块（已内嵌完整 HTML，空串表示无需验证码）
@@ -130,7 +131,7 @@ func sanitizeRedirect(raw string) string {
 // parseAuthForm 解析并校验登录/注册表单（POST urlencoded）。
 // 校验与本服务 JSON 接口一致：用户名 3-32（不含空白）、密码长度由调用方按场景传入
 // （登录沿用 >=6 兼容既有账号，注册/设置新密码按新策略要求 >=8）；
-// 返回校验错误信息（空串表示通过）。
+// 返回校验错误信息（空串表示通过）与错误归属字段，便于页面把提示渲染到对应输入框下方。
 func parseAuthForm(c *gin.Context, minPasswordLen int) (authFormData, string) {
 	data := authFormData{
 		Username: strings.TrimSpace(c.PostForm("username")),
@@ -138,19 +139,28 @@ func parseAuthForm(c *gin.Context, minPasswordLen int) (authFormData, string) {
 		Redirect: sanitizeRedirect(c.PostForm("redirect")),
 	}
 	if len(data.Username) < 3 || len(data.Username) > 32 || strings.ContainsAny(data.Username, " \t\r\n") {
+		data.ErrField = authFieldUsername
 		return data, "用户名长度需在 3-32 位之间"
 	}
 	if len(data.Password) < minPasswordLen || len(data.Password) > 128 {
+		data.ErrField = authFieldPassword
 		return data, fmt.Sprintf("密码长度需在 %d-128 位之间", minPasswordLen)
 	}
 	return data, ""
 }
+
+// authField* 表单错误归属字段名（与模板中的输入框 id 对应）
+const (
+	authFieldUsername = "username"
+	authFieldPassword = "password"
+)
 
 // authFormData 轻量版登录/注册表单携带的数据（POST urlencoded）
 type authFormData struct {
 	Username string
 	Password string
 	Redirect string // 登录成功后回跳地址（原样回填表单隐藏域）
+	ErrField string // 校验错误归属字段（空表示页面级提示）
 }
 
 // appNameOf 返回配置的站点名称（空时回退 "Fuzhan"）
@@ -175,6 +185,7 @@ func renderAuthPage(c *gin.Context, heading, errMsg string, data authFormData, s
 		LogoPath: "/assets/icons/logo.png",
 		Heading:  heading,
 		Error:    errMsg,
+		ErrField: data.ErrField,
 		Redirect: data.Redirect,
 		Username: data.Username,
 		Captcha:  CaptchaImage(utils.GetClientIP(c)),

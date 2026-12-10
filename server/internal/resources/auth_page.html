@@ -110,6 +110,16 @@ label {
   font-size: 14px;
   color: #333;
 }
+/* 字段级错误：紧贴对应输入框，避免页面级横幅离输入框太远造成"不知道错在哪" */
+.field-error {
+  margin: 6px 0 0;
+  padding: 0;
+  color: #b02a37;
+  font-size: 12px;
+}
+.input.invalid {
+  border-color: #d9534f;
+}
 .note {
   margin: 4px 0 0;
   font-size: 12px;
@@ -212,7 +222,7 @@ a:focus-visible {
         {{end}}
     </div>
 
-    {{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
+    {{if and .Error (not .ErrField)}}<div class="error" role="alert">{{.Error}}</div>{{end}}
 
     {{if eq .Heading "登录"}}
     <form method="post" action="/lite/login">
@@ -221,11 +231,17 @@ a:focus-visible {
     {{end}}
       <input type="hidden" name="redirect" value="{{.Redirect}}">
       <label for="username">用户名</label>
-      <input class="input" type="text" id="username" name="username" value="{{.Username}}" required minlength="3" maxlength="32" autocomplete="username"{{if (ne .Username "")}} placeholder="请输入 3-32 位用户名"{{end}}>
+      <input class="input{{if eq .ErrField "username"}} invalid{{end}}" type="text" id="username" name="username" value="{{.Username}}" required minlength="3" maxlength="32" autocomplete="username"{{if eq .ErrField "username"}} aria-invalid="true" aria-describedby="username-error"{{else if (ne .Username "")}} placeholder="请输入 3-32 位用户名"{{end}}>
+      {{if eq .ErrField "username"}}<p class="field-error" id="username-error" role="alert">{{.Error}}</p>{{end}}
       <p class="note">3-32 位，不包含空白字符</p>
       <label for="password">密码</label>
-      <input class="input" type="password" id="password" name="password" required minlength="6" maxlength="128" autocomplete="{{if eq .Heading "登录"}}current-password{{else}}new-password{{end}}" placeholder="请输入 6-128 位密码">
-      <p class="note">6-128 位</p>
+      {{if eq .Heading "登录"}}
+      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="6" maxlength="128" autocomplete="current-password" placeholder="请输入 6-128 位密码"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
+      {{else}}
+      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="请输入 8-128 位密码"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
+      {{end}}
+      {{if eq .ErrField "password"}}<p class="field-error" id="password-error" role="alert">{{.Error}}</p>{{end}}
+      <p class="note">{{if eq .Heading "登录"}}6-128 位{{else}}8-128 位{{end}}</p>
       {{ if .Captcha }}
       {{ .Captcha }}
       {{ end }}

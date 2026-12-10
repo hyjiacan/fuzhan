@@ -217,3 +217,34 @@ func TestLoginSubmitAllowsCorrectAnswer(t *testing.T) {
 		t.Fatalf("正确答案应放行验证码门禁并返回 401，实际 %d\n%s", w.Code, w.Body.String())
 	}
 }
+
+// TestAuthPageFieldErrorRendering 验证表单校验错误渲染在对应输入框下方（带 invalid 标记），
+// 不再统一抛到页面顶部横幅；而验证码、登录失败等页面级错误仍走顶部横幅。
+func TestAuthPageFieldErrorRendering(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	render := func(heading, errMsg string, data authFormData, status int) string {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/lite/login", nil)
+		renderAuthPage(c, heading, errMsg, data, status)
+		return w.Body.String()
+	}
+
+	body := render("注册", "密码长度需在 8-128 位之间", authFormData{Username: "admin1", ErrField: authFieldPassword}, http.StatusBadRequest)
+	for _, want := range []string{`class="input invalid"`, `id="password-error"`, "密码长度需在 8-128 位之间"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("字段级错误缺少 %q\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="error"`) {
+		t.Errorf("字段级错误不应同时出现在顶部横幅\n%s", body)
+	}
+
+	pageErr := render("登录", "用户名或密码错误", authFormData{Username: "admin1"}, http.StatusUnauthorized)
+	if !strings.Contains(pageErr, `class="error"`) || !strings.Contains(pageErr, "用户名或密码错误") {
+		t.Errorf("页面级错误应渲染顶部横幅\n%s", pageErr)
+	}
+	if strings.Contains(pageErr, `id="password-error"`) {
+		t.Errorf("页面级错误不应渲染到输入框下方\n%s", pageErr)
+	}
+}
