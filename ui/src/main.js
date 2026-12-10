@@ -106,6 +106,12 @@ async function loadConfigAndCheckSetup() {
       setSetupRedirect(true)
     } else {
       isAppInitialized = true
+      // 后端明确返回「已初始化」时同步关掉初始化重定向标记：否则初始化完成后的站内
+      // 跳转（如保存成功后 router.push('/')）会被守卫再拉回部署向导。
+      // 请求异常或字段缺失时保持「未知」，不拦截初始化页。
+      if (statusRes.data && statusRes.data.initialized === true) {
+        setSetupRedirect(false)
+      }
     }
 
     // 挂载后异步补全登录态与业务配置。此段失败不应被视为启动错误
