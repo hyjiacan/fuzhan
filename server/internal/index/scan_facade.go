@@ -39,7 +39,10 @@ func (s *Service) StartScanByScope(scope ScanScope, trigger string) error {
 			progress := s.scanner.GetScopeProgress(scope)
 			if progress.Status == ScanStatusCompleted || progress.Status == ScanStatusFailed {
 				if progress.Status == ScanStatusCompleted {
-					s.hashWorker.Trigger(ctx)
+					// 哈希计算是进程级长任务，须绑定进程生命周期上下文；
+					// 此处若传入本轮的扫描 ctx，会随着 defer cancel() 立即被取消，
+					// 导致哈希任务刚启动就以"已中断"退出、pending 记录无人计算。
+					s.hashWorker.Trigger(s.lifecycleContext())
 					s.mu.Lock()
 					s.lastScanEnd = utils.Now()
 					s.currentScope = ""
