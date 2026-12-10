@@ -199,14 +199,19 @@ func loginGateWhiteList() []func(*gin.Context) bool {
 }
 
 // redirectLegacyToLite 当请求来自老旧浏览器时 302 跳转到轻量版页面。
-// Location 携带 from=spa-compat&reason=ua，让前端与后端的归因口径统一。
+// Location 携带 from=spa-compat&reason=ua，让前端与后端的归因口径统一；
+// 未初始化时直接落到 /lite/setup（轻量版初始化页），避免多一跳空转。
 // 仅在 SPA 页面导航处（GET / 与 NoRoute fallback）调用；/lite、/assets、/download、API 等
 // 独立路由不会走到这里，因此不会造成循环重定向。返回是否已跳转。
 func redirectLegacyToLite(c *gin.Context) bool {
 	if !isLegacyBrowser(c.Request) {
 		return false
 	}
-	c.Redirect(http.StatusFound, "/lite?from=spa-compat&reason=ua")
+	target := "/lite?from=spa-compat&reason=ua"
+	if !appconfig.GlobalConfig.App.Initialized {
+		target = "/lite/setup"
+	}
+	c.Redirect(http.StatusFound, target)
 	c.Abort()
 	return true
 }

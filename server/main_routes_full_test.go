@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"fuzhan/internal/appconfig"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -320,5 +322,44 @@ func TestIsLegacyBrowser(t *testing.T) {
 		if got := isLegacyBrowser(req); got != c.want {
 			t.Errorf("isLegacyBrowser(%q) = %v, 期望 %v", c.ua, got, c.want)
 		}
+	}
+}
+
+// TestRedirectLegacyToLiteTarget 验证老旧浏览器的跳转目标随初始化状态变化：
+// 未初始化直接落到 /lite/setup（轻量版初始化页），已初始化落到带归因参数的 /lite。
+func TestRedirectLegacyToLiteTarget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	prev := appconfig.GlobalConfig.App.Initialized
+	defer func() { appconfig.GlobalConfig.App.Initialized = prev }()
+
+	const legacyUA = "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 5.1; Trident/4.0)"
+	cases := []struct {
+		initialized bool
+		want        string
+	}{
+		{false, "/lite/setup"},
+		{true, "/lite?from=spa-compat&reason=ua"},
+	}
+	for _, cs := range cases {
+		appconfig.GlobalConfig.App.Initialized = cs.initialized
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/", nil)
+		c.Request.Header.Set("User-Agent", legacyUA)
+		if !redirectLegacyToLite(c) {
+			t.Fatalf("老旧浏览器应跳转（初始化=%v）", cs.initialized)
+		}
+		if loc := w.Header().Get("Location"); loc != cs.want {
+			t.Errorf("初始化=%v 期望跳转 %q，实际 %q", cs.initialized, cs.want, loc)
+		}
+	}
+
+	// 现代浏览器不跳转
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/", nil)
+	c.Request.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	if redirectLegacyToLite(c) {
+		t.Error("现代浏览器不应跳转")
 	}
 }

@@ -3,6 +3,7 @@ package lite
 import (
 	"net/http"
 
+	"fuzhan/internal/appconfig"
 	"fuzhan/internal/auth"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
@@ -57,11 +58,20 @@ func (h *Handlers) withDisplayName(r *http.Request) *http.Request {
 
 // HandleAll 是 /lite 组唯一的 catch-all 入口。gin 不允许同一前缀下同时存在
 // 静态段与 catch-all（/lite/login 与 /lite/*path 会触发路由树 panic），
-// 因此登录/注册/登出与浏览检索统一经 /*path 接收，此处按 path+method 手动分发。
+// 因此登录/注册/登出、初始化与浏览检索统一经 /*path 接收，此处按 path+method 手动分发。
 // 鉴权仍由 LoginGate（按 URL path 判定的 LiteAuthWhiteList）在中间件层完成。
 func (h *Handlers) HandleAll(c *gin.Context) {
 	p := c.Request.URL.Path
+	// 未初始化时任何轻量版页面都引导到初始化页（与完整版启动守卫的跳转口径一致）
+	if !appconfig.GlobalConfig.App.Initialized && p != liteSetupPath {
+		redirectTo(c, liteSetupPath)
+		return
+	}
 	switch {
+	case p == liteSetupPath && c.Request.Method == http.MethodGet:
+		h.HandleSetupPage(c)
+	case p == liteSetupPath && c.Request.Method == http.MethodPost:
+		h.HandleSetupSubmit(c)
 	case p == "/lite/login" && c.Request.Method == http.MethodGet:
 		h.HandleLoginPage(c)
 	case p == "/lite/login" && c.Request.Method == http.MethodPost:
@@ -75,4 +85,14 @@ func (h *Handlers) HandleAll(c *gin.Context) {
 	default:
 		h.Handle(c)
 	}
+}
+
+// redirectTo 按请求方法选择跳转状态码：GET/HEAD 用 302，其余（表单 POST）用 303，
+// 避免浏览器把 POST 连同表单数据重放到跳转后的地址。
+func redirectTo(c *gin.Context, target string) {
+	status := http.StatusFound
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		status = http.StatusSeeOther
+	}
+	c.Redirect(status, target)
 }
