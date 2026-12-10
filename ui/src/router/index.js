@@ -268,8 +268,12 @@ const router = createRouter({
 
 // 外部标志（由 main.js 设置）
 let shouldRedirectToSetup = false
+// 后端是否已明确返回初始化状态：用于区分「已初始化」与「状态未知（请求异常/字段缺失）」，
+// 状态未知时不对初始化页做任何拦截，避免探测失败把用户挡在部署向导之外。
+let setupStateKnown = false
 export function setSetupRedirect(value) {
   shouldRedirectToSetup = value
+  setupStateKnown = true
 }
 
 // 首屏挂载后仍在进行的「登录态 + 完整运行时配置」补全任务。
@@ -285,6 +289,11 @@ router.beforeEach(async (to, from) => {
   // 未初始化时重定向到 setup
   if (shouldRedirectToSetup && to.name !== 'setup') {
     return { name: 'setup' }
+  }
+
+  // 已确认初始化完成：部署向导不再可达（覆盖初始化完成后的站内跳转、地址栏直链与历史回退）
+  if (setupStateKnown && !shouldRedirectToSetup && to.name === 'setup') {
+    return { name: 'files' }
   }
 
   // 「强制登录」模式：整个界面仅登录用户可交互。

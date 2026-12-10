@@ -336,6 +336,7 @@
 import { ref, reactive, h, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { setSetupRedirect } from '@/router'
 import { SetupApi, SystemApi } from '@/api'
 import { NumberUtils } from '@/utils'
 import { ErrorCode } from '@/utils/error'
@@ -597,6 +598,8 @@ const submitConfig = async () => {
     const data = await SetupApi.save(config)
 
     if (data.success) {
+      // 初始化已完成：同步关闭初始化重定向标记，否则后续 router.push('/') 会被守卫拉回本页
+      setSetupRedirect(false)
       showRestartDialog()
     } else {
       errorMessage.value = data.message || '配置保存失败'
@@ -675,9 +678,10 @@ onMounted(async () => {
       if (cfg.dsn) form.dsn = cfg.dsn
     }
   } catch (e) {
-    // 系统已初始化时，/setup/default-config 会被后端路由层拦截返回 404（NOT_FOUND），
-    // 此时不应停留在部署向导，直接跳转主页
-    if (e?.code === ErrorCode.NOT_FOUND) {
+    // 已初始化后再次进入该页：后端禁止读取默认配置（403 PERMISSION_DENIED）或路由层拦截（404），
+    // 此时不应停留在部署向导，直接跳转主页。
+    if (e?.code === ErrorCode.NOT_FOUND || e?.code === ErrorCode.PERMISSION_DENIED) {
+      setSetupRedirect(false)
       router.push('/')
       return
     }
