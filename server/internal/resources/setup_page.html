@@ -99,14 +99,16 @@ select {
   font-size: 13px;
   margin: 8px 0 4px;
 }
-.dirs td {
-  padding-right: 8px;
+.dir-title th,
+.dir-title td {
+  padding-top: 14px;
 }
-.dirs input.dir-path {
-  width: 100%;
+.dir-title th {
+  color: #8F4800;
 }
-.dirs input.dir-quota {
-  width: 100px;
+.dir-title td {
+  color: #aaa;
+  font-size: 12px;
 }
 .btn {
   height: 38px;
@@ -178,7 +180,7 @@ a:focus-visible {
 
 {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
 
-<form method="post" action="/lite/setup">
+<form method="post" action="/lite/setup" enctype="multipart/form-data">
 <fieldset>
   <legend>基础设置</legend>
   <table class="form">
@@ -209,11 +211,17 @@ a:focus-visible {
     </tr>
     <tr>
       <th>证书文件</th>
-      <td><input type="text" name="tls_cert_file" value="{{.Values.TLSCertFile}}" placeholder="证书路径（.pem）"></td>
+      <td>
+        <input type="text" name="tls_cert_file" value="{{.Values.TLSCertFile}}" placeholder="证书路径（.pem / .crt）">
+        <div class="hint">或直接上传：<input type="file" name="tls_cert_upload" accept=".pem,.crt"></div>
+      </td>
     </tr>
     <tr>
       <th>密钥文件</th>
-      <td><input type="text" name="tls_key_file" value="{{.Values.TLSKeyFile}}" placeholder="私钥路径（.key）"></td>
+      <td>
+        <input type="text" name="tls_key_file" value="{{.Values.TLSKeyFile}}" placeholder="私钥路径（.key）">
+        <div class="hint">或直接上传：<input type="file" name="tls_key_upload" accept=".key"></div>
+      </td>
     </tr>
   </table>
 </fieldset>
@@ -286,21 +294,24 @@ a:focus-visible {
 
 <fieldset>
   <legend>共享目录</legend>
-  <table class="form dirs">
+  <table class="form">
+    {{range .Values.Dirs}}
+    <tr class="dir-title"><th>目录 {{.No}}</th><td>留空则忽略该目录</td></tr>
     <tr>
-      <th>路径 / 配额 / 上传</th>
-      <td>
-        {{range .Values.Dirs}}
-        <div>
-          <input type="text" class="dir-path" name="{{.Key}}_path" value="{{.Path}}" placeholder="目录绝对路径（留空忽略）">
-          <input type="text" class="dir-quota" name="{{.Key}}_quota" value="{{.Quota}}" placeholder="配额 0=不限">
-          <label><input type="checkbox" name="{{.Key}}_upload" value="1"{{if .UploadEnabled}} checked{{end}}> 允许上传</label>
-        </div>
-        {{end}}
-        <div class="hint">至少填写一个目录；配额支持 100M / 2G 这类写法，0 表示不限。目录不存在时会自动创建。</div>
-      </td>
+      <th>路径</th>
+      <td><input type="text" name="{{.Key}}_path" value="{{.Path}}" placeholder="目录绝对路径"></td>
     </tr>
+    <tr>
+      <th>配额</th>
+      <td><input type="text" name="{{.Key}}_quota" value="{{.Quota}}" placeholder="0 表示不限"></td>
+    </tr>
+    <tr>
+      <th>允许上传</th>
+      <td><input type="checkbox" name="{{.Key}}_upload" id="{{.Key}}_upload" value="1" aria-label="允许上传"{{if .UploadEnabled}} checked{{end}}></td>
+    </tr>
+    {{end}}
   </table>
+  <div class="hint">至少填写一个目录；配额支持 100M / 2G 这类写法，0 表示不限。目录不存在时会自动创建。</div>
 </fieldset>
 
 <fieldset>
@@ -332,7 +343,7 @@ a:focus-visible {
     <tr>
       <th>允许自行注册</th>
       <td>
-        <input type="checkbox" name="allow_registration" id="allow_registration" value="1"{{if .Values.AllowRegistration}} checked{{end}}> <label for="allow_registration">开启后用户可自行注册（需启用私有存储）</label>
+        <input type="checkbox" name="allow_registration" id="allow_registration" value="1"{{if .Values.AllowRegistration}} checked{{end}}> <label for="allow_registration">开启后用户可自行注册</label>
       </td>
     </tr>
   </table>
