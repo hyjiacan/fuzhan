@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
-$PROJECT_NAME = "fuzhan"
+# legacy 分支产物名与 main 区分，避免同机部署时互相覆盖/混淆
+$PROJECT_NAME = "fuzhan-legacy"
 $PLATFORMS = @(
     "windows/amd64",
     "linux/amd64"
@@ -131,7 +132,7 @@ function Build-Platforms {
         Write-Host "Building $OS $ARCH..." -NoNewline
 
         # 统一的可执行文件名
-        $EXE_NAME = "fuzhan"
+        $EXE_NAME = $PROJECT_NAME
         if ($OS -eq "windows") {
             $EXE_NAME = "$EXE_NAME.exe"
         }
