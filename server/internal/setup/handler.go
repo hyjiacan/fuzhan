@@ -1,6 +1,8 @@
 package setup
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -57,33 +59,33 @@ type SetupConfigRequest struct {
 	AllowRegistration bool                        `json:"allow_registration"` // 是否允许注册（默认 false，保持与现有默认行为一致）
 }
 
-// SaveConfig 保存配置（仅在未初始化时可用）
-func (h *SetupHandler) SaveConfig(c *gin.Context) {
-	// 初始化后禁止访问
-	if appconfig.GlobalConfig.App.Initialized {
-		utils.HandleForbidden(c, "系统已初始化，禁止修改配置")
-		return
-	}
+// ConfigError 配置应用失败：Status 为调用方应返回的 HTTP 状态码（400 校验失败 / 500 内部错误）。
+type ConfigError struct {
+	Status  int
+	Message string
+}
 
-	var req SetupConfigRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
-		return
-	}
+// Error 实现 error 接口
+func (e *ConfigError) Error() string { return e.Message }
 
+// configErr 构造带状态码的配置错误
+func configErr(status int, format string, a ...any) error {
+	return &ConfigError{Status: status, Message: fmt.Sprintf(format, a...)}
+}
+
+// ApplyConfig 校验并应用初始化配置：写回配置文件、创建管理员、触发热生效钩子。
+// 供 JSON 接口（SaveConfig）与轻量版表单（/lite/setup）共用，保证两端行为一致。
+func ApplyConfig(req SetupConfigRequest) error {
 	// 验证必需字段
 	if len(req.RootDirs) == 0 {
-		utils.HandleBadRequest(c, "至少需要配置一个共享目录", nil)
-		return
+		return configErr(http.StatusBadRequest, "至少需要配置一个共享目录")
 	}
 	if req.AdminPassword == "" {
-		utils.HandleBadRequest(c, "请设置管理员密码", nil)
-		return
+		return configErr(http.StatusBadRequest, "请设置管理员密码")
 	}
 	// 初始化设置管理员密码属于「设密」场景，按新策略强制最短 8 位
 	if len(req.AdminPassword) < 8 {
-		utils.HandleBadRequest(c, "管理员密码至少8位", nil)
-		return
+		return configErr(http.StatusBadRequest, "管理员密码至少8位")
 	}
 
 	// 更新配置
@@ -125,8 +127,7 @@ func (h *SetupHandler) SaveConfig(c *gin.Context) {
 	if req.AdminUsername != "" && req.AdminPassword != "" {
 		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.AdminPassword), bcrypt.DefaultCost)
 		if err != nil {
-			utils.HandleErrorCompat(c, http.StatusInternalServerError, "密码加密失败: "+err.Error(), nil)
-			return
+			return configErr(http.StatusInternalServerError, "密码加密失败: %v", err)
 		}
 
 		user := models.User{
@@ -136,17 +137,17 @@ func (h *SetupHandler) SaveConfig(c *gin.Context) {
 		}
 
 		// 检查是否已存在，不存在则创建
+		db := appconfig.GetDB()
 		var existing models.User
-		if err := appconfig.GetDB().Where("username = ?", req.AdminUsername).First(&existing).Error; err != nil {
-			if err := appconfig.GetDB().Create(&user).Error; err != nil {
-				utils.HandleErrorCompat(c, http.StatusInternalServerError, "创建管理员用户失败: "+err.Error(), nil)
-				return
+		if err := db.Where("username = ?", req.AdminUsername).First(&existing).Error; err != nil {
+			if err := db.Create(&user).Error; err != nil {
+				return configErr(http.StatusInternalServerError, "创建管理员用户失败: %v", err)
 			}
 		} else {
 			// 更新已存在的用户为管理员
 			existing.PasswordHash = string(hashedPassword)
 			existing.Role = "admin"
-			appconfig.GetDB().Save(&existing)
+			db.Save(&existing)
 		}
 	}
 
@@ -154,20 +155,70 @@ func (h *SetupHandler) SaveConfig(c *gin.Context) {
 	configPath := appconfig.ConfigPath
 	data, err := yaml.Marshal(appconfig.GlobalConfig)
 	if err != nil {
-		utils.HandleErrorCompat(c, http.StatusInternalServerError, "序列化配置失败: "+err.Error(), nil)
-		return
+		return configErr(http.StatusInternalServerError, "序列化配置失败: %v", err)
 	}
 
 	// 配置文件可能含 JWT 密钥等敏感字段，写权限收紧为仅属主可读写（0600）
 	if err := os.WriteFile(configPath, data, 0600); err != nil {
-		utils.HandleErrorCompat(c, http.StatusInternalServerError, "保存配置失败: "+err.Error(), nil)
-		return
+		return configErr(http.StatusInternalServerError, "保存配置失败: %v", err)
 	}
 
 	// 触发热更新钩子
 	appconfig.RunOnSaveHooks()
+	return nil
+}
+
+// SaveConfig 保存配置（仅在未初始化时可用）
+func (h *SetupHandler) SaveConfig(c *gin.Context) {
+	// 初始化后禁止访问
+	if appconfig.GlobalConfig.App.Initialized {
+		utils.HandleForbidden(c, "系统已初始化，禁止修改配置")
+		return
+	}
+
+	var req SetupConfigRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.HandleBadRequest(c, "请求数据格式错误: "+err.Error(), nil)
+		return
+	}
+
+	if err := ApplyConfig(req); err != nil {
+		var ce *ConfigError
+		if errors.As(err, &ce) && ce.Status == http.StatusBadRequest {
+			utils.HandleBadRequest(c, ce.Message, nil)
+			return
+		}
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
 
 	utils.HandleSuccess(c, http.StatusOK, "配置保存成功，配置已热生效", nil)
+}
+
+// ValidateAndCreateDir 校验共享目录路径：不存在时自动创建。
+// 返回 created 表示本次调用创建了目录；校验失败返回可直接展示给用户的错误。
+func ValidateAndCreateDir(rawPath string) (bool, error) {
+	// 标准化路径：将正斜杠转为反斜杠（Windows兼容）
+	path := strings.ReplaceAll(rawPath, "/", string(os.PathSeparator))
+	if os.PathSeparator != '/' {
+		path = strings.ReplaceAll(path, "\\", string(os.PathSeparator))
+	}
+
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		// 尝试创建目录
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return false, fmt.Errorf("无法创建目录: %v", err)
+		}
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("无法访问路径: %v", err)
+	}
+	if !info.IsDir() {
+		return false, errors.New("路径不是目录")
+	}
+	return false, nil
 }
 
 // ValidateDirectory 验证目录（初始化后由路由层拦截返回 404）
@@ -185,34 +236,16 @@ func (h *SetupHandler) ValidateDirectory(c *gin.Context) {
 		return
 	}
 
-	// 标准化路径：将正斜杠转为反斜杠（Windows兼容）
-	path := strings.ReplaceAll(req.Path, "/", string(os.PathSeparator))
-	if os.PathSeparator != '/' {
-		path = strings.ReplaceAll(path, "\\", string(os.PathSeparator))
+	created, err := ValidateAndCreateDir(req.Path)
+	if err != nil {
+		utils.HandleErrorCompat(c, http.StatusBadRequest, err.Error(), nil)
+		return
 	}
-
-	// 检查目录是否存在
-	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		// 尝试创建目录
-		if err := os.MkdirAll(path, 0755); err != nil {
-			utils.HandleErrorCompat(c, http.StatusBadRequest, "无法创建目录: "+err.Error(), nil)
-			return
-		}
+	if created {
 		utils.HandleSuccess(c, http.StatusOK, "目录已创建", gin.H{
 			"created": true,
 			"exists":  true,
 		})
-		return
-	}
-
-	if err != nil {
-		utils.HandleErrorCompat(c, http.StatusBadRequest, "无法访问路径: "+err.Error(), nil)
-		return
-	}
-
-	if !info.IsDir() {
-		utils.HandleErrorCompat(c, http.StatusBadRequest, "路径不是目录", nil)
 		return
 	}
 
@@ -221,12 +254,11 @@ func (h *SetupHandler) ValidateDirectory(c *gin.Context) {
 	})
 }
 
-// GetNetworkInterfaces 获取本机网络接口列表（初始化后由路由层拦截返回 404）
-func (h *SetupHandler) GetNetworkInterfaces(c *gin.Context) {
+// ListNetworkInterfaces 返回可选监听地址（固定包含 0.0.0.0 与 ::），供初始化页面下拉使用。
+func ListNetworkInterfaces() ([]NetworkInterface, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		utils.HandleErrorCompat(c, http.StatusInternalServerError, "获取网络接口失败: "+err.Error(), nil)
-		return
+		return nil, err
 	}
 
 	// 始终添加 0.0.0.0 选项
@@ -262,22 +294,33 @@ func (h *SetupHandler) GetNetworkInterfaces(c *gin.Context) {
 			}
 		}
 	}
+	return result, nil
+}
 
+// GetNetworkInterfaces 获取本机网络接口列表（初始化后由路由层拦截返回 404）
+func (h *SetupHandler) GetNetworkInterfaces(c *gin.Context) {
+	result, err := ListNetworkInterfaces()
+	if err != nil {
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, "获取网络接口失败: "+err.Error(), nil)
+		return
+	}
 	utils.HandleSuccess(c, http.StatusOK, "", result)
 }
 
-// GetDefaultConfig 获取默认配置（从嵌入的示例配置读取）
-func (h *SetupHandler) GetDefaultConfig(c *gin.Context) {
-	// 仅在未初始化时可用
-	if appconfig.GlobalConfig.App.Initialized {
-		utils.HandleForbidden(c, "系统已初始化，禁止访问默认配置")
-		return
-	}
+// DefaultSetupValues 初始化页面的默认值（来自嵌入的示例配置）。
+type DefaultSetupValues struct {
+	AppName  string
+	Host     string
+	Port     int
+	DBDriver string
+	DSN      string
+}
 
+// LoadDefaultSetupValues 从嵌入的示例配置读取初始化默认值。
+func LoadDefaultSetupValues() (DefaultSetupValues, error) {
 	data, err := appconfig.DefaultConfigFS.ReadFile("fuzhan.sample.yaml")
 	if err != nil {
-		utils.HandleErrorCompat(c, http.StatusInternalServerError, "读取默认配置失败: "+err.Error(), nil)
-		return
+		return DefaultSetupValues{}, fmt.Errorf("读取默认配置失败: %v", err)
 	}
 
 	// 解析 YAML 获取默认值
@@ -298,15 +341,37 @@ func (h *SetupHandler) GetDefaultConfig(c *gin.Context) {
 	}
 
 	if err := yaml.Unmarshal(data, &defaultConfig); err != nil {
-		utils.HandleErrorCompat(c, http.StatusInternalServerError, "解析默认配置失败: "+err.Error(), nil)
+		return DefaultSetupValues{}, fmt.Errorf("解析默认配置失败: %v", err)
+	}
+
+	return DefaultSetupValues{
+		AppName:  defaultConfig.App.Name,
+		Host:     defaultConfig.Server.Host,
+		Port:     defaultConfig.Server.HTTP.Port,
+		DBDriver: defaultConfig.Database.Driver,
+		DSN:      defaultConfig.Database.DSN,
+	}, nil
+}
+
+// GetDefaultConfig 获取默认配置（从嵌入的示例配置读取）
+func (h *SetupHandler) GetDefaultConfig(c *gin.Context) {
+	// 仅在未初始化时可用
+	if appconfig.GlobalConfig.App.Initialized {
+		utils.HandleForbidden(c, "系统已初始化，禁止访问默认配置")
+		return
+	}
+
+	v, err := LoadDefaultSetupValues()
+	if err != nil {
+		utils.HandleErrorCompat(c, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
 
 	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
-		"app_name":  defaultConfig.App.Name,
-		"host":      defaultConfig.Server.Host,
-		"port":      defaultConfig.Server.HTTP.Port,
-		"db_driver": defaultConfig.Database.Driver,
-		"dsn":       defaultConfig.Database.DSN,
+		"app_name":  v.AppName,
+		"host":      v.Host,
+		"port":      v.Port,
+		"db_driver": v.DBDriver,
+		"dsn":       v.DSN,
 	})
 }

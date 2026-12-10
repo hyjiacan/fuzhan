@@ -22,3 +22,6 @@ var LitePageTpl string
 
 //go:embed auth_page.html
 var LiteAuthPageTpl string
+
+//go:embed setup_page.html
+var LiteSetupPageTpl string
