@@ -60,8 +60,6 @@ auth:
     display_name_claim: name
     email_claim: email
     insecure_skip_verify: true
-mcp:
-  enabled: true
 message:
   dedup_window_minutes: 15
   retention_days: 30
@@ -141,11 +139,6 @@ logs:
 	}
 	if !oauth.InsecureSkipVerify {
 		t.Errorf("Auth.OAuth2 证书校验开关未加载: %+v", oauth)
-	}
-
-	// MCP 顶层节必须被 readConfig 加载，否则保存后重启开关会丢失
-	if !GlobalConfig.MCP.Enabled {
-		t.Errorf("MCP.Enabled = false, want true")
 	}
 
 	// message 顶层节必须被 readConfig 加载，否则消息去重/保留期配置静默失效

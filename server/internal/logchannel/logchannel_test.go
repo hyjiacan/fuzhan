@@ -16,9 +16,6 @@ func TestResolve(t *testing.T) {
 		{"/webdav/public", constants.ChannelWebDAV},
 		// 开放 API
 		{"/api/v1/open/files/list", constants.ChannelOpenAPI},
-		// MCP
-		{"/api/v1/mcp", constants.ChannelMCP},
-		{"/api/v1/mcp/", constants.ChannelMCP},
 		// CLI 正式端点与别名
 		{"/api/v1/cli", constants.ChannelCLI},
 		{"/cli/search/x", constants.ChannelCLI},
@@ -51,7 +48,7 @@ func TestResolveRoute(t *testing.T) {
 	}{
 		{"/api/v1/web/not-exist", "", constants.ChannelUnmatched},
 		{"/assets/app.js", "", ""},
-		{"/api/v1/mcp", "/api/v1/mcp", constants.ChannelMCP},
+		{"/api/v1/open/files/list", "/api/v1/open/files/list", constants.ChannelOpenAPI},
 	}
 	for _, tt := range tests {
 		if got := ResolveRoute(tt.path, tt.fullPath); got != tt.want {

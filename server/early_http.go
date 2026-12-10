@@ -28,7 +28,7 @@ type earlyHTTPServer struct {
 	handler http.Handler
 
 	// baseCancel 取消所有请求的上下文（BaseContext 返回的父 ctx），
-	// 关闭时先取消它让在途长连接（如 MCP 的 SSE）主动返回，再走优雅关闭。
+	// 关闭时先取消它让在途长连接（如 SSE）主动返回，再走优雅关闭。
 	baseCancel context.CancelFunc
 }
 
@@ -57,7 +57,7 @@ func (e *earlyHTTPServer) SetHandler(h http.Handler) {
 
 // Shutdown 优雅关闭提前占用的服务；超时则强制关闭，避免关闭流程被长连接拖住。
 func (e *earlyHTTPServer) Shutdown() {
-	// 先取消请求上下文，促使在途长连接（如 MCP 的 SSE）主动结束，
+	// 先取消请求上下文，促使在途长连接（如 SSE）主动结束，
 	// 否则 Shutdown 会一直等到超时再强制断开。
 	if e.baseCancel != nil {
 		e.baseCancel()

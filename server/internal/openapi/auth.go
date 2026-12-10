@@ -48,13 +48,10 @@ const cacheControlNoStore = "no-store"
 // 或 API Key。鉴权通过后把 scope 列表写入上下文，供 auth.RBACService.RequireScope / RequireReaderScope 复用。
 func AuthGateMiddleware(authMW *middleware.AuthMiddleware, rbac *auth.RBACService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 标记本次鉴权的渠道：同一 AuthGate 同时服务开放 API 与 MCP 两组，
-		// 按请求路径区分，被拒时安全事件据此归入对应 guard，而非笼统记为 auth。
+		// 标记本次鉴权的渠道：被拒时安全事件据此归入 openapi guard，而非笼统记为 auth。
 		switch logchannel.Resolve(c.Request.URL.Path) {
 		case constants.ChannelOpenAPI:
 			c.Set(string(constants.ContextKeySecurityGuard), models.GuardOpenAPI)
-		case constants.ChannelMCP:
-			c.Set(string(constants.ContextKeySecurityGuard), models.GuardMCP)
 		}
 
 		mode := CurrentAuthMode()

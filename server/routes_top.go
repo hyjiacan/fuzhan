@@ -8,7 +8,6 @@ import (
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/constants"
 	litepkg "fuzhan/internal/lite"
-	mcpmcp "fuzhan/internal/mcp"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
 	"fuzhan/internal/openapi"
@@ -117,14 +116,12 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	//   - auth_mode=none：要求有效凭证（Web 会话 JWT——Cookie 或 Bearer——或 API Key），匿名 401。
 	// 强制登录（account.require_login）最高：none 模式下 JWT 会话复用 AuthMiddleware 的实时禁用态校验。
 	// 两个同前缀组（数据端点 / 文档）共用基础链：IP 白名单 → 频率限制；
-	// 功能开关由各组单独挂载（MCP 拥有独立开关，不再跟随 Open API 开关）。
+	// 功能开关由各组单独挂载。
 	openAPICommonMW := []gin.HandlerFunc{
 		openapi.IPAccessMiddleware(rt.openAPIIPAccessCfg),
 		openapi.RateLimitMiddleware(rt.openAPIRateLimiter),
 	}
 	openAPIGateMW := openapi.FeatureGateFuncMiddleware(func() bool { return rt.openAPICfg.Enabled })
-	// MCP 独立开关：读配置指针，保存后立即生效（无需重启）
-	mcpGateMW := openapi.FeatureGateFuncMiddleware(func() bool { return rt.mcpCfg != nil && rt.mcpCfg.Enabled })
 
 	openAPI := r.Group("/api/v1/open")
 	openAPI.Use(openAPIGateMW)
@@ -188,41 +185,8 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	openapiDoc.GET("/docs", middleware.RequestTimeout(requestTimeoutNormal), rt.openAPIHandler.GetDocsPage)
 	openapiDoc.GET("/openapi.json", middleware.RequestTimeout(requestTimeoutNormal), rt.openAPIHandler.GetOpenAPISpec)
 
-	// MCP 服务（基于 Open API 的 streamable-HTTP 端点）
-	// 功能开关独立（mcp.enabled），身份与授权复用 Open API：IP 白名单 / 频率限制 / auth_mode / scope；
-	// 不加 ResponseWrapperMiddleware：MCP 是裸 JSON-RPC 协议（已禁用流式），响应由 mcp-go 直接写出，不能被统一响应信封包裹。
-	// 鉴权通过后把调用者身份（scope / 允许路径 / 角色）注入请求上下文，工具执行时进程内复用既有 handler。
-	mcpHandler := mcpmcp.NewHTTPHandler(mcpmcp.Handlers{
-		File:            rt.openAPIHandler,
-		IndexStats:      rt.indexHandler.GetStats,
-		TriggerScan:     rt.indexHandler.TriggerScan,
-		OpenAPIStats:    rt.openAPIStatsHandler.GetStats,
-		ListUsers:       rt.adminHandler.UsersHandler,
-		ListTasks:       rt.taskHandler.ListTasks,
-		GetTask:         rt.taskHandler.GetTask,
-		CancelTask:      rt.taskHandler.CancelTask,
-		ListAPIKeys:     rt.apiKeyHandler.ListApiKeys,
-		CreateAPIKey:    rt.apiKeyHandler.CreateApiKey,
-		SetAPIKeyStatus: rt.apiKeyHandler.UpdateApiKeyStatus,
-		DeleteAPIKey:    rt.apiKeyHandler.DeleteApiKey,
-	})
-	mcpGroup := r.Group("/api/v1/mcp")
-	// 功能开关独立：仅由 mcp.enabled 控制，不跟随 open_api.enabled。
-	mcpGroup.Use(mcpGateMW)
-	// 身份与授权复用 Open API：IP 访问控制 / 频率限制 / auth_mode / API Key scope 全部一致。
-	mcpGroup.Use(openAPICommonMW...)
-	mcpGroup.Use(openapi.ApiKeyAuditMiddleware(), openapi.AuthGateMiddleware(rt.authMiddleware, rt.rbacService))
-	serveMCP := func(c *gin.Context) {
-		ctx := openapi.ContextWithCaller(c.Request.Context(), openapi.CallerFromGin(c))
-		ctx = mcpmcp.ContextWithBaseURL(ctx, requestBaseURL(c.Request))
-		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
-	}
-	// 同时注册空路径与 catch-all：MCP 客户端常带尾斜杠，POST 不能依赖 301 重定向。
-	// GET 仍然注册：服务端已禁用流式，由 handler 按规范返回 405（未注册会变成 404）。
-	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
-		mcpGroup.Handle(method, "", serveMCP)
-		mcpGroup.Handle(method, "/*path", serveMCP)
-	}
+	// legacy/go1.20 分支：MCP 服务依赖 github.com/mark3labs/mcp-go（最低要求 go1.23），
+	// 在 Go 1.20 工具链下无法编译，本分支不提供 /api/v1/mcp 端点。
 }
 
 // requestBaseURL 还原客户端访问本服务使用的基地址（含 scheme 与 host），用于生成接入示例。

@@ -50,8 +50,7 @@ type LoggerManager struct {
 	webdavLogger  *zap.Logger
 	ftpLogger     *zap.Logger
 	openapiLogger *zap.Logger
-	// MCP / CLI 客户端调用
-	mcpLogger *zap.Logger
+	// CLI 客户端调用
 	cliLogger *zap.Logger
 	// 认证类事件日志按事件类型分离（access_log 开启时生效）：
 	// 登录事件写入 login.log，注册事件写入 register.log，便于分别审计与排查。
@@ -147,9 +146,6 @@ func (lm *LoggerManager) syncLoggers() {
 	}
 	if lm.openapiLogger != nil {
 		lm.openapiLogger.Sync()
-	}
-	if lm.mcpLogger != nil {
-		lm.mcpLogger.Sync()
 	}
 	if lm.cliLogger != nil {
 		lm.cliLogger.Sync()
@@ -254,7 +250,6 @@ func (lm *LoggerManager) setup() error {
 		lm.webdavLogger = lm.createChannelLogger("webdav.log", encoderConfig)
 		lm.ftpLogger = lm.createChannelLogger("ftp.log", encoderConfig)
 		lm.openapiLogger = lm.createChannelLogger("openapi.log", encoderConfig)
-		lm.mcpLogger = lm.createChannelLogger("mcp.log", encoderConfig)
 		lm.cliLogger = lm.createChannelLogger("cli.log", encoderConfig)
 
 		// 认证事件日志按事件类型分离：login.log / register.log。
@@ -268,7 +263,6 @@ func (lm *LoggerManager) setup() error {
 		lm.webdavLogger = nil
 		lm.ftpLogger = nil
 		lm.openapiLogger = nil
-		lm.mcpLogger = nil
 		lm.cliLogger = nil
 		lm.loginLogger = nil
 		lm.registerLogger = nil
@@ -432,11 +426,6 @@ func OpenAPIAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.openapiLogger })
 }
 
-// MCPAccessLogger 获取 MCP 访问日志器（mcp.log）
-func MCPAccessLogger() *zap.Logger {
-	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.mcpLogger })
-}
-
 // CLIAccessLogger 获取 CLI 访问日志器（cli.log）
 func CLIAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.cliLogger })
@@ -460,7 +449,7 @@ func IsWebDAVPath(path string) bool {
 
 // IsAPIPath 判断请求路径是否属于 HTTP API 渠道（WebDAV / 开放 API 除外）。
 // 兼容旧调用点的薄封装：语义为「非 webdav 也非 openapi 的 API 或页面入口请求」，
-// 因此 mcp、cli 渠道同样返回 true，调用方若有更细的渠道需求请直接使用 logchannel.Resolve。
+// 因此 cli 渠道同样返回 true，调用方若有更细的渠道需求请直接使用 logchannel.Resolve。
 func IsAPIPath(path string) bool {
 	kind := logchannel.Resolve(path)
 	return kind != "" && kind != constants.ChannelWebDAV && kind != constants.ChannelOpenAPI
@@ -617,11 +606,6 @@ func OpenAPIDebug(msg string, fields ...zap.Field) {
 	OpenAPIAccessLogger().Debug(msg, fields...)
 }
 
-// MCPAccess 记录 MCP 客户端访问日志（写入 mcp.log）。
-func MCPAccess(msg string, fields ...zap.Field) {
-	MCPAccessLogger().Info(msg, fields...)
-}
-
 // CLIAccess 记录 CLI 客户端访问日志（写入 cli.log）。
 func CLIAccess(msg string, fields ...zap.Field) {
 	CLIAccessLogger().Info(msg, fields...)
@@ -676,9 +660,6 @@ func Sync() {
 	}
 	if lm.openapiLogger != nil {
 		lm.openapiLogger.Sync()
-	}
-	if lm.mcpLogger != nil {
-		lm.mcpLogger.Sync()
 	}
 	if lm.cliLogger != nil {
 		lm.cliLogger.Sync()

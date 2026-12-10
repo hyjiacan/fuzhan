@@ -8,19 +8,19 @@ import (
 	"fuzhan/internal/constants"
 )
 
-// TestTrackerChannelMCP 验证 MCP 渠道能被记录并在快照中展开为 "mcp"。
-func TestTrackerChannelMCP(t *testing.T) {
+// TestTrackerChannelCLI 验证 CLI 渠道能被记录并在快照中展开为 "cli"。
+func TestTrackerChannelCLI(t *testing.T) {
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	tracker := NewTracker()
 
-	tracker.Record("1.1.1.1", "ua", constants.ChannelMCP, now)
+	tracker.Record("1.1.1.1", "ua", constants.ChannelCLI, now)
 
 	snaps := tracker.Snapshot(now.Add(time.Second))
 	if len(snaps) != 1 {
 		t.Fatalf("期望 1 条在线记录，实际 %d", len(snaps))
 	}
-	if !reflect.DeepEqual(snaps[0].Channels, []string{"mcp"}) {
-		t.Fatalf("Channels 期望 [mcp]，实际 %v", snaps[0].Channels)
+	if !reflect.DeepEqual(snaps[0].Channels, []string{"cli"}) {
+		t.Fatalf("Channels 期望 [cli]，实际 %v", snaps[0].Channels)
 	}
 }
 

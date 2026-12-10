@@ -114,15 +114,15 @@ lightshare/
 - SQLite 默认：`<work_dir>/data/fuzhan.db`；`GetDataDir()` = `filepath.Join(WorkDir, "data")`；日志目录 `<work_dir>/logs`。
 - `database.driver`：空/`sqlite`、`mysql`、`postgres`。**MariaDB 也填 `mysql`**（10.2+，10.5 已验证）——GORM 的 `Dialector.Name()` 对 MariaDB 返回 `mysql`，方言分支无需区分；MariaDB 同样不支持部分索引。注意 MariaDB 默认 `sql_mode` 不含 `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松。
 - 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
-- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（页面入口）、`api.log`（Web 界面 API）、`webdav.log`、`openapi.log`、`mcp.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
+- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（页面入口）、`api.log`（Web 界面 API）、`webdav.log`、`openapi.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
 - 配置保存后执行 `RunOnSaveHooks`（热生效）；`AddOnSaveHook` 在 `server.go` 与 `runScanTimerWorker` 中注册。
-- **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook/message/logs`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
+- **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/index/resource/webhook/message/logs`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
 
 ### 4.2 `Config` 结构（`internal/appconfig/config.go`，约 474 行）
 
 ```
 work_dir, app, account, server, database, storage, upload, download,
-ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, webhook, message, logs
+ddos, preview, mime_table, log, security, auth, open_api, index, resource, webhook, message, logs
 ```
 
 常用子项（`fuzhan.sample.yaml` 为准）：
@@ -143,7 +143,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 - `auth`：`ldap{...}` 与 `oauth2{enabled,provider_id,provider_name,...}` **二选一**（同时启用会被保存/启动校验拒绝）；OAuth2 启用时 `provider_id` 必填，绑定记录使用 `oauth2:<provider_id>` 作为 provider key，LDAP 固定使用 `ldap`；`identity_conflict_mode`（`admin` / `self_service`，空值默认 `self_service`）决定 OAuth2 同名冲突时由管理员处置还是引导用户自助确认（输入本地密码绑定 / 创建独立账号）
 - `account`：含 `require_login`（强制登录，驱动 LoginGate）
 - `open_api`：`enabled`、`ip_access_mode`、`ip_whitelist`、`ip_blacklist`、`domain_whitelist`、`rate_limit_enabled`、`requests_per_minute`、`burst_size`、`auth_mode`（`none` / `api_key`）
-- `mcp`：仅 `enabled`。MCP（`/api/v1/mcp`）拥有独立功能开关，但**身份与授权完全复用 `open_api`**（`auth_mode`、IP 访问控制、频率限制、API Key scope 与路径授权），不单独维护第二套鉴权配置
+- `mcp`：**本分支（legacy/go1.20）不提供**。MCP 依赖 `github.com/mark3labs/mcp-go`（要求 go1.23+），与 Go 1.20 工具链不兼容，配置项、路由与 `internal/mcp` 包均已移除。
 - `message`：`dedup_window_minutes`（同类消息聚合去重窗口，默认 5）、`retention_days`（消息保留天数，默认 90，每日 04:00 清理）。需在 `config_load.go` 的匿名 struct 与 `GlobalConfig` 赋值处同时登记，否则静默失效
 - `logs`：`auto_cleanup_enabled`（数据库日志自动清理开关，默认 false）、`cleanup_cron_expression`（清理周期，默认 `0 5 * * *`）、`retention_days`（保留天数，默认 90）。清理对象为 `login_logs`、`security_events`、`lite_fallback_events`、`referrer_visits`，由 `runDBCleanupWorker` 分批删除 `created_at` 早于保留期的记录；同样需在 `config_load.go` 匿名 struct 与赋值处登记
 - 大小字段支持 `B/K/M/G/T`（含 `KB/MB/GB/TB`），无单位=字节；`ParseQuotaString` 解析。
@@ -157,7 +157,7 @@ ddos, preview, mime_table, log, security, auth, open_api, mcp, index, resource, 
 ```
 access, accessguard, admin, appconfig, appconfig/api, auth,
 behavioranalytics, captcha, cli, constants, downloadticket, file, filedir,
-ftp, githubReleaseGetter, health, index, lite, logchannel, mailer, mcp, message, middleware, models,
+ftp, health, index, lite, logchannel, mailer, message, middleware, models,
 monitor, online, openapi, repositories, resource, resources,
 response, search, security, services, setup, storage, telemetry, temp, uploadutil,
 user, utils, webdav, webhook
@@ -167,14 +167,14 @@ user, utils, webdav, webhook
 
 - `appconfig`：配置结构、加载/校验/写入/热保存钩子、DB 初始化（`database.go`）。
 - `middleware`：`auth.go`（AuthRequired/AuthOptional/RequireAdmin/LoginGate）、`cookie_auth.go`、`token_refresh.go`、`monitoring.go`、`audit.go`、`api_activity.go`、`response_wrapper.go`、`static_assets.go`、`download_guard.go`、`upload_guard.go`、`telemetry_guard.go`、`web_action.go`。
-- `logchannel`：按请求路径解析调用渠道（web/cli/mcp/openapi/webdav）与未匹配路由，供访问日志、在线 IP、错误分流共用。
+- `logchannel`：按请求路径解析调用渠道（web/cli/openapi/webdav）与未匹配路由，供访问日志、在线 IP、错误分流共用。
 - `models`：GORM 模型（§6）。
 - `index`：索引表扫描/写入/一致性/依赖/哈希 worker/写入门控/文件监听（`scanner*.go`、`walker.go`、`syncer.go`、`hashworker.go`、`write_gate.go`、`file_gate.go`、`watch.go`、`watcher.go`、`consistency.go`、`scan_timer.go`、`records_service.go`、`scan_facade.go`、`service.go`、`handler.go`、`dependency*.go`、`upload_target.go`）。
 - `search`：Bluge 全文检索 + 文件名联想/纠错（`SearchIndex`、`ReconcileIndex`、`Handler`）。
 - `services`：业务服务（§5.2 关键文件：`upload_service/session/storage/finalizer`、`download_*`、`session_*`、`record_writer`、`task_service`、`temp_file_service`、`file_service`、`search_service`、`admin_service`、`auth_service`、`monitor_service`、`storage_alert_service`、`user_cleanup`、`disk_space_*`、`prealloc_*`、`builder.go`）。
 - `storage`：`storage.go`（接口）+ `local.go` / `s3.go` / `oss.go` / `webdav.go` + `factory.go`。
 - `file`：公开文件浏览/下载/预览/分片上传/私有存储/最近列表等 handler。
-- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。`mcp`：MCP streamable-HTTP handler（已禁用流式）与 25 个工具定义（`mcp.go`，依赖 `github.com/mark3labs/mcp-go` v1.6.0）。
+- `temp`：临时分享 handler。`webdav`、`ftp`：协议入口。`openapi`：Open API handler + 限流/scope/IP 控制。（本分支已移除 `mcp` 与 `githubReleaseGetter` 包，前者因 mcp-go 要求 go1.23+，后者为无引用死代码）
 - `repositories`：审计/操作记录存储接口。`response`：统一响应体。
 
 ### 5.2 服务装配（`bootstrap.go` 阶段3，按顺序）
@@ -236,7 +236,7 @@ DB 热切换时的迁移子集（`server.go`）：`UploadSession, UploadedChunk,
 
 ### 6.0.1 API Key 调用审计（`api_key_call.go`，表 `api_key_call_logs`）
 
-以 API Key 身份访问 `/api/v1/open/**` 与 `/api/v1/mcp` 的请求都会落审计（含被拒绝的请求），但**同一合并窗口内签名一致的调用会合并成一行**（见下方「重复合并」）：
+以 API Key 身份访问 `/api/v1/open/**` 的请求都会落审计（含被拒绝的请求），但**同一合并窗口内签名一致的调用会合并成一行**（见下方「重复合并」）：
 
 | 字段 | 说明 |
 |---|---|
@@ -349,7 +349,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 **LoginGate 白名单**（仅强制登录开启时生效）：`/api/v1/web/auth/`、`/api/v1/web/setup/`、`/api/v1/web/health`、`/api/v1/web/options`；`/cli/install.sh`、`/cli/fuzhan.sh` 恒匿名。
 
-**分级请求超时（F-30）**：`middleware.RequestTimeout` 按路由挂载，不做全局 Use——普通 JSON API（列表/详情/管理、搜索、个人中心、admin 查询类）5s；聚合查询（`monitor/*`、`files/stats`、index/open-api/security stats、行为分析、资源历史）10s；`openapi /files/export` 10min；上传、下载、分片、finalize、预览、SSE、WebDAV/FTP、MCP 及外部网络探测类不挂。挂载位置：`routes_web.go`、`routes_admin.go`、`routes_top.go`（超时常量定义在 `routes_web.go`）。超时且响应未写出时返回 504（`{"success":false,"code":5001,"message":"请求超时"}`），已写出则保留原状态码仅记 warn 日志。
+**分级请求超时（F-30）**：`middleware.RequestTimeout` 按路由挂载，不做全局 Use——普通 JSON API（列表/详情/管理、搜索、个人中心、admin 查询类）5s；聚合查询（`monitor/*`、`files/stats`、index/open-api/security stats、行为分析、资源历史）10s；`openapi /files/export` 10min；上传、下载、分片、finalize、预览、SSE、WebDAV/FTP 及外部网络探测类不挂。挂载位置：`routes_web.go`、`routes_admin.go`、`routes_top.go`（超时常量定义在 `routes_web.go`）。超时且响应未写出时返回 504（`{"success":false,"code":5001,"message":"请求超时"}`），已写出则保留原状态码仅记 warn 日志。
 
 ### 7.2 `/api/v1/web`（`routes_web.go`）
 
@@ -505,17 +505,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
   - `GET /docs`（301 → `/scalar.html`）、`GET /openapi.json`：独立分组，走 `LoginRequiredWhenForced`，未开启强制登录时匿名可读，开启后需凭证，不做 scope 校验
   - 中间件链：功能开关 → IP 白名单 → 频率限制 → `ApiKeyAuditMiddleware`（API Key 调用审计，位于鉴权之前以覆盖 401/403）→ `AuthGateMiddleware` → `CallStatMiddleware` → `ResponseWrapperMiddleware`
   - API Key 的 `allowedPaths` 路径授权：越界操作 403；列表/搜索/重复文件按允许路径裁剪（搜索建议词在启用路径限制时为空）；Web 会话不受限制
-- `/api/v1/mcp`（`server/internal/mcp`）：MCP streamable-HTTP 端点，**非流式**（`WithDisableStreaming`），`POST|GET|DELETE`，同时注册空路径与 `/*path`（兼容客户端尾斜杠，避免 POST 被 301）
-  - GET 监听流禁用：按规范直接返回 405，POST 响应恒为单个 `application/json`（服务端不发通知/sampling/roots，长连接无意义）
-  - 中间件链：独立功能开关 `mcp.enabled` → IP 白名单 → 频率限制（后两者复用 Open API 配置）→ `ApiKeyAuditMiddleware` → `AuthGateMiddleware`；**不套** `ResponseWrapperMiddleware`（裸 JSON-RPC 不能被统一信封包裹）
-  - 鉴权：与 `/api/v1/open` 完全一致，由 `open_api.auth_mode` 决定 —— `none` 模式接受 API Key 或已登录 Web 会话，`api_key` 模式只接受 API Key；任何模式都不允许匿名
-  - 工具分三组（共 25 个）：
-    - 文件操作：`files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates`、`files_rename`、`files_delete`
-    - 批量能力：`files_export`、`files_stats`（只读，reader scope）；`files_batch_move`（`open_api:files:rename`）、`files_batch_delete`（delete / delete_dir）、`files_batch_notes`（`open_api:files:notes`）
-    - 程序管理（需管理员 Web 会话角色 `admin`；`open_api:admin` 不可授予 API Key）：`admin_system_stats`、`admin_index_scan`、`admin_list_users`、`admin_list_tasks`、`admin_get_task`、`admin_cancel_task`、`admin_api_key_list`、`admin_api_key_create`、`admin_api_key_set_status`、`admin_api_key_delete`
-    - 接入支持：`openapi_spec`（按 path_prefix 裁剪）、`openapi_scopes`、`openapi_integration_guide`（curl/python/go 示例，基地址取自 `X-Forwarded-*`）
-  - 工具经 `openapi.InvokeHandler` 进程内调用现有 handler（不经 HTTP 自调用），身份由 `openapi.ContextWithCaller` 注入，scope/路径授权与 Open API 完全一致；上传与二进制下载不提供 MCP 工具
-  - 管理类工具复用 `/api/v1/web/admin/*` 的 handler，`mcp.Handlers` 由 `routes_top.go` 装配，避免 mcp 包反向依赖业务包
+- `/api/v1/mcp`（`server/internal/mcp`）：**本分支（legacy/go1.20）不提供**。MCP 依赖 `github.com/mark3labs/mcp-go`，该库自首个版本起要求 go1.23+，与 Go 1.20 工具链不兼容，故 `internal/mcp` 包与路由已移除。完整功能见主干分支。
 
 ---
 
@@ -632,6 +622,11 @@ API Key / 索引记录 / Open API / 日志 / 资源
 ```
 
 - 后端命令：`go build -ldflags "-s -w -X fuzhan/internal/version.Version=<version>" -o bin/fuzhan[.exe] .`（`cwd=server`）；版本号由 `server/internal/version` 提供，`/health`、`/ready`、OpenAPI `info.version` 共用。
+- **本分支（legacy/go1.20）锁定 Go 1.20 工具链**：`build.ps1` 内置 `$TOOLCHAIN = "go1.20.14"`，构建时设置 `GOTOOLCHAIN`（本地缺失会自动下载）。目的：兼容 Windows Server 2008 R2 / Windows 7。Go 1.21+ 的 runtime 在启动阶段调用 `bcryptprimitives.dll!ProcessPrng`（Win8 才提供该导出），在旧系统上会在 `main` 之前崩溃（`Exception 0xc0000005 ... PC=0x0`，栈顶为 `internal/runtime/syscall/windows.asmstdcall`）。
+- 该分支的依赖锁定规则：任何依赖不得要求 go1.21+；`go.mod` 的 `go` 指令固定为 `1.20`。`modernc.org/sqlite` 必须 ≥v1.34.0（SQLite ≥3.44 才内置 `CONCAT`，代码中按三库通用写法大量使用），但 v1.34.5 起要求 go1.21，故锁 v1.34.0。
+- `x/sys` 锁 v0.30.0：其 `windows` 包无 `GetIfTable2Ex`，`internal/resource/nic_speed_windows.go` 已改为 `GetIfEntry2Ex` 按索引逐条查询（行为等价）。
+- 本分支不含 MCP（`internal/mcp`）与 `githubReleaseGetter` 包。
+
 - 正式发布的完整流程（SemVer 版本号、CHANGELOG 定稿、打包、打标签、Gitee/GitHub Releases、回验）见 `docs/development/development-guide.md#版本发布`。
 - 前端失败会中止后端构建（显式检查 `$LASTEXITCODE`）。
 - `assets.go` 的 `//go:embed` 依赖 `server/web/index.html`、`web/assets`、`fuzhan.sample.yaml`、`scalar/scalar.html`、`scalar/assets`；**缺失任一目录会导致编译失败**，需先构建前端。

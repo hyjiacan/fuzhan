@@ -18,8 +18,6 @@ const (
 	CLIPathPrefix = "/api/v1/cli"
 	// CLIAliasPathPrefix CLI 顶层快捷入口前缀。
 	CLIAliasPathPrefix = "/cli"
-	// MCPPathPrefix MCP 服务前缀。
-	MCPPathPrefix = "/api/v1/mcp"
 	// DownloadAliasPathPrefix 下载快捷入口前缀。
 	DownloadAliasPathPrefix = "/download"
 	// SharePathPrefix 分享页前缀。

@@ -18,16 +18,16 @@ func init() {
 // ==================== 令牌桶测试 ====================
 
 // TestFeatureGateFuncMiddleware 开关取值函数版必须每次请求实时取值，
-// 以保证 MCP 开关保存后立即生效（关闭时返回 404 隐藏接口）。
+// 以保证开关保存后立即生效（关闭时返回 404 隐藏接口）。
 func TestFeatureGateFuncMiddleware(t *testing.T) {
 	enabled := false
 	r := gin.New()
-	r.GET("/mcp", FeatureGateFuncMiddleware(func() bool { return enabled }), func(c *gin.Context) {
+	r.GET("/docs", FeatureGateFuncMiddleware(func() bool { return enabled }), func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
 	})
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/mcp", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/docs", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("关闭时状态码 = %d, want 404", w.Code)
 	}
@@ -35,7 +35,7 @@ func TestFeatureGateFuncMiddleware(t *testing.T) {
 	// 无需重建路由，实时读取新值
 	enabled = true
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/mcp", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/docs", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("开启后状态码 = %d, want 200", w.Code)
 	}

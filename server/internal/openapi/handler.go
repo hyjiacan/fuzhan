@@ -1106,7 +1106,7 @@ func (h *Handler) DeleteFile(c *gin.Context) {
 
 // recordPublicDelete 写入一条开放接口（openapi 渠道）的公共文件删除操作记录。
 // 与 Web 端删除保持一致：source_type=public、upload_type=regular、渠道 openapi，
-// 归属按调用方用户 UUID，使「操作记录 → 最近删除」能看到经 OpenAPI/MCP 完成的删除。
+// 归属按调用方用户 UUID，使「操作记录 → 最近删除」能看到经 OpenAPI 完成的删除。
 func (h *Handler) recordPublicDelete(c *gin.Context, rootName, relPath string, fileSize int64) {
 	name := path.Base(strings.TrimSuffix(relPath, "/"))
 	if name == "." || name == "/" || name == "" {

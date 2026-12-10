@@ -87,7 +87,6 @@ type runCtx struct {
 	rbacService    *auth.RBACService
 
 	openAPICfg          *appconfig.OpenAPIConfig
-	mcpCfg              *appconfig.MCPConfig
 	openAPIRateLimiter  *openapi.RateLimiter
 	openAPIIPAccessCfg  *openapi.IPAccessConfig
 	openAPICallStat     *openapi.APICallStat

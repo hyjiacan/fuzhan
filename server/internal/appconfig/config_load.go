@@ -64,7 +64,6 @@ func readConfig() {
 		MimeTable map[string]string `yaml:"mime_table"`
 		Log       utils.LogConfig   `yaml:"log"`
 		OpenAPI   OpenAPIConfig     `yaml:"open_api"`
-		MCP       MCPConfig         `yaml:"mcp"`
 		Index     IndexConfig       `yaml:"index"`
 		Resource  ResourceConfig    `yaml:"resource"`
 		Webhook   WebhookConfig     `yaml:"webhook"`
@@ -240,8 +239,6 @@ func readConfig() {
 	// 解析日志配置
 	GlobalConfig.Log = tempConfig.Log
 	GlobalConfig.OpenAPI = tempConfig.OpenAPI
-	// MCP 服务开关：身份与授权复用 Open API，因此只读取开关
-	GlobalConfig.MCP = tempConfig.MCP
 
 	// 向后兼容：新 account 字段为空时回退读取旧字段
 	var oldConfig struct {

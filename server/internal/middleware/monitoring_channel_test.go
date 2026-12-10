@@ -12,34 +12,9 @@ import (
 )
 
 // TestMonitoringChannelRouting 验证按渠道分流到独立日志文件：
-// MCP / WebDAV（含别名）/ CLI 各自落盘，不再混入 api.log。
+// WebDAV（含别名）/ CLI 各自落盘，不再混入 api.log。
 func TestMonitoringChannelRouting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-
-	t.Run("MCP写入mcp.log", func(t *testing.T) {
-		dir := initActivityTestLogger(t)
-		defer utils.CloseLogger()
-
-		r := gin.New()
-		r.Use(MonitoringMiddleware())
-		r.POST("/api/v1/mcp", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"success": true})
-		})
-		r.GET("/api/v1/web/ping", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"success": true})
-		})
-		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/mcp", nil))
-		// 同时发一条 web 请求，确保 api.log 已落盘，用于校验 MCP 请求未混入
-		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/ping", nil))
-		utils.Sync()
-
-		if content := readLogFile(t, filepath.Join(dir, "mcp.log")); !strings.Contains(content, "MCP操作") {
-			t.Errorf("mcp.log 缺少「MCP操作」\n%s", content)
-		}
-		if content := readLogFile(t, filepath.Join(dir, "api.log")); strings.Contains(content, "/api/v1/mcp") {
-			t.Errorf("MCP 请求不应写入 api.log\n%s", content)
-		}
-	})
 
 	t.Run("WebDAV别名写入webdav.log", func(t *testing.T) {
 		dir := initActivityTestLogger(t)

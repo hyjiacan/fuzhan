@@ -55,7 +55,7 @@ func (rt *runCtx) runCronJob(ctx context.Context, name, expr, defaultExpr string
 		if wait < 0 {
 			wait = 0
 		}
-		timer := time.NewTimer(min(wait, 30*time.Second))
+		timer := time.NewTimer(minDuration(wait, 30*time.Second))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -516,7 +516,7 @@ func (rt *runCtx) runSearchReconcileWorker(ctx context.Context) {
 		if waitDuration < 0 {
 			waitDuration = 0
 		}
-		timer := time.NewTimer(min(waitDuration, 30*time.Second))
+		timer := time.NewTimer(minDuration(waitDuration, 30*time.Second))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -525,4 +525,13 @@ func (rt *runCtx) runSearchReconcileWorker(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
+}
+
+// minDuration 返回两个时长中较小的一个（Go 1.21 内建 min 的等价实现，
+// 供 legacy/go1.20 分支在 Go 1.20 工具链下编译）。
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
 }

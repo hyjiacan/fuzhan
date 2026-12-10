@@ -131,10 +131,6 @@ func (h *Handler) GetRuntimeConfig(c *gin.Context) {
 		"open_api": gin.H{
 			"enabled": currentConfig.OpenAPI.Enabled,
 		},
-		// MCP 仅暴露开关：客户端接入地址、鉴权方式等均由 Open API 配置决定
-		"mcp": gin.H{
-			"enabled": currentConfig.MCP.Enabled,
-		},
 		// 文件名检索建议开关：分词关闭时前端不应再请求自动补全/纠错/相关词
 		"search": gin.H{
 			"suggest_enabled": currentConfig.Index.EffectiveIndexSegmenter() != appconfig.SegmenterOff,
@@ -214,7 +210,6 @@ type SaveConfigRequest struct {
 	Preview           appconfig.PreviewConfigDTO   `json:"preview"`
 	MimeTable         map[string]string            `json:"mime_table"`
 	OpenApi           *appconfig.OpenApiConfigDTO  `json:"open_api"`
-	Mcp               *appconfig.McpConfigDTO      `json:"mcp"`
 	Index             appconfig.IndexConfigDTO     `json:"index"`
 	Resource          appconfig.ResourceConfigDTO  `json:"resource"`
 	Security          appconfig.SecurityConfigDTO  `json:"security"`
@@ -776,13 +771,6 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 			appconfig.GlobalConfig.OpenAPI.RequestsPerMinute = req.OpenApi.RequestsPerMinute
 			updates.Add("open_api.requests_per_minute", req.OpenApi.RequestsPerMinute)
 		}
-	}
-
-	// —— MCP 服务 ——
-	// MCP 只保存开关，身份与授权（auth_mode / IP 访问控制 / 频率限制 / scope）始终复用 open_api。
-	if req.Mcp != nil && present("mcp") {
-		appconfig.GlobalConfig.MCP.Enabled = req.Mcp.Enabled
-		updates.Add("mcp.enabled", req.Mcp.Enabled)
 	}
 
 	// —— 文件索引（定时扫描）——

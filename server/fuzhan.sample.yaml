@@ -313,8 +313,8 @@ log:
   compress: true                # 是否压缩旧日志
   split_by_level: true          # 是否按级别分离日志 (app.log/error.log)
   # 渠道与文件对应：web 的 /api/ 请求→api.log、页面入口→access.log；webdav→webdav.log；openapi→openapi.log；
-  # mcp→mcp.log；cli→cli.log；ftp→ftp.log；未匹配路由→按路径前缀落 api.log（/api/）或 access.log，并标记 unmatched=true。
-  access_log: true              # 是否记录访问日志；开启时按调用渠道分离为 access.log/api.log/webdav.log/ftp.log/openapi.log/mcp.log/cli.log
+  # cli→cli.log；ftp→ftp.log；未匹配路由→按路径前缀落 api.log（/api/）或 access.log，并标记 unmatched=true。
+  access_log: true              # 是否记录访问日志；开启时按调用渠道分离为 access.log/api.log/webdav.log/ftp.log/openapi.log/cli.log
   enable_console: true          # 是否输出到控制台
 
 # ----------------------------------------
@@ -396,17 +396,6 @@ security:
 #   rate_limit_enabled: false  # 是否启用频率限制
 #   requests_per_minute: 60    # 每分钟请求上限
 #   burst_size: 10             # 突发容忍量
-
-# ----------------------------------------
-# MCP 服务配置
-# ----------------------------------------
-# 可选：启用 MCP（Model Context Protocol）streamable-HTTP 端点 /api/v1/mcp，
-# 供 AI 客户端接入文件操作、程序管理与 Open API 接入支持能力。默认关闭。
-# 端点是非流式的：POST 返回普通 JSON，GET 监听流按规范返回 405，不保留 SSE 长连接。
-# 身份与授权完全复用 open_api：鉴权方式（auth_mode）、IP 访问控制、频率限制
-# 与 API Key scope 均与上面的 open_api 配置一致，此处不再重复配置。
-# mcp:
-#   enabled: false
 
 # ----------------------------------------
 # 服务器资源监控配置

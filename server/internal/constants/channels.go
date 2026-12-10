@@ -5,7 +5,6 @@ package constants
 const (
 	ChannelWeb       = "web"
 	ChannelCLI       = "cli"
-	ChannelMCP       = "mcp"
 	ChannelOpenAPI   = "openapi"
 	ChannelWebDAV    = "webdav"
 	ChannelFTP       = "ftp"

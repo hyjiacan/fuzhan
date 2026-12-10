@@ -91,7 +91,7 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		}
 
 		// 记录客户端访问（与登录无关），用于管理端"在线IP"统计。
-		// 渠道由 logchannel 统一判定：WebDAV 正式端点与顶层别名同属 webdav，MCP/CLI 各有独立渠道。
+		// 渠道由 logchannel 统一判定：WebDAV 正式端点与顶层别名同属 webdav，CLI 有独立渠道。
 		// 页面导航（SPA fallback）与未匹配页面同样来自浏览器，归入 web，避免直接刷新页面时消失于在线统计；
 		// 静态资源保持空渠道（仅计数、不归渠道）。
 		// 状态/轮询类请求（按方法 + 路由模板精确匹配）不计入，避免后台轮询将客户端 IP 误判为持续在线。
@@ -106,14 +106,14 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		utils.AppMetrics.HTTPInFlightRequests.Inc()
 		defer utils.AppMetrics.HTTPInFlightRequests.Dec()
 
-		// 活动日志采集：web / mcp 渠道在 c.Next() 前捕获请求数据并包装响应写入器，
+		// 活动日志采集：web 渠道在 c.Next() 前捕获请求数据并包装响应写入器，
 		// 以便请求结束后记录"做了什么/请求数据/异常"，而非只有一条访问记录。
 		// 响应到前端的具体数据不写入日志，避免敏感业务数据落盘。
 		// 仅当活动日志确实会写入时才采集（access_log 关闭且 app 日志级别高于 info 时整体跳过），
 		// 避免为不会落盘的日志付出读 body / 脱敏的开销；脱敏策略本身不随级别变化。
 		var activity *apiActivity
 		var capture *bodyCaptureWriter
-		if (kind == constants.ChannelWeb || kind == constants.ChannelMCP) && utils.ActivityLogEnabled() {
+		if kind == constants.ChannelWeb && utils.ActivityLogEnabled() {
 			activity, capture = startAPIActivity(c)
 		}
 
@@ -174,19 +174,6 @@ func MonitoringMiddleware() gin.HandlerFunc {
 		case constants.ChannelOpenAPI:
 			fields = append(fields, utils.String("action", method+" "+route))
 			utils.OpenAPIAccess("开放API操作", fields...)
-		case constants.ChannelMCP:
-			// 补充操作详情：做了什么（action）、请求数据、异常消息。
-			// 未开启活动日志采集时 activity 为 nil，跳过请求数据/异常字段。
-			// 不记录响应到前端的具体数据（result），避免业务数据落盘。
-			fields = append(fields, utils.String("action", method+" "+route))
-			if activity != nil {
-				activity.finish(capture)
-				fields = append(fields, utils.String("request", activity.request))
-				if activity.errMsg != "" {
-					fields = append(fields, utils.String("error", activity.errMsg))
-				}
-			}
-			utils.MCPAccess("MCP操作", fields...)
 		case constants.ChannelCLI:
 			utils.CLIAccess("CLI操作", fields...)
 		case constants.ChannelUnmatched:

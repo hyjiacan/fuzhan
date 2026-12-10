@@ -428,8 +428,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 
 	// Open API 服务（v3 Phase 3）
 	openAPICfg := &appconfig.GlobalConfig.OpenAPI
-	// MCP 服务开关（独立开关；身份与授权复用 Open API 配置）
-	mcpCfg := &appconfig.GlobalConfig.MCP
 	openAPIHandler := openapi.NewHandler(db, indexService, depService, appconfig.RootNames, publicStorages,
 		uploadSessionSvc, fileService, idxSearch, chunkSize)
 	openAPIRateLimiter := openapi.NewRateLimiter(openapi.NewRateLimitConfigFromAppConfig(
@@ -536,7 +534,6 @@ func bootstrap(configPath, createAdmin string) (*runCtx, bool) {
 		authMiddleware:           authMiddleware,
 		rbacService:              rbacService,
 		openAPICfg:               openAPICfg,
-		mcpCfg:                   mcpCfg,
 		openAPIRateLimiter:       openAPIRateLimiter,
 		openAPIIPAccessCfg:       openAPIIPAccessCfg,
 		openAPICallStat:          openAPICallStat,

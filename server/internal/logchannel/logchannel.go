@@ -19,7 +19,7 @@ func hasPrefix(path, prefix string) bool {
 
 // Resolve 返回请求路径所属渠道；别名与正式端点归入同一渠道。
 // 返回空字符串表示既不是 API 也不是页面入口（如静态资源），调用方应跳过日志分流。
-// 匹配顺序固定为长前缀优先：webdav → openapi → mcp → cli → web。
+// 匹配顺序固定为长前缀优先：webdav → openapi → cli → web。
 func Resolve(path string) string {
 	// 1. WebDAV：正式端点与顶层别名同属 webdav。
 	if hasPrefix(path, constants.WebDAVPathPrefix) || hasPrefix(path, constants.WebDAVAliasPathPrefix) {
@@ -29,23 +29,19 @@ func Resolve(path string) string {
 	if hasPrefix(path, constants.OpenAPIPathPrefix) {
 		return constants.ChannelOpenAPI
 	}
-	// 3. MCP。
-	if hasPrefix(path, constants.MCPPathPrefix) {
-		return constants.ChannelMCP
-	}
-	// 4. CLI：正式端点与顶层快捷入口同属 cli。
+	// 3. CLI：正式端点与顶层快捷入口同属 cli。
 	if hasPrefix(path, constants.CLIPathPrefix) || hasPrefix(path, constants.CLIAliasPathPrefix) {
 		return constants.ChannelCLI
 	}
-	// 5. Web 界面 API。
+	// 4. Web 界面 API。
 	if hasPrefix(path, constants.WebPathPrefix) {
 		return constants.ChannelWeb
 	}
-	// 6. 其余已注册 API 仍属 Web 界面。
+	// 5. 其余已注册 API 仍属 Web 界面。
 	if strings.HasPrefix(path, constants.APIPathPrefix) {
 		return constants.ChannelWeb
 	}
-	// 7. 浏览器页面入口：分享页、下载、轻量版以及根路径。
+	// 6. 浏览器页面入口：分享页、下载、轻量版以及根路径。
 	if hasPrefix(path, constants.SharePathPrefix) ||
 		hasPrefix(path, constants.DownloadAliasPathPrefix) ||
 		hasPrefix(path, constants.LitePathPrefix) {
@@ -55,7 +51,7 @@ func Resolve(path string) string {
 	if path == "/" {
 		return constants.ChannelWeb
 	}
-	// 8. 静态资源等其他路径不参与日志分流。
+	// 7. 静态资源等其他路径不参与日志分流。
 	return ""
 }
 

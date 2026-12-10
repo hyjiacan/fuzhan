@@ -6,6 +6,11 @@ $PLATFORMS = @(
     "linux/amd64"
 )
 
+# legacy/go1.20 分支：产物需要兼容 Windows Server 2008 R2 / Windows 7，
+# 因此锁定 Go 1.20 工具链（Go 1.21+ 的 runtime 依赖 bcryptprimitives.dll!ProcessPrng，旧系统上会在启动阶段崩溃）。
+# 本地未安装时由 GOTOOLCHAIN 自动下载。
+$TOOLCHAIN = "go1.20.14"
+
 $rootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $uiDir = Join-Path $rootDir "ui"
 $binDir = Join-Path $rootDir "bin"
@@ -136,10 +141,11 @@ function Build-Platforms {
             $exitCode = -1
             $env:GOOS = $OS
             $env:GOARCH = $ARCH
+            $env:GOTOOLCHAIN = $TOOLCHAIN
             go build -ldflags "-s -w -X fuzhan/internal/version.Version=$VERSION" -o "$binDir/$EXE_NAME" .
             $exitCode = $LASTEXITCODE
         } finally {
-            Remove-Item Env:GOOS, Env:GOARCH -ErrorAction SilentlyContinue
+            Remove-Item Env:GOOS, Env:GOARCH, Env:GOTOOLCHAIN -ErrorAction SilentlyContinue
             Pop-Location
         }
 

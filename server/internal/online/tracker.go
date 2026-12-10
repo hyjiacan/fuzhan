@@ -37,7 +37,6 @@ const (
 	maskWeb uint8 = 1 << iota
 	maskWebDAV
 	maskOpenAPI
-	maskMCP
 	maskCLI
 )
 
@@ -49,7 +48,6 @@ var channelOrder = []struct {
 	{maskWeb, models.ChannelWeb},
 	{maskWebDAV, models.ChannelWebDAV},
 	{maskOpenAPI, models.ChannelOpenAPI},
-	{maskMCP, constants.ChannelMCP},
 	{maskCLI, constants.ChannelCLI},
 }
 
@@ -62,8 +60,6 @@ func channelMaskOf(channel string) uint8 {
 		return maskWebDAV
 	case models.ChannelOpenAPI:
 		return maskOpenAPI
-	case constants.ChannelMCP:
-		return maskMCP
 	case constants.ChannelCLI:
 		return maskCLI
 	}
@@ -91,7 +87,7 @@ type Entry struct {
 	LastSeen     time.Time
 	RequestCount int64
 	UserAgent    string
-	// Channels 该 IP 近期访问过的渠道位掩码（web/webdav/openapi/mcp/cli）。
+	// Channels 该 IP 近期访问过的渠道位掩码（web/webdav/openapi/cli）。
 	Channels uint8
 }
 
@@ -151,7 +147,7 @@ func shardIndex(ip string) int {
 }
 
 // Record 记录一次来自该 IP 的请求。now 由调用方传入以保证一致。
-// channel 为该请求所属渠道（web/webdav/openapi/mcp/cli），空或未知渠道不影响在线判定。
+// channel 为该请求所属渠道（web/webdav/openapi/cli），空或未知渠道不影响在线判定。
 func (t *Tracker) Record(ip, userAgent, channel string, now time.Time) {
 	if ip == "" {
 		return

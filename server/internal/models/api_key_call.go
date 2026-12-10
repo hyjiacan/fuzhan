@@ -22,7 +22,7 @@ const (
 
 // ApiKeyCallLog API Key 调用审计明细
 //
-// 每次以 API Key 身份访问 Open API / MCP 都记录一条，含被拒绝的请求。
+// 每次以 API Key 身份访问 Open API 都记录一条，含被拒绝的请求。
 // Key 被删除后历史审计仍保留（key_id/key_name 为写入时快照）。
 //
 // 高频调用不再逐条落库：同一合并窗口（models.LogDedupWindow）内签名一致的调用

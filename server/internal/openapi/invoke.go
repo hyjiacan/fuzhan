@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CallerIdentity 描述一次进程内调用（如 MCP 工具）的调用者身份。
+// CallerIdentity 描述一次进程内调用的调用者身份。
 // 它与 AuthGateMiddleware 写入 gin.Context 的身份字段一一对应，
 // 使进程内执行 handler 时能还原完全一致的 scope 与路径授权语义。
 type CallerIdentity struct {
