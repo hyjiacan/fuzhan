@@ -15,7 +15,7 @@ import (
 )
 
 // liteReasonKinds 降级原因 → 分类。与 ui/index.html 的 REASONS、
-// ui/src/utils/compat.js 的 LITE_REASONS、server/internal/lite/compatReasons 保持一致；
+// ui/src/utils/compat.js 的 LITE_REASONS 保持一致；
 // 未知 reason 一律拒收，避免前端版本不一致时把脏数据写进统计。
 var liteReasonKinds = map[string]string{
 	"cap":      "浏览器兼容",
