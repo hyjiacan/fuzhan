@@ -2,6 +2,7 @@ package lite
 
 import (
 	"net/http"
+	"strings"
 
 	"fuzhan/internal/appconfig"
 	"fuzhan/internal/auth"
@@ -61,26 +62,37 @@ func (h *Handlers) withDisplayName(r *http.Request) *http.Request {
 // 因此登录/注册/登出、初始化与浏览检索统一经 /*path 接收，此处按 path+method 手动分发。
 // 鉴权仍由 LoginGate（按 URL path 判定的 LiteAuthWhiteList）在中间件层完成。
 func (h *Handlers) HandleAll(c *gin.Context) {
+	// 尾部斜杠按等价路径处理（/lite/setup/ 与 /lite/setup 同义），
+	// 避免带斜杠时落到浏览分支而绕开初始化页的状态跳转。
 	p := c.Request.URL.Path
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	// HEAD 与 GET 走同一套分发：浏览器预取/探测可能用 HEAD，
+	// 若不处理会掉进 NoRoute 返回 SPA 页面。
+	method := c.Request.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
 	// 未初始化时任何轻量版页面都引导到初始化页（与完整版启动守卫的跳转口径一致）
 	if !appconfig.GlobalConfig.App.Initialized && p != liteSetupPath {
 		redirectTo(c, liteSetupPath)
 		return
 	}
 	switch {
-	case p == liteSetupPath && c.Request.Method == http.MethodGet:
+	case p == liteSetupPath && method == http.MethodGet:
 		h.HandleSetupPage(c)
-	case p == liteSetupPath && c.Request.Method == http.MethodPost:
+	case p == liteSetupPath && method == http.MethodPost:
 		h.HandleSetupSubmit(c)
-	case p == "/lite/login" && c.Request.Method == http.MethodGet:
+	case p == "/lite/login" && method == http.MethodGet:
 		h.HandleLoginPage(c)
-	case p == "/lite/login" && c.Request.Method == http.MethodPost:
+	case p == "/lite/login" && method == http.MethodPost:
 		h.HandleLoginSubmit(c)
-	case p == "/lite/register" && c.Request.Method == http.MethodGet:
+	case p == "/lite/register" && method == http.MethodGet:
 		h.HandleRegisterPage(c)
-	case p == "/lite/register" && c.Request.Method == http.MethodPost:
+	case p == "/lite/register" && method == http.MethodPost:
 		h.HandleRegisterSubmit(c)
-	case p == "/lite/logout" && c.Request.Method == http.MethodPost:
+	case p == "/lite/logout" && method == http.MethodPost:
 		h.HandleLogout(c)
 	default:
 		h.Handle(c)
@@ -88,11 +100,13 @@ func (h *Handlers) HandleAll(c *gin.Context) {
 }
 
 // redirectTo 按请求方法选择跳转状态码：GET/HEAD 用 302，其余（表单 POST）用 303，
-// 避免浏览器把 POST 连同表单数据重放到跳转后的地址。
+// 避免浏览器把 POST 连同表单数据重放到跳转后的地址。跳转结果一律不允许缓存，
+// 防止浏览器回退/前进时把初始化前的页面直接从缓存里拿出来展示。
 func redirectTo(c *gin.Context, target string) {
 	status := http.StatusFound
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
 		status = http.StatusSeeOther
 	}
+	c.Header("Cache-Control", "no-store")
 	c.Redirect(status, target)
 }

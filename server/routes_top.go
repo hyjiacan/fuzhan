@@ -105,10 +105,13 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 	// 因此登录/注册/登出与浏览检索统一经 /*path 接收，由 HandleAll 内部按 path+method 分发。
 	// 且必须同时注册 GET 与 POST 两个 catch-all：缺少 POST 时，登录/注册/登出的 POST 请求
 	// 会因无匹配路由掉进 NoRoute（SPA fallback）而错误返回 Vue 页面。
+	// HEAD 也注册同一个 catch-all：浏览器/缓存探测可能发 HEAD，缺它同样会落到 SPA fallback，
+	// 从而绕过 /lite/setup 的初始化状态判断。
 	lite := r.Group("/lite")
 	lite.Use(rt.authMiddleware.LoginGate(litepkg.LiteAuthWhiteList()...))
 	lite.GET("/*path", rt.liteHandlers.HandleAll)
 	lite.POST("/*path", rt.liteHandlers.HandleAll)
+	lite.HEAD("/*path", rt.liteHandlers.HandleAll)
 
 	// Open API 路由组（v3 Phase 3）
 	// 架构要求中间件链: IP白名单 → 功能开关 → 频率限制 → 鉴权 → 调用统计 → 路由分发 → Handler

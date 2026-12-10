@@ -77,8 +77,6 @@ type setupPageView struct {
 	AppName     string
 	LogoPath    string
 	Error       string
-	Success     bool
-	SuccessURL  string // 监听地址/端口变化时提示的新访问地址
 	Values      setupFormValues
 	HostOptions []hostOption
 }
@@ -111,10 +109,6 @@ func (h *Handlers) HandleSetupSubmit(c *gin.Context) {
 		return
 	}
 
-	// 监听地址是否变化需在应用配置前判定（ApplyConfig 会就地改写全局配置）
-	oldHost := appconfig.GlobalConfig.Server.Host
-	oldPort := appconfig.GlobalConfig.Server.HTTP.Port
-
 	if err := setup.ApplyConfig(req); err != nil {
 		status := http.StatusInternalServerError
 		var ce *setup.ConfigError
@@ -125,11 +119,9 @@ func (h *Handlers) HandleSetupSubmit(c *gin.Context) {
 		return
 	}
 
-	view := setupPageView{Success: true}
-	if req.Host != oldHost || req.Port != oldPort {
-		view.SuccessURL = setupAccessURL(c, req)
-	}
-	renderSetupPage(c, view, http.StatusOK)
+	// 初始化完成后立刻离开 /lite/setup（303 跳到浏览页）：
+	// 避免初始化成功后该 URL 仍停留在初始化页，造成「已初始化还能访问初始化页」的错觉。
+	redirectTo(c, "/lite")
 }
 
 // renderSetupPage 渲染初始化页（含模板解析与页头信息补全）。
@@ -144,9 +136,9 @@ func renderSetupPage(c *gin.Context, v setupPageView, status int) {
 	v.Title = name + " - 初始化 - " + liteName
 	v.AppName = name
 	v.LogoPath = "/assets/icons/logo.png"
-	if !v.Success {
-		v.HostOptions = setupHostOptions(v.Values.Host)
-	}
+	// 初始化页禁止缓存：初始化完成后再访问必须由服务端重新判定并跳转
+	c.Header("Cache-Control", "no-store")
+	v.HostOptions = setupHostOptions(v.Values.Host)
 	c.Status(status)
 	if err := tmpl.Execute(c.Writer, v); err != nil {
 		utils.Error("渲染轻量版初始化页失败", utils.Err(err))
@@ -235,11 +227,12 @@ func setupHostOptions(current string) []hostOption {
 // parseSetupForm 解析初始化表单（POST urlencoded）。
 func parseSetupForm(c *gin.Context) setupFormValues {
 	f := setupFormValues{
-		AppName:           strings.TrimSpace(c.PostForm("app_name")),
-		Host:              strings.TrimSpace(c.PostForm("host")),
-		Port:              strings.TrimSpace(c.PostForm("port")),
-		HTTPSEnabled:      formChecked(c, "https_enabled"),
-		HTTPSPort:         strings.TrimSpace(c.PostForm("https_port")),
+		AppName:      strings.TrimSpace(c.PostForm("app_name")),
+		Host:         strings.TrimSpace(c.PostForm("host")),
+		Port:         strings.TrimSpace(c.PostForm("port")),
+		HTTPSEnabled: formChecked(c, "https_enabled"),
+		HTTPSPort:    strings.TrimSpace(c.PostForm("https_port")),
+		// 证书/密钥只允许上传：这两个值来自表单隐藏域（上次已上传文件的落盘路径）
 		TLSCertFile:       strings.TrimSpace(c.PostForm("tls_cert_file")),
 		TLSKeyFile:        strings.TrimSpace(c.PostForm("tls_key_file")),
 		DBDriver:          strings.TrimSpace(c.PostForm("db_driver")),
@@ -369,7 +362,7 @@ func buildSetupRequest(f setupFormValues) (setup.SetupConfigRequest, error) {
 			return req, errors.New("HTTPS 端口需为 1-65535 之间的整数")
 		}
 		if f.TLSCertFile == "" || f.TLSKeyFile == "" {
-			return req, errors.New("启用 HTTPS 需上传或填写证书文件与密钥文件")
+			return req, errors.New("启用 HTTPS 需上传证书文件与密钥文件")
 		}
 		req.HTTPSPort = httpsPort
 	}
@@ -456,24 +449,4 @@ func buildSetupDSN(f setupFormValues) (string, error) {
 		return strings.Join(parts, " ") + " sslmode=disable", nil
 	}
 	return "", errors.New("请选择数据库类型（SQLite / MySQL / PostgreSQL）")
-}
-
-// setupAccessURL 返回监听地址变更后的新访问地址（通配地址回退为当前请求的主机名）。
-func setupAccessURL(c *gin.Context, req setup.SetupConfigRequest) string {
-	host := req.Host
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = c.Request.Host
-		if i := strings.LastIndex(host, ":"); i > 0 && !strings.Contains(host, "]") {
-			host = host[:i]
-		}
-	}
-	scheme := "http"
-	port := req.Port
-	if req.HTTPSEnabled {
-		scheme = "https"
-		if req.HTTPSPort > 0 {
-			port = req.HTTPSPort
-		}
-	}
-	return fmt.Sprintf("%s://%s:%d/lite", scheme, host, port)
 }
