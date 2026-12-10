@@ -300,6 +300,24 @@ account:
     mode: disabled
     # after_n 模式下的失败次数阈值
     trigger_after: 3
+  # 用户名强度策略：注册、管理员创建用户、初始化管理员均按此校验，
+  # 前端会在用户名输入框下方展示对应提示（系统设置 -> 身份认证 -> 用户名与密码强度）
+  username_policy:
+    # 长度按字符数（rune）计算，不含空白字符
+    min_length: 3
+    max_length: 32
+    # 允许的字符集：alnum 仅字母和数字 / alnum_cjk 字母、数字和汉字
+    # 任意取值都不允许特殊符号（含下划线、连字符、点号等）与空白字符
+    charset: alnum_cjk
+  # 密码强度策略：仅约束「设置新密码」场景，登录不校验（兼容既有弱密码账号）
+  password_policy:
+    min_length: 8
+    max_length: 128
+    require_uppercase: false      # 必须包含大写字母
+    require_lowercase: false      # 必须包含小写字母
+    require_digit: false          # 必须包含数字
+    require_special: false        # 必须包含特殊字符
+    forbid_username: false        # 密码不得包含用户名
 
 # ----------------------------------------
 # 日志配置

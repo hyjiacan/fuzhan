@@ -15,6 +15,18 @@ const FIELD_LABELS = {
   'account.captcha': '登录验证码',
   'account.captcha.mode': '验证码模式',
   'account.captcha.trigger_after': '失败触发阈值',
+  'account.username_policy': '用户名策略',
+  'account.username_policy.min_length': '用户名最小长度',
+  'account.username_policy.max_length': '用户名最大长度',
+  'account.username_policy.charset': '用户名可用字符',
+  'account.password_policy': '密码强度策略',
+  'account.password_policy.min_length': '密码最小长度',
+  'account.password_policy.max_length': '密码最大长度',
+  'account.password_policy.require_uppercase': '必须包含大写字母',
+  'account.password_policy.require_lowercase': '必须包含小写字母',
+  'account.password_policy.require_digit': '必须包含数字',
+  'account.password_policy.require_special': '必须包含特殊字符',
+  'account.password_policy.forbid_username': '密码不能包含用户名',
 
   server: '服务配置',
   'server.host': '监听地址',
@@ -276,6 +288,7 @@ const VALUE_LABELS = {
   'storage_backend.backend': { local: '本地磁盘', s3: 'S3', minio: 'MinIO', oss: '阿里云 OSS', webdav: 'WebDAV' },
   'storage_backend.alert.smtp.tls_mode': { none: '不加密', starttls: 'STARTTLS', ssl: 'SSL/TLS' },
   'account.captcha.mode': { disabled: '关闭', always: '始终开启', after_n: '失败后开启' },
+  'account.username_policy.charset': { alnum: '仅字母和数字', alnum_cjk: '字母、数字和汉字' },
   'auth.identity_conflict_mode': { admin: '管理员处理', self_service: '用户自行处理' }
 }
 

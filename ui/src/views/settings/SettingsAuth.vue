@@ -38,6 +38,53 @@
     <el-card class="auth-card">
       <template #header>
         <div class="card-head card-head--baseline">
+          <span>用户名与密码强度</span>
+          <span class="card-sub">应用于注册、管理员创建用户、重置密码与初始化管理员</span>
+        </div>
+      </template>
+      <el-form autocomplete="off" label-width="120px">
+        <el-form-item label="用户名长度">
+          <div class="range-row">
+            <el-input-number v-model="settings.account.usernamePolicy.minLength" :min="1" :max="64" />
+            <span class="range-sep">至</span>
+            <el-input-number v-model="settings.account.usernamePolicy.maxLength" :min="1" :max="64" />
+            <span class="range-unit">个字符</span>
+          </div>
+          <div class="field-hint">按字符数计算，用户名不允许包含空白字符；保存后立即生效。</div>
+        </el-form-item>
+        <el-form-item label="用户名可用字符">
+          <el-radio-group v-model="settings.account.usernamePolicy.charset">
+            <el-radio label="alnum">仅字母和数字</el-radio>
+            <el-radio label="alnum_cjk">字母、数字和汉字</el-radio>
+          </el-radio-group>
+          <div class="field-hint">用户名不允许任何特殊符号与空白字符；策略变更只影响新建账号，不会改动已有用户名。</div>
+        </el-form-item>
+        <el-form-item label="密码长度">
+          <div class="range-row">
+            <el-input-number v-model="settings.account.passwordPolicy.minLength" :min="1" :max="128" />
+            <span class="range-sep">至</span>
+            <el-input-number v-model="settings.account.passwordPolicy.maxLength" :min="1" :max="128" />
+            <span class="range-unit">位</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="密码必须包含">
+          <div class="policy-checks">
+            <el-checkbox v-model="settings.account.passwordPolicy.requireUppercase">大写字母</el-checkbox>
+            <el-checkbox v-model="settings.account.passwordPolicy.requireLowercase">小写字母</el-checkbox>
+            <el-checkbox v-model="settings.account.passwordPolicy.requireDigit">数字</el-checkbox>
+            <el-checkbox v-model="settings.account.passwordPolicy.requireSpecial">特殊字符</el-checkbox>
+            <el-checkbox v-model="settings.account.passwordPolicy.forbidUsername">且不能包含用户名</el-checkbox>
+          </div>
+          <div class="field-hint">
+            密码策略只约束「设置新密码」场景（注册、修改/重置密码、初始化管理员），登录时不校验，兼容既有弱密码账号。
+          </div>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card class="auth-card">
+      <template #header>
+        <div class="card-head card-head--baseline">
           <span>第三方身份认证</span>
           <span class="card-sub">选择一种外部身份系统接入</span>
         </div>
@@ -128,6 +175,26 @@ const provider = computed({
   .auth-card { margin-bottom: 16px; }
 
   .provider-select { width: 260px; }
+
+  // 长度区间选择：最小-最大 数值框与单位同行展示
+  .range-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .range-sep,
+  .range-unit {
+    color: var(--el-text-color-regular);
+  }
+
+  // 「必须包含」多选项横向排列，空间不足时换行
+  .policy-checks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+  }
 
   .conflict-mode-group {
     display: flex;

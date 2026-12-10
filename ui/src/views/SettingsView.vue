@@ -286,7 +286,17 @@ const settings = reactive({
     reservedUsernames: [],
     allowRegistration: false,
     requireLogin: false,
-    captcha: { mode: 'disabled', triggerAfter: 3 }
+    captcha: { mode: 'disabled', triggerAfter: 3 },
+    usernamePolicy: { minLength: 3, maxLength: 32, charset: 'alnum_cjk' },
+    passwordPolicy: {
+      minLength: 8,
+      maxLength: 128,
+      requireUppercase: false,
+      requireLowercase: false,
+      requireDigit: false,
+      requireSpecial: false,
+      forbidUsername: false
+    }
   },
   server: {
     host: '0.0.0.0',
@@ -494,6 +504,20 @@ const loadSettings = async () => {
         captcha: {
           mode: cfg.account?.captcha?.mode || 'disabled',
           triggerAfter: cfg.account?.captcha?.trigger_after ?? 3
+        },
+        usernamePolicy: {
+          minLength: cfg.account?.username_policy?.min_length ?? 3,
+          maxLength: cfg.account?.username_policy?.max_length ?? 32,
+          charset: cfg.account?.username_policy?.charset || 'alnum_cjk'
+        },
+        passwordPolicy: {
+          minLength: cfg.account?.password_policy?.min_length ?? 8,
+          maxLength: cfg.account?.password_policy?.max_length ?? 128,
+          requireUppercase: cfg.account?.password_policy?.require_uppercase === true,
+          requireLowercase: cfg.account?.password_policy?.require_lowercase === true,
+          requireDigit: cfg.account?.password_policy?.require_digit === true,
+          requireSpecial: cfg.account?.password_policy?.require_special === true,
+          forbidUsername: cfg.account?.password_policy?.forbid_username === true
         }
       }
       settings.server.webdav = {
@@ -793,6 +817,20 @@ const doSaveSettings = async () => {
         captcha: {
           mode: settings.account.captcha.mode,
           trigger_after: settings.account.captcha.triggerAfter
+        },
+        username_policy: {
+          min_length: settings.account.usernamePolicy.minLength,
+          max_length: settings.account.usernamePolicy.maxLength,
+          charset: settings.account.usernamePolicy.charset
+        },
+        password_policy: {
+          min_length: settings.account.passwordPolicy.minLength,
+          max_length: settings.account.passwordPolicy.maxLength,
+          require_uppercase: settings.account.passwordPolicy.requireUppercase,
+          require_lowercase: settings.account.passwordPolicy.requireLowercase,
+          require_digit: settings.account.passwordPolicy.requireDigit,
+          require_special: settings.account.passwordPolicy.requireSpecial,
+          forbid_username: settings.account.passwordPolicy.forbidUsername
         }
       },
       server: {
@@ -987,6 +1025,9 @@ const doSaveSettings = async () => {
             requireLogin: optionsRes.data.account?.require_login ?? false,
             captchaMode: optionsRes.data.account?.captcha?.mode ?? 'disabled',
             captchaTriggerAfter: optionsRes.data.account?.captcha?.trigger_after ?? 3,
+            // 策略保存后立即刷新到 store，后续进入设密入口即使用新提示与校验规则
+            usernamePolicy: optionsRes.data.account?.username_policy ?? null,
+            passwordPolicy: optionsRes.data.account?.password_policy ?? null,
             anonymousUsername: optionsRes.data.webdav?.public_username || optionsRes.data.account?.anonymous?.username || ''
           })
         }

@@ -43,7 +43,10 @@ const state = reactive({
     // triggerAfter 为「失败 n 次后开启」阈值，required 为当前 IP 是否必须输入验证码
     captchaMode: 'disabled',
     captchaTriggerAfter: 3,
-    captchaRequired: false
+    captchaRequired: false,
+    // 用户名/密码强度策略（后端 /options 下发，未加载时为 null，由工具函数回落默认值）
+    usernamePolicy: null,
+    passwordPolicy: null
   },
 
   // 配置是否已从后端成功加载（成功后为 true；失败时后端被视为异常，配置不可信）

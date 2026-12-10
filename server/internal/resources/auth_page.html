@@ -231,17 +231,17 @@ a:focus-visible {
     {{end}}
       <input type="hidden" name="redirect" value="{{.Redirect}}">
       <label for="username">用户名</label>
-      <input class="input{{if eq .ErrField "username"}} invalid{{end}}" type="text" id="username" name="username" value="{{.Username}}" required minlength="3" maxlength="32" autocomplete="username"{{if eq .ErrField "username"}} aria-invalid="true" aria-describedby="username-error"{{else if (ne .Username "")}} placeholder="请输入 3-32 位用户名"{{end}}>
+      <input class="input{{if eq .ErrField "username"}} invalid{{end}}" type="text" id="username" name="username" value="{{.Username}}" required minlength="{{.UsernameMinLength}}" maxlength="{{.UsernameMaxLength}}" autocomplete="username"{{if eq .ErrField "username"}} aria-invalid="true" aria-describedby="username-error"{{else if (ne .Username "")}} placeholder="{{.UsernameHint}}"{{end}}>
       {{if eq .ErrField "username"}}<p class="field-error" id="username-error" role="alert">{{.Error}}</p>{{end}}
-      <p class="note">3-32 位，不包含空白字符</p>
+      <p class="note">{{.UsernameHint}}</p>
       <label for="password">密码</label>
       {{if eq .Heading "登录"}}
-      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="6" maxlength="128" autocomplete="current-password" placeholder="请输入 6-128 位密码"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
+      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="{{.PasswordMinLength}}" maxlength="{{.PasswordMaxLength}}" autocomplete="current-password" placeholder="{{.PasswordHint}}"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
       {{else}}
-      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="请输入 8-128 位密码"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
+      <input class="input{{if eq .ErrField "password"}} invalid{{end}}" type="password" id="password" name="password" required minlength="{{.PasswordMinLength}}" maxlength="{{.PasswordMaxLength}}" autocomplete="new-password" placeholder="{{.PasswordHint}}"{{if eq .ErrField "password"}} aria-invalid="true" aria-describedby="password-error"{{end}}>
       {{end}}
       {{if eq .ErrField "password"}}<p class="field-error" id="password-error" role="alert">{{.Error}}</p>{{end}}
-      <p class="note">{{if eq .Heading "登录"}}6-128 位{{else}}8-128 位{{end}}</p>
+      <p class="note">{{.PasswordHint}}</p>
       {{ if .Captcha }}
       {{ .Captcha }}
       {{ end }}

@@ -69,6 +69,7 @@
           >
             <template #prefix><el-icon><User /></el-icon></template>
           </el-input>
+          <div class="policy-hint">{{ usernameHint }}</div>
         </el-form-item>
         <el-form-item label="密码" prop="password">
           <el-input
@@ -82,6 +83,7 @@
           >
             <template #prefix><el-icon><Lock /></el-icon></template>
           </el-input>
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -161,6 +163,13 @@ import { User, Lock, Key } from '@element-plus/icons-vue'
 import { AuthApi, MessageApi } from '@/api'
 import { executeLoginDownload, isPageRedirect } from '@/utils/download'
 import { promptIdentityConflict, promptIdentityNotice } from '@/utils/identityNotice'
+import {
+  buildUsernameRules,
+  buildPasswordRules,
+  buildConfirmPasswordRules,
+  usernamePolicyHint,
+  passwordPolicyHint
+} from '@/utils/passwordPolicy'
 import CaptchaInput from '@/components/auth/CaptchaInput.vue'
 import store from '@/store'
 
@@ -203,17 +212,13 @@ const loginRules = {
   username: { required: true, message: '请输入用户名', trigger: 'blur' },
   password: { required: true, message: '请输入密码', trigger: 'blur' }
 }
+// 注册属于「设置新密码」场景：按系统设置中的用户名/密码策略生成提示与校验规则
+const usernameHint = computed(() => usernamePolicyHint())
+const passwordHint = computed(() => passwordPolicyHint())
 const registerRules = {
-  username: { required: true, message: '请输入用户名', trigger: 'blur' },
-  password: { required: true, message: '请输入密码', trigger: 'blur' },
-  confirmPassword: [
-    { required: true, message: '请再次输入密码', trigger: 'blur' },
-    {
-      validator: (rule, value) => value === registerForm.password,
-      message: '两次输入的密码不一致',
-      trigger: 'blur'
-    }
-  ]
+  username: buildUsernameRules(),
+  password: buildPasswordRules(() => registerForm.username),
+  confirmPassword: buildConfirmPasswordRules(() => registerForm.password)
 }
 
 // 外部 OAuth2/OIDC 认证入口
@@ -417,6 +422,15 @@ const leaveLoginPage = async () => {
 
 <style lang="less" scoped>
 @import '@/styles/variables.less';
+
+// 用户名/密码策略提示：位于输入框下方，跟随表单宽度换行
+.policy-hint {
+  width: 100%;
+  margin-top: 4px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 
 .login-page {
   display: flex;

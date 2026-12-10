@@ -382,9 +382,10 @@ func (h *Handler) AckIdentityNotice(c *gin.Context) {
 }
 
 // ChangePasswordRequest 修改密码请求
+// 新密码长度与字符要求由账户策略动态校验（appconfig.ValidatePassword），此处仅做必填兜底。
 type ChangePasswordRequest struct {
 	OldPassword string `json:"old_password" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=8"`
+	NewPassword string `json:"new_password" binding:"required,max=128"`
 }
 
 // ChangePassword 修改用户密码

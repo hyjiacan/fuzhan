@@ -81,6 +81,7 @@
             placeholder="请输入新密码"
             autocomplete="new-password"
           />
+          <div class="policy-hint">{{ passwordHint }}</div>
         </el-form-item>
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
@@ -107,6 +108,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { AuthApi, PrivateApi, TempApi } from '@/api'
 import { NumberUtils, TimeUtils } from '@/utils'
+import {
+  buildPasswordRules,
+  buildConfirmPasswordRules,
+  passwordPolicyHint
+} from '@/utils/passwordPolicy'
 
 const router = useRouter()
 
@@ -162,24 +168,12 @@ const quotaStatus = computed(() => {
   return 'success'
 })
 
-// Password validation rules
-const validatePasswordSame = (rule, value) => {
-  if (value !== passwordForm.value.newPassword) {
-    return new Error('两次输入的密码不一致')
-  }
-  return true
-}
-
+// Password validation rules（按系统设置中的密码强度策略生成，含「不得包含用户名」）
+const passwordHint = computed(() => passwordPolicyHint())
 const passwordRules = {
   oldPassword: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
-  newPassword: [
-    { required: true, message: '请输入新密码', trigger: 'blur' },
-    { min: 8, message: '密码至少8位', trigger: 'blur' }
-  ],
-  confirmPassword: [
-    { required: true, message: '请确认新密码', trigger: 'blur' },
-    { validator: validatePasswordSame, trigger: 'blur' }
-  ]
+  newPassword: buildPasswordRules(() => userInfo.value.username || ''),
+  confirmPassword: buildConfirmPasswordRules(() => passwordForm.value.newPassword)
 }
 
 // Methods
@@ -272,6 +266,15 @@ onMounted(() => {
 @import '@/styles/variables.less';
 
 .user-view {
+  // 密码策略提示：输入框下方灰色小字
+  .policy-hint {
+    width: 100%;
+    margin-top: 4px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
   .el-card {
     transition: transform @transition-smooth, box-shadow @transition-smooth;
 

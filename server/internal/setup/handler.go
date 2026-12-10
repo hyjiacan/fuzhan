@@ -83,9 +83,14 @@ func ApplyConfig(req SetupConfigRequest) error {
 	if req.AdminPassword == "" {
 		return configErr(http.StatusBadRequest, "请设置管理员密码")
 	}
-	// 初始化设置管理员密码属于「设密」场景，按新策略强制最短 8 位
-	if len(req.AdminPassword) < 8 {
-		return configErr(http.StatusBadRequest, "管理员密码至少8位")
+	// 初始化设置的账号同样遵循系统设置中的用户名/密码策略（未配置时使用默认策略）
+	if req.AdminUsername != "" {
+		if msg := appconfig.ValidateUsername(req.AdminUsername); msg != "" {
+			return configErr(http.StatusBadRequest, "管理员%s", msg)
+		}
+	}
+	if msg := appconfig.ValidatePassword(req.AdminUsername, req.AdminPassword); msg != "" {
+		return configErr(http.StatusBadRequest, "管理员%s", msg)
 	}
 
 	// 更新配置

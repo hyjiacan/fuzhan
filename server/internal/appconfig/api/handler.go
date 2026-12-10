@@ -48,6 +48,8 @@ func buildAppOptions() gin.H {
 // buildAccountOptions 账号相关公开配置（登录/注册入口与验证码状态）。
 func buildAccountOptions(c *gin.Context) gin.H {
 	currentConfig := appconfig.GetConfig()
+	usernamePolicy := currentConfig.Account.UsernamePolicy.Effective()
+	passwordPolicy := currentConfig.Account.PasswordPolicy.Effective()
 	return gin.H{
 		// 注册开关：登录/注册入口据此决定是否展示「立即注册」
 		"allow_registration": currentConfig.Account.AllowRegistration,
@@ -58,6 +60,24 @@ func buildAccountOptions(c *gin.Context) gin.H {
 			"mode":          currentConfig.Account.Captcha.Mode,
 			"trigger_after": currentConfig.Account.Captcha.TriggerAfter,
 			"required":      auth.CaptchaRequired(utils.GetClientIP(c)),
+		},
+		// 用户名/密码强度策略：前端据此在所有设密入口生成输入提示并执行同规则校验，
+		// hint 由后端统一生成，保证前后端文案与规则一致。
+		"username_policy": gin.H{
+			"min_length": usernamePolicy.MinLength,
+			"max_length": usernamePolicy.MaxLength,
+			"charset":    usernamePolicy.Charset,
+			"hint":       usernamePolicy.Hint(),
+		},
+		"password_policy": gin.H{
+			"min_length":        passwordPolicy.MinLength,
+			"max_length":        passwordPolicy.MaxLength,
+			"require_uppercase": passwordPolicy.RequireUppercase,
+			"require_lowercase": passwordPolicy.RequireLowercase,
+			"require_digit":     passwordPolicy.RequireDigit,
+			"require_special":   passwordPolicy.RequireSpecial,
+			"forbid_username":   passwordPolicy.ForbidUsername,
+			"hint":              passwordPolicy.Hint(),
 		},
 	}
 }
@@ -281,6 +301,45 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		}
 	}
 
+	// 用户名/密码策略为 account 的嵌套节点：未提交时保留现值，
+	// 避免只修改注册开关时把已有策略重置为默认值。
+	var pendingUsernamePolicy *appconfig.UsernamePolicyConfig
+	var pendingPasswordPolicy *appconfig.PasswordPolicyConfig
+	if rawAccount, ok := raw["account"]; ok {
+		var accountRaw map[string]json.RawMessage
+		if json.Unmarshal(rawAccount, &accountRaw) == nil {
+			if _, ok := accountRaw["username_policy"]; ok {
+				policy := appconfig.UsernamePolicyConfig{
+					MinLength: req.Account.UsernamePolicy.MinLength,
+					MaxLength: req.Account.UsernamePolicy.MaxLength,
+					Charset:   req.Account.UsernamePolicy.Charset,
+				}
+				if msg := policy.RangeError(); msg != "" {
+					utils.HandleBadRequest(c, msg, nil)
+					return
+				}
+				policy.Charset = appconfig.NormalizeUsernameCharset(policy.Charset)
+				pendingUsernamePolicy = &policy
+			}
+			if _, ok := accountRaw["password_policy"]; ok {
+				policy := appconfig.PasswordPolicyConfig{
+					MinLength:        req.Account.PasswordPolicy.MinLength,
+					MaxLength:        req.Account.PasswordPolicy.MaxLength,
+					RequireUppercase: req.Account.PasswordPolicy.RequireUppercase,
+					RequireLowercase: req.Account.PasswordPolicy.RequireLowercase,
+					RequireDigit:     req.Account.PasswordPolicy.RequireDigit,
+					RequireSpecial:   req.Account.PasswordPolicy.RequireSpecial,
+					ForbidUsername:   req.Account.PasswordPolicy.ForbidUsername,
+				}
+				if msg := policy.RangeError(); msg != "" {
+					utils.HandleBadRequest(c, msg, nil)
+					return
+				}
+				pendingPasswordPolicy = &policy
+			}
+		}
+	}
+
 	// 存储后端连接参数校验：切换后端后需重启服务，若参数不完整将导致下次启动失败，
 	// 因此在保存前拦截，避免把不可用的配置写入文件。
 	if present("storage_backend") && req.StorageBackend != nil {
@@ -383,6 +442,23 @@ func (h *Handler) SaveConfig(c *gin.Context) {
 		if req.Account.Captcha.TriggerAfter > 0 {
 			appconfig.GlobalConfig.Account.Captcha.TriggerAfter = req.Account.Captcha.TriggerAfter
 			updates.Add("account.captcha.trigger_after", req.Account.Captcha.TriggerAfter)
+		}
+		// 用户名/密码策略：仅在前端显式提交对应子节点时写回，保存后立即生效（校验实时读取配置）
+		if pendingUsernamePolicy != nil {
+			appconfig.GlobalConfig.Account.UsernamePolicy = *pendingUsernamePolicy
+			updates.Add("account.username_policy.min_length", pendingUsernamePolicy.MinLength)
+			updates.Add("account.username_policy.max_length", pendingUsernamePolicy.MaxLength)
+			updates.Add("account.username_policy.charset", pendingUsernamePolicy.Charset)
+		}
+		if pendingPasswordPolicy != nil {
+			appconfig.GlobalConfig.Account.PasswordPolicy = *pendingPasswordPolicy
+			updates.Add("account.password_policy.min_length", pendingPasswordPolicy.MinLength)
+			updates.Add("account.password_policy.max_length", pendingPasswordPolicy.MaxLength)
+			updates.Add("account.password_policy.require_uppercase", pendingPasswordPolicy.RequireUppercase)
+			updates.Add("account.password_policy.require_lowercase", pendingPasswordPolicy.RequireLowercase)
+			updates.Add("account.password_policy.require_digit", pendingPasswordPolicy.RequireDigit)
+			updates.Add("account.password_policy.require_special", pendingPasswordPolicy.RequireSpecial)
+			updates.Add("account.password_policy.forbid_username", pendingPasswordPolicy.ForbidUsername)
 		}
 	}
 

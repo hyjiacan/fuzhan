@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"fuzhan/internal/appconfig"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 )
@@ -156,8 +157,8 @@ func (s *AdminService) BatchConvertUsersToLocal(callerUUID string, uuids []strin
 	if err != nil {
 		return nil, err
 	}
-	if len(newPassword) < 8 || len(newPassword) > 128 {
-		return nil, newUserIdentityError(http.StatusBadRequest, "新密码长度需在8到128个字符之间")
+	if msg := appconfig.ValidatePassword("", newPassword); msg != "" {
+		return nil, newUserIdentityError(http.StatusBadRequest, msg)
 	}
 	users, err := s.loadUsersByUUIDs(uuids)
 	if err != nil {

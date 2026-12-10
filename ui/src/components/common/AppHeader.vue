@@ -216,6 +216,7 @@
             ><el-icon><User /></el-icon
           ></template>
         </el-input>
+        <div class="policy-hint">{{ usernameHint }}</div>
       </el-form-item>
       <el-form-item label="密码" prop="password">
         <el-input
@@ -232,6 +233,7 @@
             ><el-icon><Lock /></el-icon
           ></template>
         </el-input>
+        <div class="policy-hint">{{ passwordHint }}</div>
       </el-form-item>
       <el-form-item label="确认密码" prop="confirmPassword">
         <el-input
@@ -339,6 +341,13 @@ import { AuthApi, MessageApi, SecurityApi } from "@/api";
 import { promptIdentityConflict, promptIdentityNotice } from "@/utils/identityNotice";
 import { showLoginDialogEvent, showRegisterDialogEvent } from "@/router";
 import store from "@/store";
+import {
+  buildUsernameRules,
+  buildPasswordRules,
+  buildConfirmPasswordRules,
+  usernamePolicyHint,
+  passwordPolicyHint,
+} from "@/utils/passwordPolicy";
 import ThemeToggle from "./ThemeToggle.vue";
 
 const router = useRouter();
@@ -423,17 +432,13 @@ const registerForm = reactive({
   confirmPassword: "",
 });
 const registerRules = {
-  username: { required: true, message: "请输入用户名", trigger: "blur" },
-  password: { required: true, message: "请输入密码", trigger: "blur" },
-  confirmPassword: [
-    { required: true, message: "请再次输入密码", trigger: "blur" },
-    {
-      validator: (rule, value) => value === registerForm.password,
-      message: "两次输入的密码不一致",
-      trigger: "blur",
-    },
-  ],
+  username: buildUsernameRules(),
+  password: buildPasswordRules(() => registerForm.username),
+  confirmPassword: buildConfirmPasswordRules(() => registerForm.password),
 };
+// 用户名/密码强度提示：按系统设置中的账户策略生成
+const usernameHint = computed(() => usernamePolicyHint());
+const passwordHint = computed(() => passwordPolicyHint());
 
 // Update auth state from localStorage
 const updateAuthState = () => {
@@ -738,6 +743,15 @@ export default {
 
 <style lang="less">
 @import "@/styles/variables.less";
+
+// 用户名/密码策略提示：输入框下方灰色小字
+.policy-hint {
+  width: 100%;
+  margin-top: 4px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 
 .app-header {
   height: @header-height;
