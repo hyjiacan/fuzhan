@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,7 @@ type hostOption struct {
 
 // setupDirRow 共享目录录入行
 type setupDirRow struct {
+	No            int    // 展示用序号（从 1 开始）
 	Key           string // 表单字段前缀：dir1 / dir2 / dir3
 	Path          string
 	Quota         string
@@ -98,6 +101,10 @@ func (h *Handlers) HandleSetupSubmit(c *gin.Context) {
 	}
 
 	form := parseSetupForm(c)
+	if err := saveSetupTLSFiles(c, &form); err != nil {
+		renderSetupPage(c, setupPageView{Error: err.Error(), Values: form}, http.StatusBadRequest)
+		return
+	}
 	req, err := buildSetupRequest(form)
 	if err != nil {
 		renderSetupPage(c, setupPageView{Error: err.Error(), Values: form}, http.StatusBadRequest)
@@ -190,6 +197,7 @@ func newSetupDirRows() []setupDirRow {
 	rows := make([]setupDirRow, 0, liteSetupDirRows)
 	for i := 0; i < liteSetupDirRows; i++ {
 		rows = append(rows, setupDirRow{
+			No:            i + 1,
 			Key:           "dir" + strconv.Itoa(i+1),
 			UploadEnabled: true,
 		})
@@ -254,6 +262,7 @@ func parseSetupForm(c *gin.Context) setupFormValues {
 	for i := 0; i < liteSetupDirRows; i++ {
 		key := "dir" + strconv.Itoa(i+1)
 		f.Dirs = append(f.Dirs, setupDirRow{
+			No:            i + 1,
 			Key:           key,
 			Path:          strings.TrimSpace(c.PostForm(key + "_path")),
 			Quota:         strings.TrimSpace(c.PostForm(key + "_quota")),
@@ -270,6 +279,72 @@ func formChecked(c *gin.Context, name string) bool {
 		return true
 	}
 	return false
+}
+
+// setupUploadMaxBytes 证书/密钥上传大小上限（正常证书远小于该值）
+const setupUploadMaxBytes = 1 << 20
+
+// saveSetupTLSFiles 处理证书/密钥文件上传：落盘到 <配置目录>/certs 并回填表单路径。
+// 未选择文件时保留原有路径，便于二次提交（表单校验失败后再提交）不丢失已上传文件。
+func saveSetupTLSFiles(c *gin.Context, f *setupFormValues) error {
+	certPath, err := saveSetupUpload(c, "tls_cert_upload", []string{".pem", ".crt"})
+	if err != nil {
+		return err
+	}
+	if certPath != "" {
+		f.TLSCertFile = certPath
+	}
+	keyPath, err := saveSetupUpload(c, "tls_key_upload", []string{".key"})
+	if err != nil {
+		return err
+	}
+	if keyPath != "" {
+		f.TLSKeyFile = keyPath
+	}
+	return nil
+}
+
+// saveSetupUpload 保存单个上传文件；未选择文件时返回空路径与 nil。
+func saveSetupUpload(c *gin.Context, field string, allowedExts []string) (string, error) {
+	fh, err := c.FormFile(field)
+	if err != nil {
+		// multipart 中缺少该字段表示未上传，按「不修改」处理
+		return "", nil
+	}
+	if fh.Size > setupUploadMaxBytes {
+		return "", fmt.Errorf("文件 %s 过大，仅支持 1MB 以内的证书/密钥", fh.Filename)
+	}
+	name := filepath.Base(fh.Filename)
+	ext := strings.ToLower(filepath.Ext(name))
+	allowed := false
+	for _, e := range allowedExts {
+		if ext == e {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return "", fmt.Errorf("文件 %s 格式不支持，仅允许 %s", name, strings.Join(allowedExts, " / "))
+	}
+
+	dir := setupCertsDir()
+	if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+		return "", fmt.Errorf("创建证书目录失败：%v", mkErr)
+	}
+	dst := filepath.Join(dir, name)
+	if saveErr := c.SaveUploadedFile(fh, dst); saveErr != nil {
+		return "", fmt.Errorf("保存文件 %s 失败：%v", name, saveErr)
+	}
+	return dst, nil
+}
+
+// setupCertsDir 证书/密钥落盘目录：与配置文件同级，便于随配置一起备份迁移。
+func setupCertsDir() string {
+	base := filepath.Dir(appconfig.ConfigPath)
+	if base == "" {
+		base = "."
+	}
+	return filepath.Join(base, "certs")
 }
 
 // buildSetupRequest 把表单值转换为初始化请求：与完整版一致地拼 DSN、解析配额并校验目录。
@@ -294,7 +369,7 @@ func buildSetupRequest(f setupFormValues) (setup.SetupConfigRequest, error) {
 			return req, errors.New("HTTPS 端口需为 1-65535 之间的整数")
 		}
 		if f.TLSCertFile == "" || f.TLSKeyFile == "" {
-			return req, errors.New("启用 HTTPS 需同时填写证书文件与密钥文件")
+			return req, errors.New("启用 HTTPS 需上传或填写证书文件与密钥文件")
 		}
 		req.HTTPSPort = httpsPort
 	}

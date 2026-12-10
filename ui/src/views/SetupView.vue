@@ -311,7 +311,7 @@
               </el-form-item>
               <el-form-item label="允许自行注册">
                 <el-switch v-model="form.allowRegistration" />
-                <div class="field-hint">开启后用户可自行注册新账户；需同时启用私有存储，注册才会放行；默认关闭</div>
+                <div class="field-hint">开启后用户可自行注册新账户</div>
               </el-form-item>
             </el-form>
           </div>

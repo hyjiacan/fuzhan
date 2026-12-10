@@ -1,6 +1,8 @@
 package lite
 
 import (
+	"bytes"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -136,7 +138,9 @@ func TestLiteSetupPageRender(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		"初始化", `name="app_name"`, `name="host"`, `name="port"`,
+		`enctype="multipart/form-data"`, `name="tls_cert_upload"`, `name="tls_key_upload"`,
 		`name="db_driver"`, `name="dir1_path"`, `name="dir2_path"`, `name="dir3_path"`,
+		"目录 1",
 		`name="admin_username"`, `name="admin_password"`,
 		`name="require_login"`, `name="allow_registration"`,
 		"完成配置",
@@ -242,6 +246,77 @@ func TestLiteSetupSubmitValidation(t *testing.T) {
 	}
 	if appconfig.GlobalConfig.App.Initialized {
 		t.Error("校验失败不应标记为已初始化")
+	}
+}
+
+// TestLiteSetupSubmitUploadTLS 验证证书/密钥可通过上传文件方式提供，并落盘到配置目录下的 certs。
+func TestLiteSetupSubmitUploadTLS(t *testing.T) {
+	dir := isolateSetupEnv(t)
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range map[string]string{
+		"app_name":       "轻量站",
+		"host":           "0.0.0.0",
+		"port":           "8899",
+		"https_enabled":  "1",
+		"https_port":     "8443",
+		"db_driver":      "sqlite",
+		"dsn":            filepath.Join(dir, "app.db"),
+		"dir1_path":      filepath.Join(dir, "share"),
+		"admin_username": "root",
+		"admin_password": "password123",
+	} {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatalf("写入表单字段 %s 失败: %v", k, err)
+		}
+	}
+	certPart, err := mw.CreateFormFile("tls_cert_upload", "server.pem")
+	if err != nil {
+		t.Fatalf("构造证书表单失败: %v", err)
+	}
+	if _, err := certPart.Write([]byte("CERT-DATA")); err != nil {
+		t.Fatalf("写入证书内容失败: %v", err)
+	}
+	keyPart, err := mw.CreateFormFile("tls_key_upload", "server.key")
+	if err != nil {
+		t.Fatalf("构造密钥表单失败: %v", err)
+	}
+	if _, err := keyPart.Write([]byte("KEY-DATA")); err != nil {
+		t.Fatalf("写入密钥内容失败: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("结束 multipart 失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, liteSetupPath, &buf)
+	c.Request.Header.Set("Content-Type", mw.FormDataContentType())
+
+	h := &Handlers{}
+	h.HandleAll(c)
+	c.Writer.WriteHeaderNow()
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "初始化完成") {
+		t.Fatalf("上传证书后提交应成功，实际 %d：%s", w.Code, w.Body.String())
+	}
+	if !appconfig.GlobalConfig.Server.HTTPS.Enabled {
+		t.Error("应启用 HTTPS")
+	}
+	certPath := filepath.Join(dir, "certs", "server.pem")
+	keyPath := filepath.Join(dir, "certs", "server.key")
+	if appconfig.GlobalConfig.Server.TLS.CertFile != certPath {
+		t.Errorf("证书路径不符，期望 %q，实际 %q", certPath, appconfig.GlobalConfig.Server.TLS.CertFile)
+	}
+	if appconfig.GlobalConfig.Server.TLS.KeyFile != keyPath {
+		t.Errorf("密钥路径不符，期望 %q，实际 %q", keyPath, appconfig.GlobalConfig.Server.TLS.KeyFile)
+	}
+	for _, p := range []string{certPath, keyPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("上传文件未落盘: %v", err)
+		}
 	}
 }
 
