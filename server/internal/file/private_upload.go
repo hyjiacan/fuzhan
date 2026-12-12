@@ -137,13 +137,17 @@ func (h *PrivateUploadHandler) CreateSession(c *gin.Context) {
 		}
 	}
 
-	dir := strings.TrimSpace(strings.ReplaceAll(req.Path, "\\", "/"))
+	// path 是"相对私有根目录"的子目录，与 Web/OpenAPI 一致允许带前导 /（如 /sub/dir），
+	// 这里先归一化再做越界校验，避免统一风格写法的客户端被 400 拒绝。
+	dir := strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(req.Path, "\\", "/")), "/")
 	if dir != "" {
 		cleanDir := filepath.Clean(filepath.FromSlash(dir))
-		if strings.HasPrefix(cleanDir, "..") || strings.HasPrefix(cleanDir, "/") || strings.HasPrefix(cleanDir, "\\") || filepath.IsAbs(cleanDir) {
+		if cleanDir == "." || cleanDir == ".." || strings.HasPrefix(cleanDir, ".."+string(filepath.Separator)) ||
+			filepath.IsAbs(cleanDir) || strings.Contains(cleanDir, ".."+string(filepath.Separator)) {
 			utils.HandleBadRequest(c, "不允许的路径", nil)
 			return
 		}
+		dir = filepath.ToSlash(cleanDir)
 	}
 
 	cs, err := h.service.CreateSession(&services.CreateSessionReq{

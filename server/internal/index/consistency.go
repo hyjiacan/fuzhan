@@ -252,7 +252,7 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 			report.MissingInDB = append(report.MissingInDB, ConsistencyDiff{
 				RootName:    rootName,
 				FilePath:    relPath,
-				FullPath:    rootName + relPath,
+				FullPath:    "/" + rootName + relPath,
 				FileName:    info.Name(),
 				Description: "文件系统存在但索引缺失",
 			})
@@ -296,7 +296,7 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 			report.Mismatched = append(report.Mismatched, ConsistencyDiff{
 				RootName:    rootName,
 				FilePath:    relPath,
-				FullPath:    rootName + relPath,
+				FullPath:    "/" + rootName + relPath,
 				FileName:    info.Name(),
 				Description: "文件属性变更（大小或修改时间）",
 			})
@@ -313,7 +313,7 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 			report.Mismatched = append(report.Mismatched, ConsistencyDiff{
 				RootName:    rootName,
 				FilePath:    relPath,
-				FullPath:    rootName + relPath,
+				FullPath:    "/" + rootName + relPath,
 				FileName:    info.Name(),
 				Description: "哈希值缺失",
 			})
@@ -374,7 +374,7 @@ func (c *ConsistencyChecker) checkRootDir(ctx context.Context, rootName, rootPat
 		report.MissingInFS = append(report.MissingInFS, ConsistencyDiff{
 			RootName:    rootName,
 			FilePath:    path,
-			FullPath:    rootName + path,
+			FullPath:    "/" + rootName + path,
 			FileName:    rec.FileName,
 			Description: "索引存在但文件系统已删除",
 		})

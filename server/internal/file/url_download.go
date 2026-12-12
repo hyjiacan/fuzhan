@@ -35,13 +35,14 @@ func (h *UploadSessionHandler) buildTargetPath(session *models.UploadSession) (t
 		return
 	}
 
-	cleanDir := session.TargetPath
-	if cleanDir == "" || cleanDir == "/" {
-		cleanDir = ""
-	} else {
+	// 同 PublicStorage.Paths：TargetPath 由 /rootName[/subdir] 拆分而来，带前导 /，
+	// 需先归一化再做绝对路径判定，否则 Unix 下子目录会被误判为绝对路径。
+	cleanDir := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(session.TargetPath), "\\", "/"), "/")
+	if cleanDir != "" {
 		cleanDir = filepath.Clean(cleanDir)
 	}
-	if filepath.IsAbs(cleanDir) || cleanDir == ".." || (len(cleanDir) > 256 && cleanDir != "") {
+	if filepath.IsAbs(cleanDir) || cleanDir == ".." ||
+		strings.HasPrefix(cleanDir, ".."+string(os.PathSeparator)) || (len(cleanDir) > 256 && cleanDir != "") {
 		err = fmt.Errorf("无效的目标路径: %q", session.TargetPath)
 		return
 	}

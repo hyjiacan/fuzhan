@@ -76,18 +76,19 @@ func (PublicStorage) Paths(session *models.UploadSession) (targetPath string, up
 		return
 	}
 
-	cleanDir := session.TargetPath
-	if cleanDir == "" || cleanDir == "/" {
-		cleanDir = ""
-	} else {
+	// TargetPath 来自 /rootName[/subdir] 的拆分（见 splitUploadTargetPath），天然带前导 /。
+	// 必须先归一化前导分隔符再做绝对路径判定：Unix 下 filepath.IsAbs("/sub") 为 true，
+	// 否则合法的子目录上传会被误判为"无效的目标路径"。
+	cleanDir := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(session.TargetPath), "\\", "/"), "/")
+	if cleanDir != "" {
 		cleanDir = filepath.Clean(cleanDir)
 	}
-	if filepath.IsAbs(cleanDir) || cleanDir == ".." || (len(cleanDir) > 256 && cleanDir != "") {
+	if filepath.IsAbs(cleanDir) || cleanDir == ".." ||
+		strings.HasPrefix(cleanDir, ".."+string(os.PathSeparator)) || (len(cleanDir) > 256 && cleanDir != "") {
 		err = fmt.Errorf("无效的目标路径: %q", session.TargetPath)
 		return
 	}
 
-	cleanDir = strings.TrimPrefix(cleanDir, "/")
 	if remote {
 		// 远端：Storage 实例已以根前缀 rootPath 为 prefix，此处仅返回不含根前缀的
 		// 相对逻辑路径（/ 分隔）。目标为 dir/filename，uploading 为同目录 .basename.uploading。

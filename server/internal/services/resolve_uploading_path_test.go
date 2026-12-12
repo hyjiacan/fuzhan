@@ -57,6 +57,19 @@ func TestResolveUploadingPath(t *testing.T) {
 			ok:   true,
 		},
 		{
+			// Web/OpenAPI 上传会话的 TargetPath 由 /rootName[/subdir] 拆分而来，带前导 /；
+			// Unix 下曾被 filepath.IsAbs 误判为绝对路径而拒绝，此处锁定该回归。
+			name: "公开-子目录带前导斜杠",
+			session: &models.UploadSession{
+				TargetType: models.TargetTypeRegular,
+				TargetRoot: "dupes_test_root",
+				TargetPath: "/nwzjg/aaa",
+				FileName:   "c.txt",
+			},
+			want: func() string { return filepath.Join(rootDir, "nwzjg", "aaa", ".c.txt.uploading") },
+			ok:   true,
+		},
+		{
 			name: "私有-子目录",
 			session: &models.UploadSession{
 				TargetType: models.TargetTypePrivate,
