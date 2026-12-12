@@ -159,7 +159,9 @@ func (h *UploadSessionHandler) CreateSession(c *gin.Context) {
 		req.Filename = strings.ReplaceAll(req.Filename, "\\", "")
 		req.Filename = strings.ReplaceAll(req.Filename, "\x00", "")
 		if rootDir, ok := appconfig.RootNames[rootName]; ok {
-			cleanDir := filepath.Clean(dir)
+			// dir 由 /rootName[/subdir] 拆分而来，带前导 /；先归一再拼索引路径，
+			// 否则 Unix 下会拼出 //sub/file 这种双斜杠路径，与索引表的记录对不上。
+			cleanDir := filepath.Clean(strings.TrimPrefix(strings.ReplaceAll(dir, "\\", "/"), "/"))
 			if cleanDir == "." || cleanDir == "/" {
 				cleanDir = ""
 			}

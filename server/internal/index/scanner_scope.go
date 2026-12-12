@@ -83,7 +83,9 @@ func (s *Scanner) runTempScan(ctx context.Context) {
 				FileName:     tf.Filename,
 				FilePath:     hash,
 				RootName:     "temp",
-				FullPath:     "temp/" + hash,
+				// FullPath 与其他写入口（temp_finalizer、url_download）保持一致的 /temp/{code}，
+				// 漏前导 / 会让同码记录在 full_path 等值匹配时被当成两种路径。
+				FullPath:     "/temp/" + hash,
 				FileSize:     tf.FileSize,
 				IsDir:        false,
 				ModTime:      tf.CreatedAt,
