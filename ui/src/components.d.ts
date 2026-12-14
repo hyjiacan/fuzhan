@@ -15,6 +15,7 @@ declare module 'vue' {
     AppHeader: typeof import('./components/common/AppHeader.vue')['default']
     AppPagination: typeof import('./components/common/AppPagination.vue')['default']
     AppShell: typeof import('./components/common/AppShell.vue')['default']
+    BrandingUploader: typeof import('./components/common/BrandingUploader.vue')['default']
     CaptchaInput: typeof import('./components/auth/CaptchaInput.vue')['default']
     CronEditor: typeof import('./components/common/CronEditor.vue')['default']
     DependencyTreeDialog: typeof import('./components/file/DependencyTreeDialog.vue')['default']

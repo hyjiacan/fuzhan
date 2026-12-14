@@ -24,6 +24,9 @@ const state = reactive({
   // 系统配置
   config: {
     appName: '',
+    // 自定义站点 logo / favicon 地址（空串表示使用内置默认图）
+    logoUrl: '',
+    faviconUrl: '',
     version: '',
     privateStorageEnabled: false,
     tempFilesEnabled: false,

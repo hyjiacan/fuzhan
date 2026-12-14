@@ -6,6 +6,7 @@ import (
 
 	"fuzhan/internal/access/webdav"
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/constants"
 	litepkg "fuzhan/internal/lite"
 	"fuzhan/internal/middleware"
@@ -96,6 +97,11 @@ func (rt *runCtx) registerTopLevelRoutes(r *gin.Engine) {
 		)
 		utils.Info("WebDAV 别名端点已启用", utils.String("path", constants.WebDAVAliasPathPrefix))
 	}
+
+	// 站点品牌图（自定义 logo / favicon）：公开读取，供 HTML、前端与 lite/scalar 页面引用。
+	// /branding/logo、/branding/favicon 为固定别名（按当前配置解析），
+	// /branding/<kind>-<时间戳>.<ext> 为带版本的文件名（可长缓存）。
+	r.GET("/branding/:name", branding.Serve)
 
 	// 轻量版入口（开启「强制登录」时需认证）：服务器渲染的纯 HTML 列表，兼容老旧浏览器，
 	// 提供目录进入与文件下载链接，不含样式/上传/其它操作。

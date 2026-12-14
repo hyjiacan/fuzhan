@@ -127,7 +127,7 @@ ddos, preview, mime_table, log, security, auth, open_api, index, resource, webho
 
 常用子项（`fuzhan.sample.yaml` 为准）：
 
-- `app`：`name`、`initialized`（false 时走 setup 向导且仅监听本机）
+- `app`：`name`、`initialized`（false 时走 setup 向导且仅监听本机）、`logo`、`favicon`（自定义品牌图的文件名，存于 `<work_dir>/data/branding/`，空=内置默认图；格式/体积/尺寸限制见 `server/internal/branding`）
 - `server`：`host`、`jwt_secret`、`http{enabled,port(8888)}`、`https{enabled,port(8443)}`、`ftp{enabled,port(21),passive_port_start/end}`、`ftps{enabled,port(990)}`、`tls{cert_file,key_file}`
 - `storage.public.root_dirs[]`：`path`、`quota`、`allow_upload`、`allow_overwrite`（任意用户可覆盖该目录文件）、`allow_rename` / `allow_move` / `allow_delete`（分别允许任意用户重命名、移动、删除该目录文件）；默认 false，即沿用全局安全限制，对 Web/FTP/WebDAV/OpenAPI 全部入口生效
   - **根目录名 = 路径最后一段**，全局唯一且不得为系统保留名 `private`、`temp`（与私有存储/临时文件共用 `RootNames` 与 `root_name` 字段，重名会造成统计混叠与目录级权限配置误命中）。保存配置时由 `validateRootDirNames` 直接返回 400；启动加载时命中保留名会 Warn 并跳过该目录（不 Fatal）。
@@ -386,7 +386,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 初始化 `/setup`
 
-- `GET /status`；仅未初始化可用的：`POST /save`、`POST /validate-dir`、`GET /network/interfaces`、`GET /default-config`
+- `GET /status`；仅未初始化可用的：`POST /save`、`POST /validate-dir`、`GET /network/interfaces`、`GET /default-config`、`POST|DELETE /branding/:kind`（自定义 logo/favicon，`kind` 为 `logo`/`favicon`）
 
 消息中心 `/messages`（`AuthOptional` + `ResponseWrapper` + `RequestTimeout`，scope 由 handler 依角色与 `?audience=` 解析）
 
@@ -398,6 +398,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 配置 `/config`
 
 - `GET ""`、`POST ""`、`POST /ldap/test`、`POST /oauth2/test`、`POST /webhook/test`、`GET /webhook/events`、`GET /partitions`
+- `POST|DELETE /branding/:kind`（`AuthRequired+RequireAdmin`）：上传/恢复默认自定义 logo 与 favicon，表单字段 `file`，服务端按类型校验格式、≤200KB、位图尺寸（logo 2048 / favicon 512）
 
 临时分享 `/temp`
 
@@ -491,6 +492,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 ### 7.4 顶层路由（`routes_top.go`）
 
 - `/cli`：`GET /`、`GET /search/*query`、`GET /list/*path`、`GET /install.sh`、`GET /fuzhan.sh`（与 `/api/v1/cli` 等价别名）
+- `/branding/:name`：`GET` 站点品牌图（`server/internal/branding`）。`logo`/`favicon` 为固定别名，按配置解析（未设置 302 到内置 `/assets/icons/logo.svg`），响应 `no-cache`；`<kind>-<时间戳>.<ext>` 为带版本文件名，`immutable` 长缓存。在 LoginGate 白名单内（匿名可读），供 index.html / scalar / lite 模板与浏览器 favicon 引用
 - `/download/*path`：`GET|HEAD`
 - WebDAV 顶层别名：`constants.WebDAVAliasPathPrefix`
 - `/lite`：`GET|POST|HEAD /*path`（老旧浏览器轻量页面；IE 访问 SPA 会 302 到 `/lite`；HEAD 与 GET 共用分发，避免探测请求落到 SPA fallback）。内部按 path 分发（尾部斜杠等价处理）：`/lite/login`、`/lite/register`、`/lite/logout`、`/lite/setup`（未初始化引导页，功能与完整版 `/#/setup` 一致，`GET` 渲染 / `POST` 提交，白名单匿名可访问；未初始化时其余 `/lite` 页面一律 302 到 `/lite/setup`，已初始化后访问该页 302 回 `/lite`，且提交成功后立即 303 回 `/lite`（不再停留渲染完成页）；表单类请求跳转用 303），其余为浏览/检索。初始化保存逻辑与 JSON 接口共用 `setup.ApplyConfig`；证书/密钥仅支持上传（页面上无路径输入框），落盘到 `<配置目录>/certs`（表单为 `multipart/form-data`）。老旧浏览器访问 SPA（`/` 与 NoRoute）时同样按初始化状态分流：未初始化直接 302 到 `/lite/setup`，已初始化 302 到 `/lite?from=spa-compat&reason=ua`。

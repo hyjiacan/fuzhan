@@ -189,6 +189,8 @@ async function loadConfigAndCheckSetup() {
 function applyConfig(d) {
   store.setConfig({
     appName: d.app?.name || '',
+    logoUrl: d.app?.logo_url || '',
+    faviconUrl: d.app?.favicon_url || '',
     version: d.app?.version || '',
     privateStorageEnabled: d.private_storage?.enabled ?? false,
     tempFilesEnabled: d.temp_files?.enabled ?? false,
@@ -216,8 +218,25 @@ function applyConfig(d) {
   if (d.app?.name) {
     document.title = d.app.name
   }
+  // 同步浏览器 favicon（后端已按自定义图渲染 HTML 占位符，此处覆盖运行时变更）
+  applyFavicon(d.app?.favicon_url)
   // 加载预览配置（完整配置才含 preview/mime_table；最小配置下为 no-op）
   loadPreviewConfig(d)
+}
+
+// applyFavicon 把自定义 favicon 写入 <link rel="icon">；未配置时回落到 /branding/favicon
+// （该地址由服务端按配置重定向到内置图标）。
+function applyFavicon(url) {
+  const href = url || '/branding/favicon'
+  let link = document.querySelector('link[rel~="icon"]')
+  if (!link) {
+    link = document.createElement('link')
+    link.rel = 'icon'
+    document.head.appendChild(link)
+  }
+  if (link.getAttribute('href') !== href) {
+    link.setAttribute('href', href)
+  }
 }
 
 // 当前已知的登录态基线，用于判断 auth:changed 是否代表登录态真实翻转

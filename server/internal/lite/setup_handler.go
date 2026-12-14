@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/setup"
 	"fuzhan/internal/utils"
 
@@ -135,7 +136,7 @@ func renderSetupPage(c *gin.Context, v setupPageView, status int) {
 	name := appNameOf(appconfig.GlobalConfig.App.Name)
 	v.Title = name + " - 初始化 - " + liteName
 	v.AppName = name
-	v.LogoPath = "/assets/icons/logo.png"
+	v.LogoPath = branding.LogoURLOr("/assets/icons/logo.png")
 	// 初始化页禁止缓存：初始化完成后再访问必须由服务端重新判定并跳转
 	c.Header("Cache-Control", "no-store")
 	v.HostOptions = setupHostOptions(v.Values.Host)

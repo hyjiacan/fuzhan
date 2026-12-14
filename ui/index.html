@@ -2,7 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/assets/icons/logo.svg" />
+    <!-- 站点图标：/branding/favicon 由服务端按配置返回自定义图，未设置时 302 到内置图标 -->
+    <link rel="icon" href="/branding/favicon" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>浮栈</title>
     <link rel="stylesheet" href="/assets/icons/filetype/iconfont.css" />
@@ -69,7 +70,7 @@
   <body>
     <div id="app">
       <div class="app-boot">
-        <img class="app-boot-logo" src="/assets/icons/logo.svg" alt="" />
+        <img class="app-boot-logo" src="/branding/logo" alt="" />
         <span class="app-boot-text">正在加载…</span>
       </div>
     </div>

@@ -2,7 +2,7 @@
   <div class="login-page">
     <div class="login-card">
       <div class="login-header">
-        <img src="/assets/icons/logo.svg" class="login-logo" alt="浮栈" />
+        <img :src="logoUrl" class="login-logo" alt="浮栈" />
         <h3 class="login-title">{{ isRegisterMode ? '创建账号' : '欢迎回来' }}</h3>
         <p class="login-subtitle">
           {{ isRegisterMode ? `加入 ${appName}，让文件有处可栖` : `登录 ${appName}，继续你的文件旅程` }}
@@ -177,6 +177,8 @@ const route = useRoute()
 const router = useRouter()
 
 const appName = computed(() => store.state.config.appName || '浮栈')
+// 自定义 logo：未上传时回落到内置图标
+const logoUrl = computed(() => store.state.config.logoUrl || '/assets/icons/logo.svg')
 const allowRegistration = computed(() => store.state.config.allowRegistration === true)
 const requireLogin = computed(() => store.state.config.requireLogin === true)
 

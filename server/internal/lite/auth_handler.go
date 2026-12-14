@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/captcha"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/models"
@@ -216,7 +217,7 @@ func renderAuthPage(c *gin.Context, heading, errMsg string, data authFormData, s
 	v := authErrView{
 		Title:             appNameOf(appconfig.GlobalConfig.App.Name) + " - " + heading + " - " + liteName,
 		AppName:           appNameOf(appconfig.GlobalConfig.App.Name),
-		LogoPath:          "/assets/icons/logo.png",
+		LogoPath:          branding.LogoURLOr("/assets/icons/logo.png"),
 		Heading:           heading,
 		Error:             errMsg,
 		ErrField:          data.ErrField,

@@ -25,6 +25,10 @@ work_dir: ""
 app:
   name: 浮栈
   initialized: false
+  # 自定义站点 Logo / 图标（favicon）的文件名，通过设置页或初始化页上传后自动写入，
+  # 文件位于 <work_dir>/data/branding/；留空表示使用内置默认图。
+  # logo: logo-20240101120000.png
+  # favicon: favicon-20240101120000.png
 
 # ----------------------------------------
 # 服务器配置
