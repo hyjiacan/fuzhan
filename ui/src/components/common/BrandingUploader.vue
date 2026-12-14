@@ -55,7 +55,7 @@ const spec = computed(() => SPECS[props.kind] || SPECS.logo)
 const label = computed(() => spec.value.label)
 const accept = computed(() => spec.value.formats.map((f) => '.' + f).join(','))
 const hint = computed(
-  () => `支持 ${spec.value.text}，不超过 200KB；位图边长不超过 ${spec.value.maxDim}×${spec.value.maxDim}（SVG 不限）`
+  () => `支持 ${spec.value.text}，不超过 200KB；位图边长不超过 ${spec.value.maxDim}×${spec.value.maxDim}（SVG 不限）。选择后立即生效，无需保存。`
 )
 
 const api = computed(() => (props.scope === 'setup' ? SetupApi : ConfigApi))
