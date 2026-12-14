@@ -81,6 +81,11 @@ export default defineConfig(({ command }) => ({
       '/share': {
         target: 'http://localhost:8888',
         changeOrigin: true
+      },
+      // 站点品牌图（自定义 logo / favicon）由后端提供
+      '/branding': {
+        target: 'http://localhost:8888',
+        changeOrigin: true
       }
     }
   },
