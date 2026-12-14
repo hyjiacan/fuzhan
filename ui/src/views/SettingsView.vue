@@ -281,9 +281,10 @@ const originalDatabaseDriver = ref('')
 
 const settings = reactive({
   appName: '',
-  // 自定义站点 logo / favicon 地址（由服务端下发，仅供预览，不在保存配置时提交）
-  logoUrl: '',
-  faviconUrl: '',
+  // 自定义站点 logo / favicon 地址：上传即生效（接口自己写盘），只用于预览。
+  // 以 `_` 前缀声明为 UI 临时字段，不参与脏标记与保存提交。
+  _logoUrl: '',
+  _faviconUrl: '',
   account: {
     anonymous: { username: 'public' },
     reservedUsernames: [],
@@ -480,8 +481,8 @@ const loadSettings = async () => {
     if (data.success && data.data) {
       const cfg = data.data
       settings.appName = cfg.app?.name || ''
-      settings.logoUrl = cfg.app?.logo_url || ''
-      settings.faviconUrl = cfg.app?.favicon_url || ''
+      settings._logoUrl = cfg.app?.logo_url || ''
+      settings._faviconUrl = cfg.app?.favicon_url || ''
       settings.server.host = cfg.server?.host || '0.0.0.0'
       settings.server.http = {
         enabled: cfg.server?.http?.enabled ?? true,

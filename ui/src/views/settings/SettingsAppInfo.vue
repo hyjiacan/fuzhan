@@ -9,10 +9,10 @@
             <div class="field-hint">显示在页面标题和界面顶部的应用名称</div>
           </el-form-item>
           <el-form-item label="站点 Logo">
-            <BrandingUploader v-model="props.settings.logoUrl" kind="logo" scope="config" />
+            <BrandingUploader v-model="props.settings._logoUrl" kind="logo" scope="config" />
           </el-form-item>
           <el-form-item label="站点图标">
-            <BrandingUploader v-model="props.settings.faviconUrl" kind="favicon" scope="config" />
+            <BrandingUploader v-model="props.settings._faviconUrl" kind="favicon" scope="config" />
           </el-form-item>
         </el-form>
       </el-card>
