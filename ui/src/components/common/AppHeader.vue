@@ -3,7 +3,7 @@
     <div class="header-content">
       <!-- Logo -->
       <div class="app-title">
-        <img src="/assets/icons/logo.svg" class="app-logo" alt="logo" />
+        <img :src="logoUrl" class="app-logo" alt="logo" />
         <span class="app-name">{{ appName }}</span>
       </div>
 
@@ -97,7 +97,7 @@
   <el-dialog v-model="showLoginModal" class="auth-dialog" width="420px">
     <template #header>
       <div class="auth-dialog-header">
-        <img src="/assets/icons/logo.svg" class="auth-dialog-logo" alt="浮栈" />
+        <img :src="logoUrl" class="auth-dialog-logo" alt="浮栈" />
         <div class="auth-dialog-heading">
           <h3 class="auth-dialog-title">欢迎回来</h3>
           <p class="auth-dialog-subtitle">
@@ -189,7 +189,7 @@
   <el-dialog v-model="showRegisterModal" class="auth-dialog" width="420px">
     <template #header>
       <div class="auth-dialog-header">
-        <img src="/assets/icons/logo.svg" class="auth-dialog-logo" alt="浮栈" />
+        <img :src="logoUrl" class="auth-dialog-logo" alt="浮栈" />
         <div class="auth-dialog-heading">
           <h3 class="auth-dialog-title">创建账号</h3>
           <p class="auth-dialog-subtitle">加入 {{ appName }}，让文件有处可栖</p>
@@ -355,6 +355,8 @@ const route = useRoute();
 
 // Config
 const appName = computed(() => store.state.config.appName);
+// 自定义 logo：未上传时回落到内置图标
+const logoUrl = computed(() => store.state.config.logoUrl || "/assets/icons/logo.svg");
 
 // 是否允许用户自行注册（后台开关，热生效）
 const allowRegistration = computed(

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
 	"github.com/gin-gonic/gin"
@@ -378,5 +379,8 @@ func (h *SetupHandler) GetDefaultConfig(c *gin.Context) {
 		"port":      v.Port,
 		"db_driver": v.DBDriver,
 		"dsn":       v.DSN,
+		// 已上传的自定义品牌图（可能在上一步设置过，此处回显）
+		"logo_url":    branding.LogoURL(),
+		"favicon_url": branding.FaviconURL(),
 	})
 }

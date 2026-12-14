@@ -169,10 +169,23 @@ func EndpointFromDTO(d WebhookEndpointDTO) WebhookEndpoint {
 	}
 }
 
+// brandingURL 由品牌图文件名生成公开访问地址（空文件名返回空串）。
+// 不直接依赖 branding 包，避免 appconfig <-> branding 的循环引用。
+func brandingURL(fileName string) string {
+	if strings.TrimSpace(fileName) == "" {
+		return ""
+	}
+	return "/branding/" + fileName
+}
+
 // AppConfigDTO 应用配置 DTO
 type AppConfigDTO struct {
 	Name        string `json:"name"`
 	Initialized bool   `json:"initialized"`
+	// LogoURL 自定义 Logo 的公开访问地址，空串表示使用内置默认图
+	LogoURL string `json:"logo_url"`
+	// FaviconURL 自定义站点图标的公开访问地址，空串表示使用内置默认图
+	FaviconURL string `json:"favicon_url"`
 }
 
 // DatabaseConfigDTO 数据库配置 DTO
@@ -492,6 +505,8 @@ func (c *Config) ToDTO() ConfigDTO {
 		App: AppConfigDTO{
 			Name:        c.App.Name,
 			Initialized: c.App.Initialized,
+			LogoURL:     brandingURL(c.App.Logo),
+			FaviconURL:  brandingURL(c.App.Favicon),
 		},
 		Account: AccountResponse{
 			Anonymous: AnonymousResponse{

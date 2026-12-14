@@ -6,6 +6,7 @@ import (
 
 	"fuzhan/internal/access/webdav"
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/constants"
 	"fuzhan/internal/file"
 	"fuzhan/internal/middleware"
@@ -174,6 +175,9 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	setupInitOnly.POST("/validate-dir", setupHandler.ValidateDirectory)
 	setupInitOnly.GET("/network/interfaces", setupHandler.GetNetworkInterfaces)
 	setupInitOnly.GET("/default-config", setupHandler.GetDefaultConfig)
+	// 初始化阶段同样允许设置自定义 logo / favicon（此时还没有管理员账号）
+	setupInitOnly.POST("/branding/:kind", branding.Upload)
+	setupInitOnly.DELETE("/branding/:kind", branding.Delete)
 
 	// 消息中心路由（可选认证）：管理员看系统类消息，登录用户看自己的个人消息，匿名访客不投递。
 	// handler 内部按登录态与 audience 参数强制隔离可见范围，越权 id 不会命中任何行。
@@ -197,6 +201,10 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 	configGroup.POST("/webhook/test", configHandler.TestWebhookConfig)
 	configGroup.GET("/webhook/events", middleware.RequestTimeout(requestTimeoutNormal), configHandler.ListWebhookEvents)
 	configGroup.GET("/partitions", middleware.RequestTimeout(requestTimeoutNormal), configHandler.ListPartitions)
+	// 自定义 logo / favicon：上传（multipart，字段名 file）与恢复默认图。
+	// 与配置保存分开，避免把二进制塞进 JSON 配置；保存后自动写入配置并热生效。
+	configGroup.POST("/branding/:kind", branding.Upload)
+	configGroup.DELETE("/branding/:kind", branding.Delete)
 
 	// 临时文件路由（基于IP，无需认证）
 	temp := web.Group("/temp")

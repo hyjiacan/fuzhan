@@ -26,6 +26,9 @@ var webRouteActions = map[string]string{
 	"GET /api/v1/web/config":            "读取系统配置",
 	"POST /api/v1/web/config":           "保存系统配置",
 	"GET /api/v1/web/config/partitions": "获取磁盘分区",
+	// 站点品牌图（自定义 logo / favicon）
+	"POST /api/v1/web/config/branding/:kind":   "上传站点品牌图",
+	"DELETE /api/v1/web/config/branding/:kind": "恢复默认站点品牌图",
 	"GET /api/v1/web/runtime-config":    "读取运行时配置",
 
 	// 埋点
@@ -150,6 +153,8 @@ var webRouteActions = map[string]string{
 	"POST /api/v1/web/setup/validate-dir":      "校验存储目录",
 	"GET /api/v1/web/setup/network/interfaces": "获取网卡列表",
 	"GET /api/v1/web/setup/default-config":     "获取默认配置",
+	"POST /api/v1/web/setup/branding/:kind":    "上传站点品牌图",
+	"DELETE /api/v1/web/setup/branding/:kind":  "恢复默认站点品牌图",
 
 	// 配置测试
 	"POST /api/v1/web/config/ldap/test":     "测试 LDAP 连接",

@@ -44,6 +44,8 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 
 	r.GET("/share/:code", dummy)
 	r.HEAD("/share/:code", dummy)
+	// 站点品牌图（自定义 logo / favicon）公开读取
+	r.GET("/branding/:name", dummy)
 
 	private := web.Group("/private")
 	private.GET("/files/*path", dummy)

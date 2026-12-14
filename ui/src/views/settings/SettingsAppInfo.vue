@@ -8,6 +8,12 @@
             <el-input autocomplete="off" v-model="props.settings.appName" :maxlength="64" placeholder="请输入应用名称" />
             <div class="field-hint">显示在页面标题和界面顶部的应用名称</div>
           </el-form-item>
+          <el-form-item label="站点 Logo">
+            <BrandingUploader v-model="props.settings.logoUrl" kind="logo" scope="config" />
+          </el-form-item>
+          <el-form-item label="站点图标">
+            <BrandingUploader v-model="props.settings.faviconUrl" kind="favicon" scope="config" />
+          </el-form-item>
         </el-form>
       </el-card>
     </el-col>
@@ -94,6 +100,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { ConfigApi } from '@/api'
+import BrandingUploader from '@/components/common/BrandingUploader.vue'
 import { formatSize } from './useSettingsUtils'
 
 const props = defineProps({

@@ -151,7 +151,7 @@
       <el-dialog v-model="showAbout" title="关于" width="560px">
           <div class="about-content">
             <div class="about-logo">
-              <img src="/assets/icons/logo.svg" class="about-logo-img" alt="logo" />
+              <img :src="logoUrl" class="about-logo-img" alt="logo" />
             </div>
             <h3 class="about-title">浮栈 (Fuzhan)</h3>
             <p class="about-tagline">一座文件客栈，纳四方文件，可暂歇，可长驻</p>
@@ -202,6 +202,8 @@ import IndexStatusBar from './IndexStatusBar.vue'
 import UploadStatusDialog from '@/components/upload/UploadStatusDialog.vue'
 
 const openApiEnabled = computed(() => store.state.config.openApiEnabled)
+// 自定义 logo：未上传时回落到内置图标
+const logoUrl = computed(() => store.state.config.logoUrl || '/assets/icons/logo.svg')
 
 const cliBase = computed(() => window.location.origin)
 

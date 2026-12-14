@@ -195,6 +195,8 @@ func loginGateWhiteList() []func(*gin.Context) bool {
 		prefixOf("/api/v1/web/options"),
 		// 客户端降级埋点：降级多发生在登录之前，强制登录下也必须允许匿名上报
 		prefixOf("/api/v1/web/telemetry/"),
+		// 站点品牌图（自定义 logo / favicon）：登录页、初始化页与浏览器图标都要用到
+		prefixOf("/branding/"),
 	}
 }
 

@@ -302,6 +302,21 @@ export const ConfigApi = {
   // 本机磁盘分区列表（含总容量/剩余容量），供共享目录选择存储分区
   partitions() {
     return request.get('/config/partitions')
+  },
+
+  // 上传自定义 logo / favicon（kind: logo | favicon）
+  uploadBranding(kind, file) {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request.post(`/config/branding/${kind}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      skipSuccessToast: true
+    })
+  },
+
+  // 恢复内置默认 logo / favicon
+  deleteBranding(kind) {
+    return request.delete(`/config/branding/${kind}`, { skipSuccessToast: true })
   }
 }
 
@@ -870,6 +885,21 @@ export const SetupApi = {
 
   getDefaultConfig() {
     return request.get('/setup/default-config')
+  },
+
+  // 初始化阶段上传自定义 logo / favicon（kind: logo | favicon）
+  uploadBranding(kind, file) {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request.post(`/setup/branding/${kind}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      skipSuccessToast: true
+    })
+  },
+
+  // 初始化阶段恢复内置默认 logo / favicon
+  deleteBranding(kind) {
+    return request.delete(`/setup/branding/${kind}`, { skipSuccessToast: true })
   }
 }
 

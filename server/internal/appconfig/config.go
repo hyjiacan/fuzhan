@@ -34,6 +34,10 @@ type FileInfo struct {
 type APPConfig struct {
 	Name        string `yaml:"name"`
 	Initialized bool   `yaml:"initialized"`
+	// Logo 自定义站点 Logo 的文件名（位于 ${work_dir}/data/branding/，空串表示使用内置默认图）
+	Logo string `yaml:"logo,omitempty"`
+	// Favicon 自定义站点图标（favicon）的文件名，空串表示使用内置默认图
+	Favicon string `yaml:"favicon,omitempty"`
 }
 
 // TLSConfig TLS 证书配置

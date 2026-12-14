@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fuzhan/internal/appconfig"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/filedir"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/resources"
@@ -206,8 +207,8 @@ func Handle(w http.ResponseWriter, r *http.Request, svc *services.SearchService,
 	page := page{
 		Title:   head + " - " + liteName,
 		AppName: head,
-		// logo.png 为嵌入/磁盘资源，统一以 /assets/icons/logo.png 引用
-		LogoPath: "/assets/icons/logo.png",
+		// 自定义 logo 优先，未设置时回落到内置 /assets/icons/logo.png
+		LogoPath: branding.LogoURLOr("/assets/icons/logo.png"),
 	}
 	// 页头登录态：依据 HttpOnly 会话 Cookie 判定。Cookie 里的 JWT 只用于本页展示与
 	// LoginGate 放行；下载仍走「换票 + URL 票据」链路，身份鉴别与 web 完全一致。

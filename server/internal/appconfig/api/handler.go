@@ -13,6 +13,7 @@ import (
 
 	appconfig "fuzhan/internal/appconfig"
 	"fuzhan/internal/auth"
+	"fuzhan/internal/branding"
 	"fuzhan/internal/middleware"
 	"fuzhan/internal/resource"
 	"fuzhan/internal/utils"
@@ -42,7 +43,12 @@ func (h *Handler) GetOptions(c *gin.Context) {
 
 // buildAppOptions 站点基础信息（登录页展示用）
 func buildAppOptions() gin.H {
-	return gin.H{"name": appconfig.GetConfig().App.Name}
+	current := appconfig.GetConfig().App
+	return gin.H{
+		"name":        current.Name,
+		"logo_url":    branding.URL(current.Logo),
+		"favicon_url": branding.URL(current.Favicon),
+	}
 }
 
 // buildAccountOptions 账号相关公开配置（登录/注册入口与验证码状态）。

@@ -5,7 +5,7 @@
         <el-card class="setup-card" :body-style="'padding: 32px;'">
           <template #header>
             <div class="setup-header">
-              <span class="setup-icon">⚙️</span>
+              <img class="setup-logo" :src="branding.logoUrl || '/branding/logo'" alt="logo" />
               <div class="setup-title-group">
                 <h2 class="setup-title">{{ form.appName || '浮栈' }}</h2>
                 <p class="setup-subtitle">部署向导</p>
@@ -21,6 +21,16 @@
                 <el-col :span="24">
                   <el-form-item label="应用名称" prop="appName">
                     <el-input v-model="form.appName" placeholder="请输入应用名称" size="large" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12" :xs="24">
+                  <el-form-item label="站点 Logo">
+                    <BrandingUploader v-model="branding.logoUrl" kind="logo" scope="setup" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12" :xs="24">
+                  <el-form-item label="站点图标">
+                    <BrandingUploader v-model="branding.faviconUrl" kind="favicon" scope="setup" />
                   </el-form-item>
                 </el-col>
                 <el-col :span="24">
@@ -338,6 +348,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { setSetupRedirect } from '@/router'
 import { SetupApi, SystemApi } from '@/api'
+import BrandingUploader from '@/components/common/BrandingUploader.vue'
 import { NumberUtils } from '@/utils'
 import { ErrorCode } from '@/utils/error'
 import {
@@ -477,6 +488,9 @@ const form = reactive({
   requireLogin: false,
   allowRegistration: false
 })
+
+// 自定义站点品牌图（上传即生效并写入配置，无需随表单一起提交）
+const branding = reactive({ logoUrl: '', faviconUrl: '' })
 
 // Validation rules
 const requiredRule = { required: true, message: '此项为必填' }
@@ -691,6 +705,8 @@ onMounted(async () => {
     if (defaultConfig.success && defaultConfig.data) {
       const cfg = defaultConfig.data
       if (cfg.app_name) form.appName = cfg.app_name
+      branding.logoUrl = cfg.logo_url || ''
+      branding.faviconUrl = cfg.favicon_url || ''
       if (cfg.host) form.host = cfg.host
       if (cfg.port) form.port = cfg.port
       initialHost.value = form.host || '0.0.0.0'
@@ -751,8 +767,10 @@ onMounted(async () => {
   align-items: center;
   gap: 16px;
 
-  .setup-icon {
-    font-size: 48px;
+  .setup-logo {
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
   }
 
   .setup-title-group {
