@@ -86,6 +86,12 @@ export const useZombieSessions = () => {
       ])
     },
     {
+      title: 'IP 地址',
+      key: 'client_ip',
+      width: 140,
+      cellRenderer: ({ rowData: row }) => row.client_ip || '-'
+    },
+    {
       title: '状态',
       key: 'status',
       width: 100,

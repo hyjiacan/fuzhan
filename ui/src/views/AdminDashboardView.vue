@@ -115,7 +115,7 @@
               <template #header>临时文件配额</template>
               <div v-if="Object.keys(storageStats.temp?.used_by_ip || {}).length > 0" class="quota-list">
                 <div class="quota-header">
-                  <span>IP地址</span>
+                  <span>IP 地址</span>
                   <span>使用量</span>
                   <span>配额</span>
                 </div>
