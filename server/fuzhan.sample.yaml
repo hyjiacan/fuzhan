@@ -38,8 +38,8 @@ server:
   # JWT 签名密钥（至少 32 字符）。留空时程序首次启动自动生成并持久化，
   # 重启不会重新生成，保证已签发 token 持续有效；一般无需手动配置。
   # jwt_secret: ""
-  # TLS 证书配置。当前仅用于 FTPS（ftps.enabled: true 时强制隐式 TLS）；
-  # 注意程序并未接管 HTTP/HTTPS 网关，`https.enabled` 需要反向代理或另配 HTTPS 服务。
+  # TLS 证书配置（HTTPS 与 FTPS 共享）。留空时使用设置页/初始化页上传后
+  # 落盘的 <work_dir>/certs/server.pem 与 server.key。
   # tls:
   #   cert_file: ""   # TLS 证书文件路径
   #   key_file: ""    # TLS 密钥文件路径
@@ -47,7 +47,7 @@ server:
   http:
     enabled: true
     port: 8888         # HTTP 监听端口
-  # HTTPS 配置（启用需配置 server.tls）
+  # HTTPS 配置（启用需证书可用，否则自动降级为仅 HTTP 并在日志告警）
   https:
     enabled: false
     port: 8443         # HTTPS 监听端口

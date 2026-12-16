@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -29,6 +31,24 @@ const workerShutdownTimeout = 30 * time.Second
 // httpShutdownTimeout HTTP 服务器优雅关闭的等待上限；
 // 请求上下文随 worker 取消同步失效，正常 SSE 长连接会主动结束，此处仅作为兜底。
 const httpShutdownTimeout = 10 * time.Second
+
+// defaultHTTPSPort HTTPS 未配置端口时使用的默认端口（与示例配置、前端默认值一致）
+const defaultHTTPSPort = 8443
+
+// loadHTTPSCertificate 加载 HTTPS 监听所需的证书对。
+// 未显式配置 server.tls.cert_file / server.tls.key_file 时，回退到设置页/初始化页
+// 上传后落盘的位置（<work_dir>/certs/server.pem 与 server.key），保证「上传即可用」。
+func loadHTTPSCertificate(cfg *appconfig.ServerConfig) (tls.Certificate, error) {
+	certFile := appconfig.ExpandWorkDirPath(cfg.TLS.CertFile)
+	keyFile := appconfig.ExpandWorkDirPath(cfg.TLS.KeyFile)
+	if certFile == "" {
+		certFile = filepath.Join(appconfig.WorkDir, "certs", "server.pem")
+	}
+	if keyFile == "" {
+		keyFile = filepath.Join(appconfig.WorkDir, "certs", "server.key")
+	}
+	return tls.LoadX509KeyPair(certFile, keyFile)
+}
 
 // run 主循环：热重启驱动 Worker 生命周期，处理配置热更新与关闭信号
 func (rt *runCtx) run() {
@@ -234,8 +254,65 @@ func (rt *runCtx) run() {
 			}
 		}
 
+		// HTTPS 服务器 worker：仅在 server.https.enabled=true 时启动。
+		// 证书/密钥缺失或加载失败时降级为「仅 HTTP」并告警，不阻断主服务可用性。
+		runHTTPSServer := func(workerCtx context.Context) {
+			httpsPort := loopCfg.Server.HTTPS.Port
+			if httpsPort <= 0 {
+				httpsPort = defaultHTTPSPort
+			}
+			httpsAddr := fmt.Sprintf("%s:%d", effectiveHost, httpsPort)
+
+			cert, err := loadHTTPSCertificate(&loopCfg.Server)
+			if err != nil {
+				utils.Warn("HTTPS 已启用但证书不可用，本次跳过 HTTPS 监听（HTTP 不受影响）",
+					utils.String("address", httpsAddr),
+					utils.String("hint", "请在设置页上传证书与密钥，或配置 server.tls.cert_file / server.tls.key_file"),
+					utils.Err(err))
+				return
+			}
+
+			srv := &http.Server{
+				Addr:    httpsAddr,
+				Handler: r,
+				// 证书已加载进内存，ServeTLS 传空路径直接复用，避免热重启时重复读盘
+				TLSConfig: &tls.Config{
+					Certificates: []tls.Certificate{cert},
+					MinVersion:   tls.VersionTLS12,
+				},
+				// 与 HTTP 一致：请求上下文挂 workerCtx，关闭时在途请求（含 SSE）同步失效
+				BaseContext: func(net.Listener) context.Context { return workerCtx },
+			}
+
+			// 先显式 Listen，确保端口占用等错误只影响 HTTPS（不触发进程退出）
+			ln, err := net.Listen("tcp", httpsAddr)
+			if err != nil {
+				utils.Error("HTTPS 服务器启动失败，HTTPS 不可用（HTTP 不受影响）",
+					utils.String("address", httpsAddr), utils.Err(err))
+				return
+			}
+
+			go func() {
+				<-workerCtx.Done()
+				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+				defer shutdownCancel()
+				if err := srv.Shutdown(shutdownCtx); err != nil {
+					utils.Warn("HTTPS 服务器优雅关闭超时，强制关闭", utils.Err(err))
+					_ = srv.Close()
+				}
+			}()
+
+			utils.Info("HTTPS 服务器启动", utils.String("address", httpsAddr))
+			if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {
+				utils.Error("HTTPS 服务器异常退出", utils.String("address", httpsAddr), utils.Err(err))
+			}
+		}
+
 		// 启动所有 worker（使用当前迭代的 WorkerManager）
 		workerStart(wm, "http", runHTTPServer)
+		if loopCfg.Server.HTTPS.Enabled {
+			workerStart(wm, "https", runHTTPSServer)
+		}
 		workerStart(wm, "ftp", func(ctx context.Context) { rt.runFTPWorker(ctx, ftpHandler) })
 		workerStart(wm, "cleanup", rt.runCleanupWorker)
 		workerStart(wm, "index-scan", rt.runIndexScanWorker)
