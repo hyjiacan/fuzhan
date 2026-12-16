@@ -401,7 +401,7 @@ const uploadColumns = [
   { title: '大小', key: 'file_size', width: 100,
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
-  { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  { title: 'IP 地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
   channelColumn(),
   { title: '上传时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => renderRecentTime(row.created_at)
@@ -414,7 +414,7 @@ const downloadColumns = [
   { title: '大小', key: 'file_size', width: 100,
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
-  { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  { title: 'IP 地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
   channelColumn(),
   { title: '下载时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
@@ -429,7 +429,7 @@ const downloadColumns = [
 
 const searchColumns = [
   { title: '搜索关键词', key: 'search_query', minWidth: 200, flexGrow: 1, cellRenderer: ({ rowData: row }) => formatTypeText(row.search_query) },
-  { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  { title: 'IP 地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
   channelColumn(),
   { title: '搜索时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
@@ -442,7 +442,7 @@ const previewColumns = [
   { title: '大小', key: 'file_size', width: 100,
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
-  { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  { title: 'IP 地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
   channelColumn(),
   { title: '预览时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)
@@ -455,7 +455,7 @@ const deleteColumns = [
   { title: '大小', key: 'file_size', width: 100,
     cellRenderer: ({ rowData: row }) => formatSize(row.file_size)
   },
-  { title: 'IP地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
+  { title: 'IP 地址', key: 'client_ip', dataKey: 'client_ip', width: 140, cellRenderer: ({ rowData: row }) => row.client_ip || '-' },
   channelColumn(),
   { title: '删除时间', key: 'created_at', dataKey: 'created_at', width: 170,
     cellRenderer: ({ rowData: row }) => formatTime(row.created_at)

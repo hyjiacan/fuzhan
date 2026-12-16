@@ -75,6 +75,7 @@ type SessionItem struct {
 	Status       string `json:"status"`
 	TargetPath   string `json:"target_path"`
 	TargetRoot   string `json:"target_root"`
+	ClientIP     string `json:"client_ip"`
 	CreatedAt    string `json:"created_at"`
 	ExpiredAt    string `json:"expired_at"`
 }
@@ -785,6 +786,7 @@ func (s *AdminService) ListSessions(page, pageSize int) (*SessionListResult, err
 			Status:       string(sess.Status),
 			TargetPath:   sess.TargetPath,
 			TargetRoot:   sess.TargetRoot,
+			ClientIP:     sess.ClientIP,
 			CreatedAt:    sess.CreatedAt.Format("2006-01-02 15:04:05"),
 			ExpiredAt:    sess.ExpiredAt.Format("2006-01-02 15:04:05"),
 		}
