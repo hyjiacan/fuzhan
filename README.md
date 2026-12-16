@@ -65,6 +65,22 @@
 | 前端 | Vue 3 + Element Plus + Vite |
 | 前端工具 | Vue Router / Axios / ECharts / hash-wasm / Less |
 
+## 运行环境支持
+
+单二进制分发，前端资源已内嵌，运行时无需 Node.js、Go 或额外 Web 服务器。
+
+| 维度 | 支持情况 |
+|------|---------|
+| 操作系统 / 架构 | 发布包：Windows amd64、Linux amd64；源码可编译：Windows 386/arm64、Linux 386/arm64、macOS amd64/arm64 |
+| 数据库 | 内置 SQLite（默认，纯 Go 驱动）；MySQL 5.7+ / MariaDB 10.2+ / PostgreSQL 10+ |
+| 存储 | 本地磁盘（默认）、S3 / MinIO / 阿里云 OSS、远端 WebDAV |
+| 浏览器 | 现代浏览器完整版（构建目标 ES2020）；老旧内核（IE11、旧 Edge、Android 4.x 等）自动降级到 `/lite` 简洁模式 |
+| HTTPS | 内置 HTTPS 监听（`server.https`，默认 8443，TLS 1.2+）：在初始化向导或设置页上传证书/密钥并启用即可，保存后热生效；证书缺失或端口占用时自动降级为仅 HTTP 并告警（同一证书同时供 FTPS 使用） |
+| 外部服务（可选） | LDAP v3、OAuth2/OIDC、SMTP（TLS 1.2+）、Webhook、Prometheus |
+| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+ |
+
+完整矩阵（含平台相关实现、端口、文件系统要求）见[用户手册 - 运行环境支持](./docs/user/user-guide.md#运行环境支持)。
+
 ## 项目结构
 
 ```
@@ -93,7 +109,7 @@ fuzhan/
 从 [Releases](https://gitee.com/hyjiacan/fuzhan/releases) 下载对应平台的二进制文件并启动：
 
 ```bash
-# Linux / macOS
+# Linux
 chmod +x ./fuzhan
 ./fuzhan
 ```
@@ -103,7 +119,8 @@ chmod +x ./fuzhan
 .\fuzhan.exe
 ```
 
-启动后访问 `http://localhost:8080`，按页面提示完成初始化配置即可使用。
+启动后访问 `http://localhost:8888`，按页面提示完成初始化配置即可使用。
+其它平台/架构（Windows 386/arm64、Linux 386/arm64、macOS）需从源码编译，见[运行环境支持](#运行环境支持)。
 完整安装、配置、功能使用与常见问题见[用户手册](./docs/user/user-guide.md)。
 
 ## 开发

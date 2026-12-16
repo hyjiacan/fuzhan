@@ -51,29 +51,29 @@ WebDAV 统一端点为 `/api/v1/webdav`，支持可选 BasicAuth 认证。
 
 ```bash
 # 列出 public/ 目录（匿名）
-curl -X PROPFIND http://localhost:8080/api/v1/webdav/public/
+curl -X PROPFIND http://localhost:8888/api/v1/webdav/public/
 
 # 上传文件到 public/ 目录（需要认证用户有写入权限）
-curl -u username:password -T file.txt http://localhost:8080/api/v1/webdav/public/my_files/file.txt
+curl -u username:password -T file.txt http://localhost:8888/api/v1/webdav/public/my_files/file.txt
 
 # 从 public/ 下载文件（匿名）
-curl http://localhost:8080/api/v1/webdav/public/my_files/file.txt
+curl http://localhost:8888/api/v1/webdav/public/my_files/file.txt
 
 # 访问 private/ 目录（需要认证）
-curl -u username:password -X PROPFIND http://localhost:8080/api/v1/webdav/private/
+curl -u username:password -X PROPFIND http://localhost:8888/api/v1/webdav/private/
 ```
 
 ### Windows 资源管理器
 
 1. 打开「此电脑」→ 右键「添加一个网络位置」
-2. 输入地址：`http://localhost:8080/api/v1/webdav/public/`
+2. 输入地址：`http://localhost:8888/api/v1/webdav/public/`
 3. 如需认证，勾选「登录时使用其他用户名」并输入凭据
 4. 完成后可在资源管理器中直接操作文件
 
 ### macOS Finder
 
 1. 菜单栏「前往」→「连接服务器」(Cmd+K)
-2. 输入地址：`http://localhost:8080/api/v1/webdav/public/`
+2. 输入地址：`http://localhost:8888/api/v1/webdav/public/`
 3. 选择「注册用户」并输入凭据（匿名则选「访客」）
 4. 连接后可在 Finder 中直接操作
 
@@ -85,12 +85,12 @@ sudo apt install davfs2  # Debian/Ubuntu
 sudo yum install davfs2  # CentOS/RHEL
 
 # 挂载（匿名）
-sudo mount -t davfs http://localhost:8080/api/v1/webdav/public/ /mnt/webdav
+sudo mount -t davfs http://localhost:8888/api/v1/webdav/public/ /mnt/webdav
 
 # 挂载（认证）
-sudo mount -t davfs http://localhost:8080/api/v1/webdav/ /mnt/webdav
+sudo mount -t davfs http://localhost:8888/api/v1/webdav/ /mnt/webdav
 # 将用户名和密码写入 ~/.davfs2/secrets：
-# http://localhost:8080/api/v1/webdav/ username password
+# http://localhost:8888/api/v1/webdav/ username password
 ```
 
 ### 第三方客户端
@@ -122,6 +122,7 @@ server:
 
 > FTPS 不是强制的：只有将 `server.ftps.enabled` 设为 `true` 才会在 FTPS 端口强制隐式 TLS。
 > 仅配置了 `server.tls` 证书（用于 HTTPS）不会自动启用 FTPS，FTP 端口仍保持明文。
+> 另注：`server.tls` 证书同时被 Web 界面的 HTTPS 监听（`server.https.enabled`）复用，配置一次两边生效，无需重复上传。详见[用户手册 - HTTPS 使用方式](./user-guide.md#https-使用方式)。
 
 ### 认证方式
 
