@@ -18,7 +18,6 @@
           <el-option label="FTP" value="ftp" />
           <el-option label="WebDAV" value="webdav" />
           <el-option label="Open API" value="openapi" />
-          <el-option label="MCP" value="mcp" />
           <el-option label="CLI" value="cli" />
           <el-option label="未知渠道" value="unknown" />
         </el-select>

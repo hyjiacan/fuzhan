@@ -346,7 +346,6 @@ export const ChannelUtils = {
     ftp: { label: 'FTP', type: 'warning' },
     webdav: { label: 'WebDAV', type: 'success' },
     openapi: { label: 'Open API', type: 'danger' },
-    mcp: { label: 'MCP', type: 'info' },
     cli: { label: 'CLI', type: 'info' }
   },
 

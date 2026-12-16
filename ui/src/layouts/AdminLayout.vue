@@ -68,7 +68,7 @@ import { safeStorage } from '@/utils/storage'
 import { AuthApi, MessageApi } from '@/api'
 import store from '@/store'
 import {
-  Setting, DataBoard, Folder, UploadFilled, List, CopyDocument, Clock, User, Key, Monitor, Odometer, TrendCharts, Warning, Close, Document, Bell, Grid, Connection, ChatDotRound
+  Setting, DataBoard, Folder, UploadFilled, List, CopyDocument, Clock, User, Key, Monitor, Odometer, TrendCharts, Warning, Close, Document, Bell, Grid, ChatDotRound
 } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -126,7 +126,6 @@ const menuGroups = [
       { label: '安全事件', key: '/admin/security', icon: Warning },
       { label: '日志', key: '/admin/logs', icon: Document },
       { label: 'OpenAPI', key: '/admin/openapi', icon: Key },
-      { label: 'AI 集成', key: '/admin/mcp', icon: Connection },
       { label: 'Webhook 推送', key: '/admin/webhook', icon: Bell },
       { label: 'MIME 映射', key: '/admin/mime', icon: Grid },
       { label: '设置', key: '/admin/settings', icon: Setting }

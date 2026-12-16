@@ -163,9 +163,6 @@ const FIELD_LABELS = {
   'open_api.rate_limit_enabled': '频率限制',
   'open_api.requests_per_minute': '请求频率(次/分钟)',
 
-  mcp: 'MCP 服务',
-  'mcp.enabled': '启用 MCP',
-
   security: '安全配置',
   'security.trust_proxy': '信任代理头',
   'security.allowed_origins': 'CORS 来源白名单',
@@ -227,7 +224,6 @@ const SECTION_NAMES = {
   ddos: 'DDoS 高频防护',
   preview: '预览配置',
   open_api: '访问控制',
-  mcp: 'MCP 服务',
   security: '安全配置',
   auth: '身份认证'
 }
@@ -252,7 +248,6 @@ const SECTION_PANELS = {
   ddos: 'access',
   preview: 'preview',
   open_api: 'access',
-  mcp: 'service',
   security: 'access',
   auth: 'auth'
 }
