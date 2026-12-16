@@ -67,6 +67,8 @@ lightshare/
 - `-extract-web`：把内嵌 `web`、`scalar` 资源释放到可执行文件所在目录
 - `-install` / `-uninstall` / `-status` / `-name` / `-user`：注册为系统服务
 
+启动首步：`checkLegacyToolchain()`（`main.go`）——Windows 上检测到二进制由 Go 1.21+ 构建时直接以中文提示退出，避免把非 legacy 产物交付到 Windows Server 2008 R2 / Windows 7（原因见 §11.1）。
+
 正常路径：`gin.SetMode(ReleaseMode)` → `runServer(configPath)`（`bootstrap.go` 末尾）。
 
 ### 3.2 `bootstrap(configPath, createAdmin)`（`bootstrap.go:48`）
@@ -601,7 +603,7 @@ API Key / 索引记录 / Open API / 日志 / 资源
 | `/recent` / `/hot` | RecentView / HotView | 最近 / 热门（均只统计 web 渠道操作） |
 | `/oauth2/callback` | OAuth2CallbackView | OAuth2 回调 |
 | `/user` | PersonalLayout（requiresAuth） | 子路由：`info`、`storage`、`files`→PrivateStorageView、`login-logs`、`records`、`messages`→MessageCenterView（`meta.messageAudience='user'`） |
-| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`mcp`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`webhook`、`mime`、`settings` |
+| `/admin` | AdminLayout（requiresAuth+requiresAdmin） | `dashboard`、`files`(+`files/:pathMatch(.*)*`)、`uploads`、`tasks`、`openapi`、`duplicates`、`records`、`online`、`resource`、`behavior-analytics`、`users`、`messages`→MessageCenterView（`meta.messageAudience='admin'`）、`security`、`logs`、`webhook`、`mime`、`settings` |
 
 重定向：`/private → /user/files`、`/settings → /admin/settings`、`/admin/api-keys → /admin/openapi`；末尾 catch-all。
 
@@ -627,7 +629,8 @@ API Key / 索引记录 / Open API / 日志 / 资源
 ```
 
 - 后端命令：`go build -ldflags "-s -w -X fuzhan/internal/version.Version=<version>" -o bin/fuzhan[.exe] .`（`cwd=server`）；版本号由 `server/internal/version` 提供，`/health`、`/ready`、OpenAPI `info.version` 共用。
-- **本分支（legacy/go1.20）锁定 Go 1.20 工具链**：`build.ps1` 内置 `$TOOLCHAIN = "go1.20.14"`，构建时设置 `GOTOOLCHAIN`（本地缺失会自动下载）。目的：兼容 Windows Server 2008 R2 / Windows 7。Go 1.21+ 的 runtime 在启动阶段调用 `bcryptprimitives.dll!ProcessPrng`（Win8 才提供该导出），在旧系统上会在 `main` 之前崩溃（`Exception 0xc0000005 ... PC=0x0`，栈顶为 `internal/runtime/syscall/windows.asmstdcall`）。
+- **本分支（legacy/go1.20）锁定 Go 1.20 工具链**：`build.ps1` 与 `build.sh` 均内置 `TOOLCHAIN=go1.20.14`，构建时设置 `GOTOOLCHAIN`（本地缺失会自动下载），产物名为 `fuzhan-legacy`。目的：兼容 Windows Server 2008 R2 / Windows 7。Go 1.21+ 的 runtime 在启动阶段调用 `bcryptprimitives.dll!ProcessPrng`（Win8 才提供该导出），在旧系统上会在 `main` 之前崩溃（`Exception 0xc0000005 ... PC=0x0`，栈顶为 `internal/runtime/syscall/windows.asmstdcall`）。
+- 运行期兜底：`main.go` 的 `checkLegacyToolchain()` 在 Windows 上发现 `runtime.Version() >= go1.21` 时打印中文错误并 `exit 1`。因此本地 `go run .` 需同样设置 `GOTOOLCHAIN=go1.20.14`，否则会被拦截（非 Windows 平台不受影响）。
 - 该分支的依赖锁定规则：任何依赖不得要求 go1.21+；`go.mod` 的 `go` 指令固定为 `1.20`。`modernc.org/sqlite` 必须 ≥v1.34.0（SQLite ≥3.44 才内置 `CONCAT`，代码中按三库通用写法大量使用），但 v1.34.5 起要求 go1.21，故锁 v1.34.0。
 - `x/sys` 锁 v0.30.0：其 `windows` 包无 `GetIfTable2Ex`，`internal/resource/nic_speed_windows.go` 已改为 `GetIfEntry2Ex` 按索引逐条查询（行为等价）。
 - 本分支不含 MCP（`internal/mcp`）与 `githubReleaseGetter` 包。

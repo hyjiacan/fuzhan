@@ -1,11 +1,17 @@
 #!/bin/bash
 set -e
 
-PROJECT_NAME="fuzhan"
+# legacy 分支产物名与 main 区分，避免同机部署时互相覆盖/混淆
+PROJECT_NAME="fuzhan-legacy"
 PLATFORMS=(
     "windows/amd64"
     "linux/amd64"
 )
+
+# legacy/go1.20 分支：产物需要兼容 Windows Server 2008 R2 / Windows 7，
+# 因此锁定 Go 1.20 工具链（Go 1.21+ 的 runtime 依赖 bcryptprimitives.dll!ProcessPrng，旧系统上会在启动阶段崩溃）。
+# 本地未安装时由 GOTOOLCHAIN 自动下载。
+TOOLCHAIN="go1.20.14"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -104,7 +110,7 @@ build_server() {
         echo -n "Building $OS $ARCH... "
 
         # 统一的可执行文件名
-        EXE_NAME="fuzhan"
+        EXE_NAME="$PROJECT_NAME"
         if [ "$OS" = "windows" ]; then
             EXE_NAME="$EXE_NAME.exe"
         fi
@@ -112,7 +118,7 @@ build_server() {
         # 临时构建到统一名称
         TEMP_OUTPUT="$SCRIPT_DIR/bin/$EXE_NAME"
 
-        if GOOS="$OS" GOARCH="$ARCH" go build -ldflags "-s -w -X fuzhan/internal/version.Version=$VERSION" -o "$TEMP_OUTPUT" .; then
+        if GOTOOLCHAIN="$TOOLCHAIN" GOOS="$OS" GOARCH="$ARCH" go build -ldflags "-s -w -X fuzhan/internal/version.Version=$VERSION" -o "$TEMP_OUTPUT" .; then
             if [ "$PACK" = true ]; then
                 # 创建 zip 包
                 ZIP_NAME="$PROJECT_NAME-$VERSION-$OS-$ARCH.zip"
