@@ -21,22 +21,24 @@
 
 ## 环境要求
 
+> 面向**使用者**的环境支持矩阵（平台/数据库/存储/浏览器）见[用户手册 - 运行环境支持](../user/user-guide.md#运行环境支持)；本节只列**参与开发与构建**所需的工具链。
+
 ### 后端 (Go)
 
 | 要求 | 版本 | 说明 |
 |------|------|------|
-| Go | 1.26.0+ | 后端语言 |
-| SQLite | - | 开发环境数据库 (内置) |
+| Go | 1.26.0+ | 后端语言（`go.mod` 的 `go 1.26.0`） |
+| SQLite | - | 开发环境数据库 (内置，纯 Go 驱动，无需安装) |
 | MySQL | 5.7+ | 生产环境 (可选；5.7 已验证，推荐 8.0+) |
 | MariaDB | 10.2+ | MySQL 分支，配置时驱动值填 `mysql`（10.5 已验证） |
-| PostgreSQL | 14+ | 生产环境 (可选) |
+| PostgreSQL | 10+ | 生产环境 (可选) |
 
 ### 前端 (Vue)
 
 | 要求 | 版本 | 说明 |
 |------|------|------|
-| Node.js | 18+ | JavaScript 运行时 |
-| Yarn | 1.22+ | 包管理器 |
+| Node.js | 20.19+ 或 22.12+ | Vite 7 的 engines 要求（`^20.19.0 \|\| >=22.12.0`） |
+| Yarn | 1.22+ | 包管理器（`packageManager: yarn@1.22.22`） |
 
 ### 构建工具
 
@@ -44,6 +46,42 @@
 |------|------|
 | make | Linux/macOS 构建 |
 | powershell | Windows 构建 (build.ps1) |
+
+### 目标平台与架构
+
+构建脚本默认只产出 `windows/amd64` 与 `linux/amd64`：
+
+```powershell
+# Windows
+.\build.ps1 server w    # windows/amd64
+.\build.ps1 server l    # linux/amd64
+```
+
+```bash
+# Linux/macOS
+./build.sh server w     # windows/amd64
+./build.sh server l     # linux/amd64
+```
+
+其余组合（`windows/386`、`windows/arm64`、`linux/386`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`）均已验证可交叉编译，但不在脚本默认产物内，需手动构建：
+
+```bash
+cd server
+GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o ../bin/fuzhan .
+```
+
+平台相关实现通过构建标签分离，新增平台时需补齐对应文件：
+
+| 能力 | Windows | Linux | 其他（含 darwin） |
+|------|---------|-------|------|
+| 磁盘用量 | `disk_space_windows.go` | `disk_space_unix.go` | `disk_space_unix.go` |
+| 预分配 | `prealloc_windows.go`（`FileAllocationInfo`） | `prealloc_linux.go`（`fallocate`） | `prealloc_default.go`（`Truncate`） |
+| 网卡链路速率 | `nic_speed_windows.go` | `nic_speed_linux.go` | `nic_speed_other.go`（返回空） |
+| 服务安装 | `utils/service/windows.go`（sc.exe） | `utils/service/linux.go`（systemd） | `utils/service/darwin.go`（launchd） |
+
+### 存储后端
+
+开发与构建阶段不依赖外部存储；运行期支持 `local`（默认）/ `s3` / `minio` / `oss` / `webdav` 五种后端，切换后需重启生效，详见[用户手册 - 存储后端](../user/user-guide.md#存储后端)。
 
 ---
 
@@ -218,14 +256,13 @@ chmod +x build.sh
 ```
 
 示例:
-- `fuzhan-2026.07.22-windows-amd64.exe`
-- `fuzhan-2026.07.22-linux-amd64`
-- `fuzhan-2026.07.22-darwin-arm64`
+- `fuzhan-2026.07.22-windows-amd64.zip`（内含 `fuzhan.exe`）
+- `fuzhan-2026.07.22-linux-amd64.zip`（内含 `fuzhan`）
 
 **支持平台:**
-- Windows: amd64, 386
-- Linux: amd64, 386, arm64
-- macOS: amd64, arm64
+- 脚本默认产出：Windows amd64、Linux amd64
+- 已验证可交叉编译（需手动构建）：Windows 386/arm64、Linux 386/arm64、macOS amd64/arm64
+- 完整矩阵与平台相关实现见[环境要求 - 目标平台与架构](#目标平台与架构)
 
 **输出目录:** `bin/`
 
@@ -333,7 +370,8 @@ git push github main --follow-tags    # GitHub（同步）
 修改 `fuzhan.yaml` 后，程序自动检测变更并热重启：
 - 文件系统监听配置变更，自动触发 worker 热重启；
 - 日志级别等可热更新配置即时生效；
-- 存储后端、HTTP/HTTPS/FTP 端口、数据库等底层配置需重启进程生效。
+- HTTP / HTTPS / FTP 端口与协议开关变更随 worker 热重启重建监听（无需重启进程）；
+- 存储后端、数据库等底层配置需重启进程生效。
 
 ### FTP / WebDAV
 

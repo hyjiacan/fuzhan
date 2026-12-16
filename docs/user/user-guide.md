@@ -7,6 +7,7 @@
 ## 目录
 
 - [快速开始](#快速开始)
+- [运行环境支持](#运行环境支持)
 - [配置指南](#配置指南)
 - [功能使用](#功能使用)
 - [FTP 访问](#ftp-访问)
@@ -21,9 +22,9 @@
 ### 下载安装
 
 1. 从 releases 下载对应平台的二进制文件：
-   - Windows: `fuzhan.exe`
-   - Linux: `fuzhan`
-   - macOS: `fuzhan`
+   - Windows: `fuzhan.exe`（amd64）
+   - Linux: `fuzhan`（amd64）
+   - 其它平台/架构需自行编译，见[运行环境支持](#运行环境支持)
 
 2. 将文件保存到任意目录
 
@@ -42,16 +43,16 @@ chmod +x ./fuzhan
 
 ### 首次配置
 
-首次启动后，打开浏览器访问 `http://localhost:8080`，根据页面提示完成初始配置：
+首次启动后，打开浏览器访问 `http://localhost:8888`，根据页面提示完成初始配置：
 
-- 设置服务端口（默认 8080）
+- 设置服务端口（默认 8888）
 - 添加共享目录（可设置多个，每个可有独立配额）
 - 配置临时文件存储（可选）
 - 设置管理员账户
 
 ### 访问应用
 
-配置完成后，访问 `http://localhost:8080` 即可使用。
+配置完成后，访问 `http://localhost:8888` 即可使用。
 
 ### 安装为系统服务
 
@@ -75,8 +76,91 @@ sudo ./fuzhan --install
 sudo ./fuzhan --uninstall
 ```
 
+**macOS (launchd):**
+
+```bash
+sudo ./fuzhan --install
+sudo ./fuzhan --uninstall
+```
+
 > 安装为服务后，请确认工作目录与 `fuzhan.yaml`、`data/`、`logs/` 的相对位置正确；
 > 若需调整，请修改服务定义中的工作目录。
+
+---
+
+## 运行环境支持
+
+浮栈以单二进制分发，前端静态资源已通过 `embed` 打进二进制，运行时不需要额外安装 Web 服务器、Node.js 或 Go 环境。
+
+### 操作系统与 CPU 架构
+
+| 平台 | 架构 | 发布包 | 状态 |
+|------|------|--------|------|
+| Windows | amd64 (x86_64) | `fuzhan-<版本>-windows-amd64.zip` | 官方构建 |
+| Windows | 386 (x86) | - | 源码可编译，未提供发布包 |
+| Windows | arm64 | - | 源码可编译，未提供发布包 |
+| Linux | amd64 (x86_64) | `fuzhan-<版本>-linux-amd64.zip` | 官方构建 |
+| Linux | 386 (x86) | - | 源码可编译，未提供发布包 |
+| Linux | arm64 | - | 源码可编译，未提供发布包 |
+| macOS (darwin) | amd64 (Intel) | - | 源码可编译，未提供发布包 |
+| macOS (darwin) | arm64 (Apple Silicon) | - | 源码可编译，未提供发布包 |
+
+- 默认构建脚本（`build.ps1` / `build.sh`）只产出 `windows/amd64` 与 `linux/amd64`；其余组合需自行 `GOOS=... GOARCH=... go build`（见[开发指南](../development/development-guide.md#构建部署)）。
+- 上述所有组合均已通过交叉编译验证；`macOS` 的平台相关能力（磁盘用量、服务安装）由 `disk_space_unix.go`、`darwin.go` 提供。
+- 不提供 32 位以外的冷门架构（如 32 位 ARM、MIPS、RISC-V）支持。
+
+### 系统依赖
+
+| 项 | 要求 | 说明 |
+|----|------|------|
+| 运行时依赖 | 无 | 二进制为单一静态可执行文件；SQLite 采用纯 Go 驱动（modernc），无需安装数据库客户端库 |
+| 操作系统版本 | 同上表 | 官方产物无 cgo 依赖，glibc（常规发行版）与 musl（Alpine）环境一般可直接运行；自行构建时若启用 cgo，则需目标机具备对应 C 运行库 |
+| 时间同步 | 建议启用 NTP | 时间统一按 UTC 处理，偏差会造成会话/令牌/任务时间异常 |
+| 文件系统 | 本地可写目录 | 需支持文件锁与追加写；网络挂载（NFS/SMB）作为共享根目录时需自行评估一致性 |
+| 端口 | HTTP 默认 8888（`server.http.port`）；HTTPS 默认 8443（`server.https.port`） | HTTP 与 HTTPS 可同时监听（共用同一套路由）；启用 HTTPS 需证书可用，否则自动降级为仅 HTTP 并在日志告警。FTP 默认 21（被动数据口 2122-2221）、FTPS 990，需在 `server.ftp`/`server.ftps` 显式启用 |
+| 权限 | 对工作目录可读写 | `work_dir` 留空时取**配置文件所在目录**（配置文件按「启动目录 → 二进制所在目录」顺序查找）；`data/`、检索索引、日志均在其下 |
+| 容器化 | 需持久化 `work_dir` | 镜像内需保留 `work_dir` 卷，否则重启会丢失 SQLite 数据、检索索引与日志 |
+
+### 数据库支持
+
+| 驱动值（`database.driver`） | 版本 | 说明 |
+|------|------|------|
+| 留空 / `sqlite` | 内置 | 纯 Go 驱动（modernc），默认落在 `<work_dir>/data/fuzhan.db`，开启 WAL |
+| `mysql` | MySQL 5.7+（5.7 已验证，推荐 8.0+）；MariaDB 10.2+（10.5 已验证，驱动值仍填 `mysql`） | DSN 必须带 `parseTime=True&loc=Local&charset=utf8mb4` |
+| `postgres` | PostgreSQL 10+ | 需包含 `dbname`、`sslmode` 等连接参数 |
+
+> 切换驱动后需重启生效，历史数据需自行迁移。文件规模与数据库选型建议见[系统配置与资源规划](./系统配置与资源规划.md#3-按文件规模划分的资源建议)。
+
+### 存储支持
+
+| 类型 | 取值 | 说明 |
+|------|------|------|
+| 本地磁盘 | `local`（默认） | 共享目录、临时文件、私有文件均落在本机路径 |
+| 对象存储 | `s3` / `minio` / `oss` | S3 兼容协议（AWS S3、MinIO、阿里云 OSS）；本机仍需可写的临时目录用于分片与中转 |
+| 远端 WebDAV | `webdav` | 作为文件存储后端，与本机内置的 WebDAV **服务端**是两回事 |
+
+> 切换存储后端不会自动迁移存量文件，且需重启生效，详见[存储后端](#存储后端)。
+
+### 浏览器（Web 界面）
+
+| 环境 | 支持情况 |
+|------|---------|
+| 现代浏览器（最新版 Chrome / Edge / Firefox / Safari） | 完整版，构建目标 `es2020` |
+| 具备 ES2020 但缺失个别 API 的浏览器 | 前端能力探测命中后提示并引导切换到 `/lite` 简洁模式 |
+| IE 11、旧 Edge（EdgeHTML）、Android 4.x、极旧 UC/QQ 浏览器 | 服务端按 UA 直接 302 到 `/lite` |
+| 无脚本环境 | 仅可使用 `/lite` 简洁模式（服务端渲染，功能精简） |
+
+浏览器只影响 Web 界面，FTP / WebDAV / OpenAPI / MCP / CLI 等协议入口不受影响。
+
+### 外部服务（按需）
+
+| 服务 | 用途 | 版本/协议 |
+|------|------|-----------|
+| LDAP / ADS | 企业目录认证 | LDAP v3，可选 LDAPS |
+| OAuth2 / OIDC | 外部统一认证 | 授权码模式（authorization code） |
+| SMTP | 存储告警邮件 | 支持 `none` / `starttls` / `ssl`，最低 TLS 1.2 |
+| Webhook 接收端 | 事件推送 | HTTP(S)，可选 HMAC 签名校验 |
+| Prometheus | 指标抓取 | `/api/v1/web/monitor/metrics` |
 
 ---
 
@@ -91,13 +175,13 @@ server:
   host: "0.0.0.0"      # 监听地址，0.0.0.0 表示所有网卡
   http:
     enabled: true      # 是否启用 HTTP
-    port: 8080         # HTTP 端口
+    port: 8888         # HTTP 端口
   https:
-    enabled: false     # 是否启用 HTTPS
+    enabled: false     # HTTPS 开关（启用需证书可用，见下方「HTTPS 使用方式」）
     port: 8443         # HTTPS 端口
   ftp:
     enabled: false     # 是否启用 FTP
-    port: 2121         # FTP 端口
+    port: 21           # FTP 端口
     passive_port_start: 2122   # 被动模式数据端口范围
     passive_port_end: 2221
   ftps:
@@ -109,6 +193,27 @@ server:
     cert_file: ""      # TLS 证书（HTTPS/FTPS 共用）
     key_file: ""
 ```
+
+#### HTTPS 使用方式
+
+初始化向导与「系统设置」页均提供 **启用 HTTPS / HTTPS 端口 / 上传证书 / 上传密钥**，上传的文件会保存到 `<work_dir>/certs/`（固定命名 `server.pem` / `server.key`），对应配置项为 `server.https.enabled`、`server.https.port`、`server.tls.cert_file`、`server.tls.key_file`。
+
+启用后程序在 `server.https.port`（默认 8443）上直接提供 HTTPS 监听，与 HTTP 端口共用同一套路由、鉴权与中间件；证书由 `server.tls.cert_file` / `server.tls.key_file` 指定，未显式配置时自动使用上传落盘的 `<work_dir>/certs/server.pem` + `server.key`（即「上传即可用」）。TLS 最低版本为 1.2。
+
+- 保存设置后**热生效**，无需重启进程；程序会停止旧的 HTTPS 监听并按新配置重新监听。
+- 证书缺失、无法解析或端口被占用时，**仅 HTTPS 不启动**，HTTP 仍正常服务，日志中会打印告警与提示。
+- `server.tls` 同时被 **FTPS**（`server.ftps.enabled`）复用，配置一次两边都生效。
+- 系统未初始化（`app.initialized: false`）时，与 HTTP 一样仅监听 `127.0.0.1`，完成初始化后自动放开。
+
+若仍希望由前置网关终结 TLS，也可关闭 `server.https.enabled`，改用反向代理监听 443 转发到 `http.port`：
+
+| 方式 | 做法 | 说明 |
+|------|------|------|
+| 程序内置 HTTPS | 勾选「启用 HTTPS」并上传证书/密钥 | 推荐；无需额外组件，保存后立即生效 |
+| 反向代理终结 TLS | Nginx / Caddy / Traefik 监听 443，转发到本程序 `http.port` | 需透传 `X-Forwarded-For` 等头，并把代理与程序的超时对齐（大文件上传/下载、SSE 长连接） |
+| 仅内网访问 | 保持 HTTP，通过网络层隔离 | 明文传输，口令与令牌可被旁路嗅探 |
+
+> 开启 HTTPS 后 `WebDAV` 会复用同一端口，因此 WebDAV 的 TLS 同样生效。
 
 ### 数据库
 

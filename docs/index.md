@@ -100,6 +100,20 @@ docs/
 
 ## 快速参考
 
+### 运行环境支持
+
+| 维度 | 支持情况 |
+|------|---------|
+| 操作系统 / 架构 | 发布包：Windows amd64、Linux amd64；源码可编译：Windows 386/arm64、Linux 386/arm64、macOS amd64/arm64 |
+| 数据库 | 内置 SQLite（默认，纯 Go 驱动）；MySQL 5.7+ / MariaDB 10.2+ / PostgreSQL 10+ |
+| 存储 | 本地磁盘（默认）、S3 / MinIO / 阿里云 OSS、远端 WebDAV |
+| 浏览器 | 现代浏览器完整版（ES2020）；IE11、旧 Edge、Android 4.x 等自动降级 `/lite` |
+| HTTPS | 内置 HTTPS 监听（`server.https`，默认 8443，TLS 1.2+）：上传证书/密钥并启用即可，保存后热生效；证书缺失或端口占用时降级为仅 HTTP 并告警（同一证书同时供 FTPS 使用） |
+| 外部服务（可选） | LDAP v3、OAuth2/OIDC、SMTP（TLS 1.2+）、Webhook、Prometheus |
+| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+ |
+
+完整矩阵（架构、端口、文件系统要求、平台相关实现）见[用户手册 - 运行环境支持](./user/user-guide.md#运行环境支持)；开发构建侧见[开发指南 - 环境要求](./development/development-guide.md#环境要求)。
+
 ### 技术栈
 
 | 部分 | 技术 | 版本 |

@@ -88,6 +88,7 @@ lightshare/
 | worker 名 | 函数 | 说明 |
 |---|---|---|
 | http | 内联 | 首轮直接接管 `rt.earlyHTTP`（bootstrap 提前监听的端口）并切换为正式路由；后续轮次 `http.Server` 重新监听。两条路径都把请求上下文挂到 worker 取消链（`BaseContext`），关闭时在途请求（SSE 长连接）随 `cancel()` 主动返回，再按 `httpShutdownTimeout`（10s）优雅关闭，超时强制 `Close()` |
+| https | 内联 | 仅 `server.https.enabled=true` 时启动：复用同一 Gin Engine，`loadHTTPSCertificate` 加载证书（未配 `server.tls.*` 时回退 `<work_dir>/certs/server.pem` + `server.key`），显式 `net.Listen` 后 `ServeTLS`（证书已在内存，传空路径），`MinVersion=TLS1.2`；证书缺失/端口占用只影响 HTTPS，降级为仅 HTTP 并告警 |
 | ftp | `runFTPWorker` | FTP/FTPS |
 | cleanup | `runCleanupWorker` | 启动即跑一次 + cron |
 | index-scan | `runIndexScanWorker` | 延迟后按 scope（public/temp）检查并触发初始扫描；私有元数据由 DB 维护不扫描 |
@@ -112,6 +113,7 @@ lightshare/
 - 查找顺序：启动目录 → 二进制所在目录（缺失时自动生成默认配置并内嵌 `fuzhan.sample.yaml` 模板）。
 - `work_dir`：留空 = 配置文件所在目录；支持相对/绝对路径；其它路径字段可用 `${work_dir}` 占位符（`ExpandWorkDirPath`）。
 - SQLite 默认：`<work_dir>/data/fuzhan.db`；`GetDataDir()` = `filepath.Join(WorkDir, "data")`；日志目录 `<work_dir>/logs`。
+- TLS 证书：设置页/初始化页上传后固定落盘为 `<work_dir>/certs/server.pem` 与 `server.key`（`internal/admin`、`internal/lite`）；HTTPS 监听在未显式配置 `server.tls.cert_file/key_file` 时自动回退该默认位置（上传即可用），而 FTPS（`internal/ftp`）仍要求显式填写 `server.tls.*`。
 - `database.driver`：空/`sqlite`、`mysql`、`postgres`。**MariaDB 也填 `mysql`**（10.2+，10.5 已验证）——GORM 的 `Dialector.Name()` 对 MariaDB 返回 `mysql`，方言分支无需区分；MariaDB 同样不支持部分索引。注意 MariaDB 默认 `sql_mode` 不含 `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松。
 - 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
 - 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（页面入口）、`api.log`（Web 界面 API）、`webdav.log`、`openapi.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
@@ -129,6 +131,7 @@ ddos, preview, mime_table, log, security, auth, open_api, index, resource, webho
 
 - `app`：`name`、`initialized`（false 时走 setup 向导且仅监听本机）、`logo`、`favicon`（自定义品牌图的文件名，存于 `<work_dir>/data/branding/`，空=内置默认图；格式/体积/尺寸限制见 `server/internal/branding`）
 - `server`：`host`、`jwt_secret`、`http{enabled,port(8888)}`、`https{enabled,port(8443)}`、`ftp{enabled,port(21),passive_port_start/end}`、`ftps{enabled,port(990)}`、`tls{cert_file,key_file}`
+  - **HTTPS 监听**：`server.https.enabled=true` 且证书可用时，`server.go` 额外启动 `https` worker（`ServeTLS`，默认 8443，`MinVersion=TLS1.2`），与 HTTP 共用同一 Gin Engine。证书来源优先 `server.tls.cert_file/key_file`，未配置时回退设置页/初始化页上传落盘的 `<work_dir>/certs/server.pem` + `server.key`（`loadHTTPSCertificate`）。证书缺失或加载失败只跳过 HTTPS 并告警，不影响 HTTP；配置保存热重启后自动生效（无需重启进程）。`server.tls` 同时被 FTPS 消费（`internal/ftp/handler.go`）。
 - `storage.public.root_dirs[]`：`path`、`quota`、`allow_upload`、`allow_overwrite`（任意用户可覆盖该目录文件）、`allow_rename` / `allow_move` / `allow_delete`（分别允许任意用户重命名、移动、删除该目录文件）；默认 false，即沿用全局安全限制，对 Web/FTP/WebDAV/OpenAPI 全部入口生效
   - **根目录名 = 路径最后一段**，全局唯一且不得为系统保留名 `private`、`temp`（与私有存储/临时文件共用 `RootNames` 与 `root_name` 字段，重名会造成统计混叠与目录级权限配置误命中）。保存配置时由 `validateRootDirNames` 直接返回 400；启动加载时命中保留名会 Warn 并跳过该目录（不 Fatal）。
 - `storage.private`：`enabled`、`path`、`quota{global,per_user}`

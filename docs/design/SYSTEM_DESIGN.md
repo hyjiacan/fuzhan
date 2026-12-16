@@ -307,6 +307,11 @@
 
 ### 系统要求
 
-- **操作系统**：Windows/macOS/Linux
+- **操作系统**：Windows（amd64）/ Linux（amd64）为官方发布包；Windows 386/arm64、Linux 386/arm64、macOS amd64/arm64 可从源码编译
 - **Go版本**：1.26.0+
+- **数据库**：内置 SQLite（默认）；可选 MySQL 5.7+ / MariaDB 10.2+ / PostgreSQL 10+
+- **存储**：本地磁盘（默认）/ S3 / MinIO / 阿里云 OSS / 远端 WebDAV
+- **浏览器**：现代浏览器（ES2020）；老旧内核自动降级 `/lite`
 - **网络**：HTTP/HTTPS
+
+完整环境支持矩阵（架构、版本、端口、文件系统要求）见[用户手册 - 运行环境支持](../user/user-guide.md#运行环境支持)。

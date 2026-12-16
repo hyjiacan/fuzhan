@@ -24,7 +24,7 @@
 
 ### 主要特性
 
-- 跨平台支持 (Windows/macOS/Linux)
+- 跨平台支持：Windows / Linux 提供官方发布包（amd64），Windows 386/arm64、Linux 386/arm64、macOS amd64/arm64 可从源码编译
 - 公共文件浏览、搜索、下载
 - 临时文件分享（基于访问码，无需登录）
 - 私有存储（需注册登录）
@@ -437,6 +437,8 @@ sessionId   chunkIndex   merge files
 - Linux: systemd
 - macOS: launchd
 
+> 运行环境的完整支持矩阵（架构、数据库版本、存储后端、浏览器、外部依赖）见[用户手册 - 运行环境支持](../user/user-guide.md#运行环境支持)。
+
 ---
 
 ## 数据流
@@ -631,3 +633,15 @@ Monitoring → SecurityHeaders → CORS → RequestID → Recovery
        │ (port 2121) │     │ (port 0)   │     │  (JWT)      │
        └─────────────┘     └────────────┘     └─────────────┘
 ```
+
+**部署形态的环境约束：**
+
+| 形态 | 数据库 / 存储要求 | 说明 |
+|------|------------------|------|
+| 单实例（默认、官方支持） | SQLite（默认）/ MySQL / PostgreSQL + 本地磁盘 | 单二进制即可运行，无外部依赖 |
+| 多实例（上图双 Backend，需自行评估） | 只能用 MySQL / PostgreSQL；SQLite 为单机文件库且带写锁，多实例并发会冲突 | 程序内未实现分布式锁与跨节点缓存失效，元数据/索引/临时文件均以本机 `work_dir` 为准，多实例共享同一 `work_dir` 可能出现索引与清理任务重复执行 |
+| 容器 / 虚拟机 | 任意 | 需持久化 `work_dir`（含 `data/`、检索索引、日志），并暴露 HTTP 端口；启用 FTP 时还需映射被动数据端口段 |
+
+**关于上图的 TLS 终结层：** 本程序内置 HTTPS 监听：`server.https.enabled=true` 且证书可用时，在 `server.https.port`（默认 8443，TLS 1.2+）上与 HTTP 共用同一套路由提供服务，证书优先取 `server.tls.cert_file` / `server.tls.key_file`，未配置时使用上传落盘的 `<work_dir>/certs/server.pem` + `server.key`。证书缺失、加载失败或端口占用时仅跳过 HTTPS 并告警，HTTP 不受影响；配置保存后热重启生效。反向代理（Nginx/Caddy/Traefik）终结 TLS 仍是可选方案（关闭内置 HTTPS），并非前置条件。`server.tls` 证书同时被 FTPS（`server.ftps.enabled`）加载。
+
+> 环境支持矩阵（架构、版本、端口、文件系统要求）见[用户手册 - 运行环境支持](../user/user-guide.md#运行环境支持)。
