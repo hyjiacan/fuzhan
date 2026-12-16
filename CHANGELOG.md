@@ -7,6 +7,10 @@
 
 ## [未发布]
 
+### 移除
+
+- **MCP 服务与前端「AI 集成」入口（仅 legacy/go1.20 分支）**：本分支固定 Go 1.20 以兼容 Windows Server 2008 R2 / Windows 7，而 `mark3labs/mcp-go` 要求 go 1.23+，故移除 `/api/v1/mcp` 端点、`internal/mcp` 包与 `mcp` 配置项；前端同步删除「AI 集成」页面、`/admin/mcp` 路由、侧边菜单、页脚帮助 tab、操作记录渠道筛选项与配置差异映射。主干分支功能不受影响。(hyjiacan, 2026-12-16)
+
 ### 新增
 
 - **MCP 批量整理能力**：Open API 与 MCP 各新增 5 个能力，支持 AI 客户端在不读取文件内容的前提下重组目录（分类通过目录结构表达）。只读：`GET /api/v1/open/files/export`（一次导出目录下全部后代元数据，默认 5000 / 最多 50000 条，超出置 `truncated`）、`GET /api/v1/open/files/stats`（对象/文件/目录数量、总大小、扩展名分布、最大与最近文件）；写入：`POST /files/batch/move`、`POST /files/batch/delete`、`POST /files/batch/notes`，单批最多 500 条、逐条独立成败不回滚，均支持 `dry_run` 预览（move/delete 默认 `true`）。新增 scope `open_api:files:notes`，并纳入 `writer`/`admin` 层级。MCP 工具对应 `files_export`、`files_stats`、`files_batch_move`、`files_batch_delete`、`files_batch_notes`。(hyjiacan, 2026-11-23)

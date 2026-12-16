@@ -12,7 +12,6 @@
 - [功能使用](#功能使用)
 - [FTP 访问](#ftp-访问)
 - [API 访问](#api-访问)
-  - [MCP（AI 客户端接入）](#mcpaiai-客户端接入)
 - [常见问题](#常见问题)
 
 ---
@@ -150,7 +149,7 @@ sudo ./fuzhan --uninstall
 | IE 11、旧 Edge（EdgeHTML）、Android 4.x、极旧 UC/QQ 浏览器 | 服务端按 UA 直接 302 到 `/lite` |
 | 无脚本环境 | 仅可使用 `/lite` 简洁模式（服务端渲染，功能精简） |
 
-浏览器只影响 Web 界面，FTP / WebDAV / OpenAPI / MCP / CLI 等协议入口不受影响。
+浏览器只影响 Web 界面，FTP / WebDAV / OpenAPI / CLI 等协议入口不受影响。
 
 ### 外部服务（按需）
 
@@ -582,30 +581,6 @@ ftp://localhost:2121
 - **分片上传**：大文件可使用 `/files/upload/init` 创建会话，再逐片调用 `/files/upload/chunk`，
   最后调用 `/files/upload/finalize` 合并；`GET /files/upload/{id}` 可查询已上传分片用于断点续传。
 - **完整端点**：参见 [API 接口文档](../design/api/api-contracts.md)。
-
-### MCP（AI 客户端接入）
-
-服务端内置 MCP（Model Context Protocol）服务，可让 Claude Desktop、Cursor 等 AI 客户端直接读写文件、查询索引与管理系统。
-
-- **开关与说明**：管理后台 → 「AI 集成」页 → 启用 MCP（对应配置项 `mcp.enabled`，保存后立即生效，无需重启）。该页同时展示接入地址、客户端配置片段、25 个工具清单与使用约束。
-- **端点**：`http://<host>:<port>/api/v1/mcp`，仅支持 streamable-HTTP，且为**非流式**（`POST` 返回普通 JSON，`GET` 监听流返回 405，服务端不推送通知，不影响工具调用）。
-- **凭证**：完全复用 Open API —— 在管理后台创建 API Key，或直接使用登录后的 Web 会话 JWT；**不支持匿名访问**。
-- **接入示例**（写入客户端的 MCP Servers 配置，字段名以各客户端文档为准）：
-
-```json
-{
-  "mcpServers": {
-    "lightshare": {
-      "url": "http://127.0.0.1:8888/api/v1/mcp",
-      "headers": { "Authorization": "Bearer <keyId>:<secret>" }
-    }
-  }
-}
-```
-
-- **能力范围**：文件列表 / 搜索 / 详情 / 存在性 / 重复文件 / 重命名 / 删除，管理员侧系统统计、索引扫描、用户与任务查询、API Key 管理，以及 Open API 文档与接入示例。上传与文件下载不提供 MCP 工具。
-- **批量整理**：AI 可先调用 `files_export`（一次导出目录全部元数据）与 `files_stats`（规模与扩展名分布）了解现状，再用 `files_batch_move` 把文件移入分类目录、用 `files_batch_notes` 打标签、用 `files_batch_delete` 清理。三个写工具单批最多 500 条，且默认 `dry_run=true` 只返回执行计划，确认后传 `dry_run=false` 才真正落盘。分类结果通过目录结构体现，不额外引入分类字段。
-- **注意**：`admin_*` 管理类工具要求管理员 Web 会话（`role=admin`）；API Key 无法授予管理权限，因此用 API Key 接入时这些工具会返回权限不足。批量写备注需要 scope `open_api:files:notes`（`writer` 及以上默认包含）。
 
 ---
 

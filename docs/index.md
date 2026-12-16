@@ -61,7 +61,7 @@ docs/
 
 ### API 与数据（design/api/）
 
-- [API 接口文档](./design/api/api-contracts.md) — 所有 API 端点详解（含通知、API Key 管理、MCP 服务）
+- [API 接口文档](./design/api/api-contracts.md) — 所有 API 端点详解（含通知、API Key 管理）
 - [API_INTERFACE.md](./design/api/API_INTERFACE.md) — API 接口定义汇总
 - [API 风格规范](./design/api/API_STYLE_GUIDE.md) — URL/参数/响应/鉴权统一规范（新增接口必读）
 - [API 风格统一迁移清单](./design/api/API_STYLE_UNIFICATION.md) — 存量接口现状与目标路径对照
@@ -85,7 +85,7 @@ docs/
 
 ## 用户文档（user/）
 
-- [用户手册](./user/user-guide.md) — 安装部署、配置、功能使用、常见问题（含 MCP 接入）
+- [用户手册](./user/user-guide.md) — 安装部署、配置、功能使用、常见问题
 - [FTP/WebDAV 使用指南](./user/FTP_WEBDAV_GUIDE.md) — FTP 和 WebDAV 配置与客户端连接
 - [系统配置与资源规划](./user/系统配置与资源规划.md) — 不同功能、不同文件规模下的 CPU/内存/磁盘/数据库要求
 
@@ -110,7 +110,7 @@ docs/
 | 浏览器 | 现代浏览器完整版（ES2020）；IE11、旧 Edge、Android 4.x 等自动降级 `/lite` |
 | HTTPS | 内置 HTTPS 监听（`server.https`，默认 8443，TLS 1.2+）：上传证书/密钥并启用即可，保存后热生效；证书缺失或端口占用时降级为仅 HTTP 并告警（同一证书同时供 FTPS 使用） |
 | 外部服务（可选） | LDAP v3、OAuth2/OIDC、SMTP（TLS 1.2+）、Webhook、Prometheus |
-| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+ |
+| 开发工具链 | Go 1.20.14（`GOTOOLCHAIN` 锁定）、Node.js 20.19+/22.12+、Yarn 1.22+ |
 
 完整矩阵（架构、端口、文件系统要求、平台相关实现）见[用户手册 - 运行环境支持](./user/user-guide.md#运行环境支持)；开发构建侧见[开发指南 - 环境要求](./development/development-guide.md#环境要求)。
 
@@ -118,14 +118,14 @@ docs/
 
 | 部分 | 技术 | 版本 |
 |------|------|------|
-| 后端 | Go | 1.26.0 |
-| 后端框架 | Gin | v1.11.0 |
+| 后端 | Go | 1.20.14 |
+| 后端框架 | Gin | v1.10.0 |
 | ORM | GORM | v1.30.0 |
 | 数据库驱动 | SQLite/MySQL/PostgreSQL | - |
 | 认证 | JWT (HS256) / API Key / LDAP | v5.2.1 |
 | 监控 | Prometheus | v1.19.1 |
 | 日志 | Zap | v1.27.0 |
-| FTP服务器 | ftpserverlib | v0.32.0 |
+| FTP服务器 | ftpserverlib | v0.22.0 |
 | 前端 | Vue | 3.5.24 |
 | 构建工具 | Vite | 7.2.4 |
 | UI 库 | Element Plus | 2.4.4 |

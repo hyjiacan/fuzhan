@@ -15,7 +15,7 @@ fuzhan/                              # 项目根目录
 │   │   │   └── main.go                 # 入口点，初始化应用（含 worker 生命周期管理）
 │   │   └── xxh3sum/                    # xxhash 命令行工具
 │   │       └── main.go
-│   ├── go.mod                           # Go 1.26, Gin 1.11.0, GORM 1.30.0
+│   ├── go.mod                           # Go 1.20（legacy）, Gin 1.10.0, GORM 1.30.0
 │   ├── go.sum                           # 依赖校验
 │   │
 │   ├── internal/                        # 核心应用代码（重构后）

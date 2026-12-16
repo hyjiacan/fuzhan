@@ -19,7 +19,7 @@
 - [健康检查与监控](#健康检查与监控)
 - [CLI 接口](#cli-接口)
 - [API Key 管理](#api-key-管理)
-- [MCP 服务](#mcp-服务)
+- [批量能力（整理与分类）](#批量能力整理与分类)
 - [统一响应格式](#统一响应格式)
 - [认证中间件](#认证中间件)
 - [分片上传状态机](#分片上传状态机)
@@ -604,61 +604,7 @@ Content-Type: application/json
 
 ---
 
-## MCP 服务
-
-基于 Open API 提供的 [Model Context Protocol](https://modelcontextprotocol.io) 服务，供 AI 客户端（Claude Desktop、Cursor 等）直接操作文件与管理系统。
-
-| 项目 | 说明 |
-|------|------|
-| 端点 | `/api/v1/mcp`（同时注册空路径与 `/*path`，兼容客户端尾斜杠） |
-| 传输 | 仅 streamable-HTTP，**非流式**（见下方说明），方法 `POST` / `GET` / `DELETE` |
-| 功能开关 | `mcp.enabled`（与 `open_api.enabled` 独立，保存后热生效，关闭时返回 404） |
-| 鉴权 | 完全复用 Open API：`open_api.auth_mode`、IP 访问控制、频率限制、API Key scope 与允许路径 |
-| 响应信封 | **不使用**统一响应信封（裸 JSON-RPC 由 mcp-go 直接写出） |
-
-> 任何模式都不允许匿名访问：未开启强制登录时也必须携带 API Key 或已登录 Web 会话。
-
-**非流式说明**：服务端不发送任何服务端主动消息（工具变更通知已关闭），因此不提供 SSE 监听流——
-`POST` 响应恒为单个 `application/json`；`GET` 按规范返回 `405 Method Not Allowed`（客户端应静默放弃监听，不影响工具调用）；`DELETE` 在无状态模式下无实际动作，返回成功。
-
-### 客户端接入示例
-
-```json
-{
-  "mcpServers": {
-    "lightshare": {
-      "url": "http://127.0.0.1:8888/api/v1/mcp",
-      "headers": {
-        "Authorization": "Bearer <keyId>:<secret>"
-      }
-    }
-  }
-}
-```
-
-- 凭证格式与 Open API 一致：`Authorization: Bearer <keyId>:<secret>`（API Key）或 `Authorization: Bearer <jwt>`（Web 会话）。
-- HTTP 条目通常只需 `url` 与 `headers`；部分客户端对未知字段校验较严（`additionalProperties: false`），有 `url` 即按 HTTP 传输处理，无需额外声明类型。
-- 配置文件位置与字段名因客户端而异，请以对应客户端的 MCP 配置文档为准。
-
-### 工具清单（25 个）
-
-| 分组 | 工具 | 所需权限 |
-|------|------|----------|
-| 文件操作 | `files_list`、`files_search`、`files_info`、`files_exists`、`files_duplicates` | 对应 `open_api:files:*` 读类 scope |
-| 文件操作 | `files_rename`、`files_delete` | 对应写类 / 删除类 scope |
-| 批量能力 | `files_export`、`files_stats`（只读） | `open_api:reader`（兼容 `writer`） |
-| 批量能力 | `files_batch_move` | `open_api:files:rename` |
-| 批量能力 | `files_batch_delete` | `open_api:files:delete` / `open_api:files:delete_dir`（按目标类型） |
-| 批量能力 | `files_batch_notes` | `open_api:files:notes` |
-| 程序管理 | `admin_system_stats`、`admin_index_scan`、`admin_list_users`、`admin_list_tasks`、`admin_get_task`、`admin_cancel_task` | 管理员 Web 会话（`role=admin`） |
-| 程序管理 | `admin_api_key_list`、`admin_api_key_create`、`admin_api_key_set_status`、`admin_api_key_delete` | 管理员 Web 会话（`open_api:admin` 不可授予 API Key） |
-| 接入支持 | `openapi_spec`（按 `path_prefix` 裁剪）、`openapi_scopes`、`openapi_integration_guide` | 任意有效凭证 |
-
-- 工具在进程内通过 `openapi.InvokeHandler` 复用既有 handler，不产生额外 HTTP 往返，scope 与允许路径校验与 Open API 完全一致。
-- API Key 无法调用 `admin_*` 工具（`open_api:admin` 不可授予 Key），需用管理员 Web 会话的 JWT。
-- 文件上传与二进制下载**不**提供 MCP 工具（大文件与流式内容不适合 JSON-RPC）。
-
-### 批量能力（整理与分类）
+## 批量能力（整理与分类）
 
 AI 客户端可用「只读导出 → 局部统计 → 预览 → 执行」的流程重组目录，不需要读取文件内容，也不引入额外的分类字段（分类通过目录结构表达）。
 

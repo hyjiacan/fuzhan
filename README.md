@@ -40,7 +40,6 @@
 - FTP 服务器：匿名/认证访问，可选 TLS/FTPS 加密
 - WebDAV 服务器：支持外部应用（如系统文件管理器）挂载访问与检索
 - OpenAPI：scalar 在线 API 文档，支持 API Key 鉴权调用与限流
-- MCP：streamable-HTTP 端点 `/api/v1/mcp`（非流式，不提供 SSE 长连接），AI 客户端（Claude Desktop、Cursor 等）可直接操作文件与管理系统，鉴权复用 Open API
 - Webhook：文件事件推送到外部系统，支持 HMAC 签名、重试与消息队列
 - CLI 接口：通过 HTTP 或命令行搜索、浏览、上传（需登录）
 
@@ -55,7 +54,7 @@
 
 | 层级 | 技术 |
 |------|------|
-| 后端 | Go 1.26 + Gin v1.11 |
+| 后端 | Go 1.20 + Gin v1.10 |
 | 数据库 | SQLite（内置）/ MySQL / PostgreSQL（GORM v1.30） |
 | 索引 | Bluge + gse 中文分词 |
 | 认证 | JWT (HMAC) / API Key / LDAP / OAuth2 / RBAC |
@@ -77,7 +76,12 @@
 | 浏览器 | 现代浏览器完整版（构建目标 ES2020）；老旧内核（IE11、旧 Edge、Android 4.x 等）自动降级到 `/lite` 简洁模式 |
 | HTTPS | 内置 HTTPS 监听（`server.https`，默认 8443，TLS 1.2+）：在初始化向导或设置页上传证书/密钥并启用即可，保存后热生效；证书缺失或端口占用时自动降级为仅 HTTP 并告警（同一证书同时供 FTPS 使用） |
 | 外部服务（可选） | LDAP v3、OAuth2/OIDC、SMTP（TLS 1.2+）、Webhook、Prometheus |
-| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+ |
+| 开发工具链 | Go 1.20.14（`GOTOOLCHAIN` 锁定）、Node.js 20.19+/22.12+、Yarn 1.22+ |
+
+> **legacy 分支说明**：本分支固定 Go 1.20.14，以兼容 Windows Server 2008 R2 / Windows 7。
+> Go 1.21 起 Windows runtime 依赖 `bcryptprimitives.dll!ProcessPrng`（Windows 8+），在旧系统上启动即崩溃。
+> 构建请统一走 `build.ps1` / `build.sh`（已锁定 `GOTOOLCHAIN=go1.20.14`）；误用新工具链构建的 Windows 产物会在启动时被自检拦截并提示。
+
 
 完整矩阵（含平台相关实现、端口、文件系统要求）见[用户手册 - 运行环境支持](./docs/user/user-guide.md#运行环境支持)。
 
