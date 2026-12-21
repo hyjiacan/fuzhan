@@ -353,9 +353,14 @@ const {
 function handleRefresh() {
   if (searchQuery.value.trim()) {
     searchFiles()
-  } else {
-    loadCurrentDir()
+    return
   }
+  // 搜索框已清空但搜索态仍残留时，displayList 仍指向 store.state.fileList，
+  // 只更新本地 fileList 不会生效，需先清掉搜索态
+  if (isSearching.value || searchCompleted.value) {
+    store.clearSearchState()
+  }
+  loadCurrentDir()
 }
 
 // 双击行
