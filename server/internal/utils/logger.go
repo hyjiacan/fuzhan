@@ -385,13 +385,15 @@ func channelLoggerOf(pick func(*LoggerManager) *zap.Logger) *zap.Logger {
 	return l
 }
 
-// APIAccessLogger 获取 API 访问日志器（api.log）
+// APIAccessLogger 获取 API 访问日志器（api.log）。
+// api.log 只承载未匹配的 /api/ 路径等兜底记录；Web 界面与 OpenAPI/CLI 请求
+// 分别写入 access.log 与各自的渠道日志。
 func APIAccessLogger() *zap.Logger {
 	return channelLoggerOf(func(m *LoggerManager) *zap.Logger { return m.apiLogger })
 }
 
 // ActivityLogEnabled 判断 API 活动日志（请求数据/异常）是否真的会落盘。
-// access_log 开启时活动日志固定以 info 级别写入 api.log，必然写入；
+// access_log 开启时活动日志固定以 info 级别写入渠道日志（web→access.log），必然写入；
 // 未开启时回退到 appLogger（见 channelLoggerOf），仅当 info 级别可用时才需要采集。
 // 调用方据此在“日志根本不会写入”时跳过请求体读取与脱敏等开销。
 // 注意：这里只判断日志是否写入，不改变脱敏策略，避免 info 级别明文落盘。
@@ -533,7 +535,7 @@ func Access(msg string, fields ...zap.Field) {
 	AccessLogger().Info(msg, fields...)
 }
 
-// APIAccess API 访问日志（写入 api.log）
+// APIAccess API 访问日志（写入 api.log，仅用于未匹配 /api/ 路径的兜底记录）
 func APIAccess(msg string, fields ...zap.Field) {
 	APIAccessLogger().Info(msg, fields...)
 }

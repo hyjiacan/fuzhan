@@ -12,7 +12,7 @@ import (
 )
 
 // TestMonitoringChannelRouting 验证按渠道分流到独立日志文件：
-// WebDAV（含别名）/ CLI 各自落盘，不再混入 api.log。
+// WebDAV（含别名）/ CLI 各自落盘，Web 渠道统一写入 access.log。
 func TestMonitoringChannelRouting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -88,11 +88,11 @@ func TestOptionsPreflightSkipped(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("预检应返回 204，got %d", w.Code)
 	}
-	// 再发一条正常请求，确保 api.log 会被创建
+	// 再发一条正常请求，确保 access.log 会被创建
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/ping", nil))
 	utils.Sync()
 
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 	if strings.Contains(content, "未匹配路由") || strings.Contains(content, "OPTIONS") {
 		t.Errorf("CORS 预检不应写入访问日志\n%s", content)
 	}

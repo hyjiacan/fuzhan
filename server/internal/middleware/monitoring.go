@@ -183,7 +183,7 @@ func MonitoringMiddleware() gin.HandlerFunc {
 			} else {
 				utils.Access("未匹配路由", fields...)
 			}
-		default: // web：API 走 api.log，页面入口走 access.log，同属 web 渠道
+		default: // web：页面入口与界面 API 同属 web 渠道，统一写入 access.log
 			// 静态资源 / favicon 不写入 access.log，避免其高频加载导致日志膨胀。
 			if isStaticAssetRequest(path) {
 				return
@@ -206,7 +206,7 @@ func MonitoringMiddleware() gin.HandlerFunc {
 				if unmapped {
 					fields = append(fields, utils.Bool("unmapped", true))
 				}
-				utils.APIAccess(label, fields...)
+				utils.Access(label, fields...)
 			} else {
 				utils.Access(webEntryActionLabel(method, route), fields...)
 			}
