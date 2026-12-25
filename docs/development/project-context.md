@@ -116,7 +116,7 @@ lightshare/
 - TLS 证书：设置页/初始化页上传后固定落盘为 `<work_dir>/certs/server.pem` 与 `server.key`（`internal/admin`、`internal/lite`）；HTTPS 监听在未显式配置 `server.tls.cert_file/key_file` 时自动回退该默认位置（上传即可用），而 FTPS（`internal/ftp`）仍要求显式填写 `server.tls.*`。
 - `database.driver`：空/`sqlite`、`mysql`、`postgres`。**MariaDB 也填 `mysql`**（10.2+，10.5 已验证）——GORM 的 `Dialector.Name()` 对 MariaDB 返回 `mysql`，方言分支无需区分；MariaDB 同样不支持部分索引。注意 MariaDB 默认 `sql_mode` 不含 `ONLY_FULL_GROUP_BY`，比 MySQL 5.7/8.0 宽松。
 - 启动时 `appconfig.InitDB` 会输出一条「数据库连接成功」日志，含版本、发行版注释、字符集/排序规则、`sql_mode`、隔离级别、连接池实况等（`collectDBRuntimeInfo`），排障时据此确认实际连接的引擎与版本。
-- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（页面入口）、`api.log`（Web 界面 API）、`webdav.log`、`openapi.log`、`mcp.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
+- 日志默认：level=info、MaxSize=10MB、MaxBackups=30、MaxAge=30（`loader.go` `InitLogging`）。访问日志按渠道分文件：`access.log`（web 渠道：页面入口 + `/api/` 界面 API）、`api.log`（未匹配 `/api/` 路径的兜底记录）、`webdav.log`、`openapi.log`、`mcp.log`、`cli.log`、`ftp.log`、`login.log`、`register.log`，渠道判定统一在 `internal/logchannel`。
 - 配置保存后执行 `RunOnSaveHooks`（热生效）；`AddOnSaveHook` 在 `server.go` 与 `runScanTimerWorker` 中注册。
 - **加载链路陷阱**：`config_load.go` 的 `readConfig()` 先用临时匿名 struct 反序列化（仅为把配额字符串转成数字），再逐节赋值给 `GlobalConfig`。临时 struct 必须包含 `Config` 的全部顶层节（`work_dir/app/server/account/database/ddos/security/auth/storage/upload/download/preview/mime_table/log/open_api/mcp/index/resource/webhook/message/logs`），漏一个就会导致该节重启后整体失效；新增顶层节时必须同时改 `Config`、`fuzhan.sample.yaml` 与 `readConfig()` 的临时 struct（回归测试见 `internal/appconfig/config_load_test.go`）。
 

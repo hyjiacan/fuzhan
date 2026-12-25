@@ -81,12 +81,12 @@ func TestAPIActivityLogging(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/fail", nil))
 
 	utils.Sync()
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 
 	// 做了什么 + 请求数据：Web 渠道日志用具体业务操作名，未登记路由回退到通用名称
 	for _, want := range []string{webActionFallback, "/api/v1/web/echo", "报告.pdf", `"action"`, `"request"`} {
 		if !strings.Contains(content, want) {
-			t.Errorf("api.log 缺少 %q\n%s", want, content)
+			t.Errorf("access.log 缺少 %q\n%s", want, content)
 		}
 	}
 	// 「API操作」为开放 API 专属措辞，Web 渠道不应再出现
@@ -95,7 +95,7 @@ func TestAPIActivityLogging(t *testing.T) {
 	}
 	// 异常消息
 	if !strings.Contains(content, "无效的目标根目录") {
-		t.Errorf("api.log 未记录异常消息\n%s", content)
+		t.Errorf("access.log 未记录异常消息\n%s", content)
 	}
 	// 请求数据脱敏
 	if strings.Contains(content, "p@ss") {
@@ -210,7 +210,7 @@ func TestAPIActivityLargeRequestBodyTruncated(t *testing.T) {
 	}
 
 	utils.Sync()
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 	// 日志中的 request 字段值被编码为转义字符串，故检查 \"_truncated\"
 	if !strings.Contains(content, `\"_truncated\":true`) {
 		t.Errorf("超大请求体应记录 _truncated 标记\n%s", content)
@@ -249,7 +249,7 @@ func TestAPIActivityLargeResponseBodyTruncated(t *testing.T) {
 	}
 
 	utils.Sync()
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 	if strings.Contains(content, "响响响响") {
 		t.Errorf("超大响应体内容不应写入日志\n%s", content)
 	}
@@ -300,7 +300,7 @@ func TestAPIActivityNormalBodyRedacted(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), req)
 
 	utils.Sync()
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 	for _, leaked := range []string{"p@ss", "secret-value-xyz"} {
 		if strings.Contains(content, leaked) {
 			t.Errorf("敏感值 %q 未脱敏\n%s", leaked, content)

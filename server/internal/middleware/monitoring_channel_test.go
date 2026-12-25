@@ -12,7 +12,7 @@ import (
 )
 
 // TestMonitoringChannelRouting 验证按渠道分流到独立日志文件：
-// MCP / WebDAV（含别名）/ CLI 各自落盘，不再混入 api.log。
+// MCP / WebDAV（含别名）/ CLI 各自落盘，Web 渠道统一写入 access.log。
 func TestMonitoringChannelRouting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -29,15 +29,20 @@ func TestMonitoringChannelRouting(t *testing.T) {
 			c.JSON(http.StatusOK, gin.H{"success": true})
 		})
 		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/mcp", nil))
-		// 同时发一条 web 请求，确保 api.log 已落盘，用于校验 MCP 请求未混入
+		// 同时发一条 web 请求，确保 access.log 已落盘，用于校验 MCP 请求未混入
 		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/ping", nil))
 		utils.Sync()
 
 		if content := readLogFile(t, filepath.Join(dir, "mcp.log")); !strings.Contains(content, "MCP操作") {
 			t.Errorf("mcp.log 缺少「MCP操作」\n%s", content)
 		}
-		if content := readLogFile(t, filepath.Join(dir, "api.log")); strings.Contains(content, "/api/v1/mcp") {
-			t.Errorf("MCP 请求不应写入 api.log\n%s", content)
+		// Web 渠道请求写入 access.log，且其中不应出现 MCP 操作
+		webLog := readLogFile(t, filepath.Join(dir, "access.log"))
+		if !strings.Contains(webLog, "/api/v1/web/ping") {
+			t.Errorf("access.log 缺少 Web 请求\n%s", webLog)
+		}
+		if strings.Contains(webLog, "MCP操作") {
+			t.Errorf("MCP 请求不应写入 access.log\n%s", webLog)
 		}
 	})
 
@@ -113,11 +118,11 @@ func TestOptionsPreflightSkipped(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("预检应返回 204，got %d", w.Code)
 	}
-	// 再发一条正常请求，确保 api.log 会被创建
+	// 再发一条正常请求，确保 access.log 会被创建
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/web/ping", nil))
 	utils.Sync()
 
-	content := readLogFile(t, filepath.Join(dir, "api.log"))
+	content := readLogFile(t, filepath.Join(dir, "access.log"))
 	if strings.Contains(content, "未匹配路由") || strings.Contains(content, "OPTIONS") {
 		t.Errorf("CORS 预检不应写入访问日志\n%s", content)
 	}

@@ -12,7 +12,7 @@ import (
 
 // webActionFallback 未登记业务动作名的路由兜底操作名。
 // 未登记业务动作名的路由，配合 unmapped=true 字段便于检索；不再谎称是 Web 操作。
-// 新增 Web 路由时建议在此表补充具体业务操作名，便于在 api.log 中直接看出做了什么。
+// 新增 Web 路由时建议在此表补充具体业务操作名，便于在 access.log 中直接看出做了什么。
 const webActionFallback = "未登记操作"
 
 // webRouteActions 将「方法 + 路由模板」映射为具体业务操作名。
@@ -29,7 +29,7 @@ var webRouteActions = map[string]string{
 	// 站点品牌图（自定义 logo / favicon）
 	"POST /api/v1/web/config/branding/:kind":   "上传站点品牌图",
 	"DELETE /api/v1/web/config/branding/:kind": "恢复默认站点品牌图",
-	"GET /api/v1/web/runtime-config":    "读取运行时配置",
+	"GET /api/v1/web/runtime-config":           "读取运行时配置",
 
 	// 埋点
 	"POST /api/v1/web/telemetry/lite-fallback": "上报降级埋点",
