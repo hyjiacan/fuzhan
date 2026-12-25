@@ -845,6 +845,11 @@ export const TempApi = {
     return request.put(`/temp/${code}/notes`, { notes }, { skipSuccessToast: true })
   },
 
+  // 延长有效期（仅上传者本人 IP、未过期文件可延，天数 1~365）
+  extend(code, days) {
+    return request.put(`/temp/${code}/expire`, { days }, { skipSuccessToast: true })
+  },
+
   // 分片上传
   session: {
     create(data) {

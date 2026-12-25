@@ -126,6 +126,7 @@ var webRouteActions = map[string]string{
 	"HEAD /api/v1/web/temp/:code/download":              "下载临时文件",
 	"DELETE /api/v1/web/temp/:code":                     "删除临时文件",
 	"PUT /api/v1/web/temp/:code/notes":                  "更新临时文件备注",
+	"PUT /api/v1/web/temp/:code/expire":                 "延长临时文件有效期",
 	"POST /api/v1/web/temp/uploads/sessions":            "创建临时上传会话",
 	"GET /api/v1/web/temp/uploads/sessions/:id":         "查询临时上传会话",
 	"POST /api/v1/web/temp/uploads/sessions/:id/resume": "续传临时上传会话",

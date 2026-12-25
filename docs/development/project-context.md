@@ -137,7 +137,7 @@ ddos, preview, mime_table, log, security, auth, open_api, index, resource, webho
 - `storage.public.root_dirs[]`：`path`、`quota`、`allow_upload`、`allow_overwrite`（任意用户可覆盖该目录文件）、`allow_rename` / `allow_move` / `allow_delete`（分别允许任意用户重命名、移动、删除该目录文件）；默认 false，即沿用全局安全限制，对 Web/FTP/WebDAV/OpenAPI 全部入口生效
   - **根目录名 = 路径最后一段**，全局唯一且不得为系统保留名 `private`、`temp`（与私有存储/临时文件共用 `RootNames` 与 `root_name` 字段，重名会造成统计混叠与目录级权限配置误命中）。保存配置时由 `validateRootDirNames` 直接返回 400；启动加载时命中保留名会 Warn 并跳过该目录（不 Fatal）。
 - `storage.private`：`enabled`、`path`、`quota{global,per_user}`
-- `storage.temp`：`enabled`、`path`、`quota{global,per_ip}`、`default_expire_days`、`delete_on_download`
+- `storage.temp`：`enabled`、`path`、`quota{global,per_ip}`、`default_expire_days`、`delete_on_download`（「下载后自动延期」是单文件开关，随上传会话的 `extend_on_download` 传入，无全局配置项）
 - `storage.allowed_extensions[]`
 - `upload`：`chunk_size`(10M)、`max_file_size`(16G)、`url_upload{enabled,allowed_ip_ranges,insecure_skip_verify,max_concurrent,max_retries,max_size}`、`rate_limit{window_minutes,max_requests}`
 - `download.rate_limit`：`window_minutes`、`max_requests`、`lock_after`、`lock_minutes`
@@ -407,8 +407,8 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 临时分享 `/temp`
 
-- `GET /temp/list/*path|/quota|/client-ip`、`GET /:code`、`GET|HEAD /:code/download`、`DELETE /:code`、`PUT /:code/notes`（仅上传者本人 IP 可改备注）
-- `/temp/uploads`：`POST /sessions`（可选 `path`、`delete_on_download`、`expire_days`，`expire_days` 取 1~365，0 表示沿用 `storage.temp.default_expire_days`）、`GET /sessions/:id`、`POST /sessions/:id/resume`、`DELETE /sessions/:id`、`POST /chunks`、`POST /finalize`
+- `GET /temp/list/*path|/quota|/client-ip`、`GET /:code`、`GET|HEAD /:code/download`、`DELETE /:code`、`PUT /:code/notes`（仅上传者本人 IP 可改备注）、`PUT /:code/expire`（仅上传者本人 IP、未过期文件可延期 1~365 天，结果封顶「当前时间 + 365 天」）
+- `/temp/uploads`：`POST /sessions`（可选 `path`、`delete_on_download`、`extend_on_download`（下载后自动延期，单文件开关）、`expire_days`，`expire_days` 取 1~365，0 表示沿用 `storage.temp.default_expire_days`）、`GET /sessions/:id`、`POST /sessions/:id/resume`、`DELETE /sessions/:id`、`POST /chunks`、`POST /finalize`
 
 公开上传 `/uploads`
 

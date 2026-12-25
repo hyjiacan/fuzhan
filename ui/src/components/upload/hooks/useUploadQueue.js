@@ -532,7 +532,7 @@ export function useUploadQueue({
         ? { filename: name, file_size: size, path: itemUploadDir || '' }
         : needsRootSelection.value
           ? { filename: name, file_size: size, path: `/${itemRootName || '_apps'}${itemUploadDir && itemUploadDir !== '/' ? '/' + itemUploadDir.replace(/^\/+/, '') : ''}`, target_type: 'local' }
-          : { filename: name, file_size: size, path: itemUploadDir || '', delete_on_download: props.deleteOnDownload, ...(Number(form.expireDays) > 0 ? { expire_days: Number(form.expireDays) } : {}) }
+          : { filename: name, file_size: size, path: itemUploadDir || '', delete_on_download: props.deleteOnDownload, extend_on_download: props.extendOnDownload, ...(Number(form.expireDays) > 0 ? { expire_days: Number(form.expireDays) } : {}) }
 
       const response = await request.post(createSessionUrl, createSessionBody, {
         baseURL: '',

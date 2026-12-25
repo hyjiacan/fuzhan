@@ -104,7 +104,8 @@
     <!-- 上传弹窗（dialog 集成在 UploadManager 组件内） -->
     <upload-manager v-model="uploadDialogVisible" title="上传临时文件" :upload-api="tempUploadApi" :default-dir="currentDir"
       :features="tempUploadFeatures" @upload-success="onUploadSuccess" ref="uploadManagerRef"
-      :delete-on-download="deleteOnDownload" @update:delete-on-download="deleteOnDownload = $event" />
+      :delete-on-download="deleteOnDownload" @update:delete-on-download="deleteOnDownload = $event"
+      :extend-on-download="extendOnDownload" @update:extend-on-download="extendOnDownload = $event" />
 
     <!-- 预览弹窗（dialog 集成在 FilePreview 组件内） -->
     <file-preview v-model="previewDialogVisible" :file="previewFileData"
@@ -163,7 +164,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, h, watch } from 'vue'
 import { useTableSize } from '@/composables/useTableSize'
-import { ElMessage, ElButton, ElTag, ElIcon } from 'element-plus'
+import { ElMessage, ElMessageBox, ElButton, ElTag, ElIcon } from 'element-plus'
 import { TempApi } from '@/api'
 import { TableConst, NumberUtils, TimeUtils } from '@/utils'
 import { keyNav } from '@/utils/a11y'
@@ -186,6 +187,8 @@ const FolderIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox
 
 // 上传相关
 const deleteOnDownload = ref(false)
+// 下载后按最后下载时间自动延期（单文件开关，上传时勾选）
+const extendOnDownload = ref(false)
 const showAccessCodeDialog = ref(false)
 const previewDialogVisible = ref(false)
 const previewFileData = ref({})
@@ -440,13 +443,19 @@ const columns = computed(() => [
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') return null
       if (row._expired) return h(ElTag, { type: 'danger', size: 'small' }, () => '已过期')
-      return TimeUtils.formatDateTime(row.expired_at)
+      const text = TimeUtils.formatDateTime(row.expired_at)
+      // 顺延开关与最后下载时间作为「为什么到期时间变了」的说明展示
+      const tips = []
+      if (row.extend_on_download) tips.push('已开启「下载后自动延期」')
+      if (row.last_download_at) tips.push(`最后下载：${TimeUtils.formatDateTime(row.last_download_at)}（开启自动延期后按该时间重算到期）`)
+      if (!tips.length) return text
+      return h('span', { title: tips.join('\n') }, text)
     }
   },
   {
     title: '操作',
     key: 'actions',
-    width: 160,
+    width: 210,
     cellRenderer: ({ rowData: row }) => {
       if (row._type === 'dir') return null
       return h('div', { class: 'action-buttons' }, [
@@ -455,6 +464,11 @@ const columns = computed(() => [
           type: 'primary',
           onClick: () => downloadFile(row.code)
         }, () => '下载'),
+        !row._expired && h(ElButton, {
+          size: 'small',
+          type: 'warning',
+          onClick: () => handleExtend(row)
+        }, () => '延期'),
         h(ElButton, {
           size: 'small',
           type: 'danger',
@@ -537,6 +551,40 @@ const confirmDelete = async () => {
     deleting.value = false
     showDeleteConfirm.value = false
     deleteTarget.value = null
+  }
+}
+
+// 延期：仅未过期文件可操作，天数范围与服务端一致（1~365）
+const handleExtend = async (file) => {
+  let days
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `当前到期时间：${TimeUtils.formatDateTime(file.expired_at)}，请输入延期天数（1~365）`,
+      '延长有效期',
+      {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        inputValue: String(file.expire_days > 0 ? file.expire_days : 7),
+        inputPattern: /^([1-9]|[1-9]\d|[12]\d{2}|3[0-5]\d|36[0-5])$/,
+        inputErrorMessage: '请输入 1~365 之间的整数'
+      }
+    )
+    days = Number(value)
+  } catch {
+    return // 用户取消
+  }
+
+  try {
+    const data = await TempApi.extend(file.code, days)
+    if (data.success) {
+      ElMessage.success('已延长有效期')
+      loadFiles(currentDir.value)
+    } else {
+      ElMessage.error(data.message || '延期失败')
+    }
+  } catch (error) {
+    ElMessage.error('延期失败')
+    console.error(error)
   }
 }
 

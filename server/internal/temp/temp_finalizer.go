@@ -85,6 +85,8 @@ func (f *Finalizer) Complete(session *models.UploadSession, targetPath string) (
 		UserID:           session.UserID,
 		Dir:              cleanDir,
 		DeleteOnDownload: session.DeleteOnDownload,
+		ExtendOnDownload: session.ExtendOnDownload,
+		ExpireDays:       expireDays,
 		ExpiredAt:        expiredAt,
 	}
 	if err := f.db.Create(tempFile).Error; err != nil {

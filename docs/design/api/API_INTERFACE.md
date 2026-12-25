@@ -603,7 +603,7 @@
 
 | 操作 | URL | 说明 |
 |------|-----|------|
-| 创建会话 | `POST /api/v1/web/temp/uploads/sessions` | 可选 `path`（子目录）、`delete_on_download`、`expire_days`（1~365，0/缺省沿用 `storage.temp.default_expire_days`） |
+| 创建会话 | `POST /api/v1/web/temp/uploads/sessions` | 可选 `path`（子目录）、`delete_on_download`、`extend_on_download`（下载后自动延期，单文件开关）、`expire_days`（1~365，0/缺省沿用 `storage.temp.default_expire_days`） |
 | 获取状态 | `GET /api/v1/web/temp/uploads/sessions/:id` | - |
 | 上传分片 | `POST /api/v1/web/temp/uploads/chunks` | - |
 | 完成上传 | `POST /api/v1/web/temp/uploads/finalize` | 请求体 `{"upload_id": <数字>}`；响应回带 `code` 与按有效期计算的 `expired_at` |
@@ -641,6 +641,14 @@
 - **认证**：基于IP（仅上传者本人 IP 可改，其它 IP 返回 404）
 - **请求体**：`{ "notes": "备注内容" }`（最长 4096 字符）
 - **说明**：同步写入 `temp_files.notes` 与 `file_records_temp.notes`
+
+### 5.2 延长临时文件有效期
+
+- **URL**：`PUT /api/v1/web/temp/:code/expire`
+- **认证**：基于IP（仅上传者本人 IP 可操作，其它 IP 返回 404）
+- **请求体**：`{ "days": 7 }`（1~365 的整数）
+- **响应**：`{ "expired_at": "2026-07-29T10:00:00Z" }`
+- **说明**：新到期时间 = max(当前时间, 原到期时间) + `days`，且不超过「当前时间 + 365 天」；已过期文件返回 410。上传时勾选 `extend_on_download` 的文件，每次下载还会按「最后下载时间 + 该文件有效期天数」自动顺延（滑动窗口，只延长不缩短）。
 
 ### 6. 获取临时文件配额
 

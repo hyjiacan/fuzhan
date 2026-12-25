@@ -356,6 +356,50 @@ func (h *Handler) UpdateNotesHandler(c *gin.Context) {
 	utils.HandleSuccess(c, http.StatusOK, "", nil)
 }
 
+// ExtendExpiryHandler 处理临时文件延期：仅上传者本人（同 IP）、且未过期的文件可延期
+func (h *Handler) ExtendExpiryHandler(c *gin.Context) {
+	if !h.config.Enabled {
+		utils.HandleBadRequest(c, "临时文件功能已禁用", nil)
+		return
+	}
+
+	code := c.Param("code")
+	if !validateCode(code) {
+		utils.HandleBadRequest(c, "无效的访问码格式", nil)
+		return
+	}
+
+	var req struct {
+		Days int `json:"days"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.HandleBadRequest(c, "参数错误", err)
+		return
+	}
+	if req.Days < 1 || req.Days > maxTempExpireDays {
+		utils.HandleBadRequest(c, fmt.Sprintf("延期天数需在 1~%d 天之间", maxTempExpireDays), nil)
+		return
+	}
+
+	tempFile, err := h.tempService.ExtendExpiry(code, h.getClientIP(c), req.Days)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			utils.HandleNotFound(c, "文件不存在或无权限延期")
+			return
+		}
+		if strings.Contains(err.Error(), "已过期") {
+			utils.HandleErrorCompat(c, http.StatusGone, err.Error(), nil)
+			return
+		}
+		utils.Error("临时文件延期失败", utils.String("code", code), utils.Err(err))
+		utils.HandleInternalServerError(c, "延期失败")
+		return
+	}
+
+	middleware.LogOperation(c, "temp.extend", code, nil)
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"expired_at": tempFile.ExpiredAt})
+}
+
 // DeleteHandler 处理删除文件
 func (h *Handler) DeleteHandler(c *gin.Context) {
 	if !h.config.Enabled {
