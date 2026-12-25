@@ -280,7 +280,7 @@ Content-Type: application/json
 | GET | `/api/v1/web/temp/:code` | `temp.Handler.InfoHandler` | 获取文件信息 | 无 |
 | GET | `/api/v1/web/temp/:code/download` | `temp.Handler.DownloadHandler` | 下载临时文件 | 无 |
 | DELETE | `/api/v1/web/temp/:code` | `temp.Handler.DeleteHandler` | 删除临时文件 | IP |
-| PUT | `/api/v1/web/temp/:code/extend` | `temp.Handler.ExtendHandler` | 延长有效期 | IP |
+| PUT | `/api/v1/web/temp/:code/expire` | `temp.Handler.ExtendExpiryHandler` | 延长有效期（1~365 天，仅未过期文件） | IP |
 
 ### 临时文件分片上传
 

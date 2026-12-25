@@ -62,7 +62,7 @@
           </el-form-item>
           <el-form-item label="下载后删除">
             <el-switch v-model="props.settings.tempFiles.deleteOnDownload" />
-            <div class="field-hint">开启后文件被下载一次即自动删除</div>
+            <div class="field-hint">默认值；上传弹框中可对单个文件单独勾选（「下载后自动延期」同样按文件勾选）</div>
           </el-form-item>
         </el-form>
       </el-card>

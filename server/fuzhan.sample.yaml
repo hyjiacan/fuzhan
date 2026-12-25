@@ -153,7 +153,8 @@ storage:
       global: 10G                 # 全局总配额 (所有 IP 共用)
       per_ip: 500M                # 单个 IP 配额 (支持 100M, 1G 等格式)
     default_expire_days: 7        # 默认过期天数
-    delete_on_download: true      # 下载后是否自动删除
+    delete_on_download: true      # 下载后是否自动删除（可按文件单独勾选）
+    # 「下载后按最后下载时间自动延期」为单个文件的开关，在临时文件上传弹框中勾选（滑动窗口，最长 365 天）
   # 允许的文件扩展名 (为空表示允许所有)
   # 控制界面显示的文件类型，以及上传时能选择的文件类型（后台有文件类型校验）
   allowed_extensions: []

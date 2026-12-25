@@ -53,6 +53,8 @@ type UploadSession struct {
 	Code string `gorm:"size:64" json:"code,omitempty"`
 	// DeleteOnDownload 下载后自动删除（仅临时上传使用）
 	DeleteOnDownload bool `gorm:"default:false" json:"delete_on_download,omitempty"`
+	// ExtendOnDownload 下载后按最后下载时间顺延有效期（仅临时上传使用，单文件开关）
+	ExtendOnDownload bool `gorm:"default:false" json:"extend_on_download,omitempty"`
 	// ExpireDays 产物有效期天数（仅临时上传使用，0 表示沿用全局默认）
 	ExpireDays int             `gorm:"not null;default:0" json:"expire_days,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`

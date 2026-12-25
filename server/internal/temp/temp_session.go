@@ -100,7 +100,8 @@ func (h *Handler) CreateTempSessionHandler(c *gin.Context) {
 		FileSize         int64  `json:"file_size" binding:"required"`
 		Path             string `json:"path"` // 目标子目录（可选）
 		DeleteOnDownload bool   `json:"delete_on_download"`
-		ExpireDays       int    `json:"expire_days"` // 产物有效期天数（0 = 使用全局默认）
+		ExtendOnDownload bool   `json:"extend_on_download"` // 下载后按最后下载时间顺延有效期（单文件开关）
+		ExpireDays       int    `json:"expire_days"`        // 产物有效期天数（0 = 使用全局默认）
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.Warn("临时文件上传参数错误",
@@ -185,6 +186,7 @@ func (h *Handler) CreateTempSessionHandler(c *gin.Context) {
 		ClientIP:         ip,
 		Code:             code,
 		DeleteOnDownload: req.DeleteOnDownload,
+		ExtendOnDownload: req.ExtendOnDownload,
 		ExpireDays:       req.ExpireDays,
 	})
 	if err != nil {

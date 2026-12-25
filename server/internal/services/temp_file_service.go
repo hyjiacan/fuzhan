@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"fuzhan/internal/models"
 	"fuzhan/internal/utils"
@@ -150,19 +151,86 @@ func (s *TempFileService) DownloadFile(code string) (*models.TempFile, error) {
 	return tempFile, nil
 }
 
-// MarkDownloaded 标记文件已下载
+// maxTempExtendDays 单次顺延/延期的有效期上限（天），与上传时可填写的有效期上限保持一致
+const maxTempExtendDays = 365
+
+// MarkDownloaded 标记文件已下载。
+// 下载即删（文件级或全局）时只计数、不顺延；否则在该文件开启「下载后自动延期」时，
+// 把过期时间按滑动窗口重算为「本次下载时间 + 该文件有效期天数」，只延长不缩短。
 func (s *TempFileService) MarkDownloaded(tempFile *models.TempFile, deleteOnDownload bool) {
-	// 优先使用文件级别的 deleteOnDownload 设置
+	now := utils.Now()
 	autoDelete := tempFile.DeleteOnDownload || deleteOnDownload
-	if autoDelete {
-		s.db.Model(tempFile).Updates(map[string]interface{}{
-			"downloaded":     true,
-			"download_count": tempFile.DownloadCount + 1,
-		})
-		os.Remove(tempFile.FilePath)
-	} else {
-		s.db.Model(tempFile).Update("download_count", tempFile.DownloadCount+1)
+	updates := map[string]interface{}{
+		"download_count":   tempFile.DownloadCount + 1,
+		"last_download_at": now,
 	}
+	if autoDelete {
+		updates["downloaded"] = true
+		s.db.Model(tempFile).Updates(updates)
+		os.Remove(tempFile.FilePath)
+		return
+	}
+	if expiredAt, ok := renewOnDownload(tempFile, now); ok {
+		updates["expired_at"] = expiredAt
+	}
+	s.db.Model(tempFile).Updates(updates)
+}
+
+// renewOnDownload 计算下载顺延后的过期时间：滑动窗口 = 本次下载时间 + 该文件有效期天数。
+// 文件未开启「下载后自动延期」时返回 false；顺延只延长不缩短（提前下载不会让文件更早过期）。
+func renewOnDownload(tempFile *models.TempFile, now time.Time) (time.Time, bool) {
+	if !tempFile.ExtendOnDownload {
+		return time.Time{}, false
+	}
+	days := tempFile.ExpireDays
+	if days <= 0 {
+		return time.Time{}, false
+	}
+	extended := now.Add(time.Duration(clampTempExtendDays(days)) * 24 * time.Hour)
+	if !extended.After(tempFile.ExpiredAt) {
+		return time.Time{}, false
+	}
+	return extended, true
+}
+
+// clampTempExtendDays 收敛天数到 1~365
+func clampTempExtendDays(days int) int {
+	if days < 1 {
+		return 1
+	}
+	if days > maxTempExtendDays {
+		return maxTempExtendDays
+	}
+	return days
+}
+
+// ExtendExpiry 手动延期：仅上传者本人（同 IP）可操作，且只允许未过期的文件延期。
+// 新过期时间 = max(now, 当前过期时间) + days，且不超过 now + 365 天（防止无限续期）。
+func (s *TempFileService) ExtendExpiry(code, ip string, days int) (*models.TempFile, error) {
+	tempFile, err := s.GetByCodeWithIP(code, ip)
+	if err != nil {
+		return nil, err
+	}
+
+	now := utils.Now()
+	if now.After(tempFile.ExpiredAt) {
+		return nil, fmt.Errorf("文件已过期，无法延期")
+	}
+	base := tempFile.ExpiredAt
+	if base.Before(now) {
+		base = now
+	}
+	expiredAt := base.Add(time.Duration(clampTempExtendDays(days)) * 24 * time.Hour)
+	if limit := now.Add(maxTempExtendDays * 24 * time.Hour); expiredAt.After(limit) {
+		expiredAt = limit
+	}
+
+	if err := s.db.Model(&models.TempFile{}).Where("id = ?", tempFile.ID).
+		Update("expired_at", expiredAt).Error; err != nil {
+		return nil, fmt.Errorf("延期失败: %w", err)
+	}
+	tempFile.ExpiredAt = expiredAt
+	return tempFile, nil
 }
 
 // Delete 删除临时文件（含 IP 校验）

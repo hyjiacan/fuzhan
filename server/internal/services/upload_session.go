@@ -44,6 +44,8 @@ type CreateSessionReq struct {
 	Code string
 	// DeleteOnDownload 下载后自动删除（仅临时上传使用）
 	DeleteOnDownload bool
+	// ExtendOnDownload 下载后按最后下载时间顺延有效期（仅临时上传使用，单文件开关）
+	ExtendOnDownload bool
 	// ExpireDays 产物有效期天数（仅临时上传使用，0 表示沿用全局默认）
 	ExpireDays int
 }
@@ -216,6 +218,7 @@ func (s *UploadSessionService) CreateSession(req *CreateSessionReq) (*models.Upl
 		ChunkDir:         uploadID,
 		Code:             req.Code,
 		DeleteOnDownload: req.DeleteOnDownload,
+		ExtendOnDownload: req.ExtendOnDownload,
 		ExpireDays:       req.ExpireDays,
 		ExpiredAt:        utils.Now().Add(24 * time.Hour),
 	}

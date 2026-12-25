@@ -374,6 +374,7 @@
       <div class="upload-dialog-footer">
         <div class="upload-footer-left">
           <el-checkbox v-if="isTempUpload" v-model="deleteOnDownloadModel">下载后自动删除</el-checkbox>
+          <el-checkbox v-if="isTempUpload" v-model="extendOnDownloadModel">下载后自动延期</el-checkbox>
           <el-alert v-if="uploadMessage" :type="uploadMessageType" :title="uploadMessage" :closable="false" class="upload-footer-message" />
         </div>
 
@@ -445,6 +446,11 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  // 下载后按最后下载时间顺延有效期（单文件开关，仅临时文件使用）
+  extendOnDownload: {
+    type: Boolean,
+    default: false
+  },
   // 功能开关：页面按业务需要启用/禁用上传框内的附加项
   // notes/notes 备注、deps 依赖、expiry 产物有效期（仅临时文件支持）
   features: {
@@ -461,7 +467,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['upload-success', 'upload-error', 'upload-start', 'upload-change', 'close', 'start-upload', 'update:modelValue', 'update:deleteOnDownload'])
+const emit = defineEmits(['upload-success', 'upload-error', 'upload-start', 'upload-change', 'close', 'start-upload', 'update:modelValue', 'update:deleteOnDownload', 'update:extendOnDownload'])
 const message = ElMessage
 const dialog = {
   warning: (opts) => ElMessageBox.confirm(opts.content, opts.title, {
@@ -528,6 +534,12 @@ watch(urlUploadEnabled, (enabled) => {
 const deleteOnDownloadModel = computed({
   get: () => props.deleteOnDownload,
   set: (val) => emit('update:deleteOnDownload', val)
+})
+
+// "下载后自动延期"勾选（支持父级 v-model:extend-on-download）
+const extendOnDownloadModel = computed({
+  get: () => props.extendOnDownload,
+  set: (val) => emit('update:extendOnDownload', val)
 })
 
 // 弹窗放大/还原（撑满窗口）
