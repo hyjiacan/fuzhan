@@ -201,11 +201,11 @@ func (t *toolset) fileTools() []toolDef {
 		},
 		{
 			def: mcpgo.NewTool("files_batch_move",
-				mcpgo.WithDescription("批量把文件移动到目标目录（保持文件名），单批最多 500 个，逐条独立成败。"+
+				mcpgo.WithDescription("批量把文件或目录移动到目标目录（保持名称，目录会连同其下所有子目录与文件一起移动），单批最多 500 个，逐条独立成败。"+
 					"默认 dry_run=true 只返回执行计划；确认无误后传 dry_run=false 真正执行。可用于按分类整理目录。"),
 				mcpgo.WithDestructiveHintAnnotation(true),
 				mcpgo.WithArray("paths",
-					mcpgo.Description("待移动的文件完整路径列表，形如 /rootName/path/to/file"),
+					mcpgo.Description("待移动的文件/目录完整路径列表，形如 /rootName/path/to/file"),
 					mcpgo.Required(),
 					mcpgo.MinItems(1),
 					mcpgo.MaxItems(500),

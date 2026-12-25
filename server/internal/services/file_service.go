@@ -196,14 +196,15 @@ func (fs *FileService) MoveFile(oldPath, newPath string) error {
 		return fmt.Errorf("无法访问源文件")
 	}
 
-	// 不能是目录
-	if info.IsDir {
-		return fmt.Errorf("不支持移动目录")
-	}
+	isDir := info.IsDir
 
 	// 不能移动到自身（同根且路径相同）
 	if oldRoot == newRoot && oldRel == newRel {
 		return fmt.Errorf("源文件和目标文件相同")
+	}
+	// 目录不能移动到自身的子目录中，否则会形成自包含路径
+	if isDir && oldRoot == newRoot && strings.HasPrefix(newRel, strings.TrimSuffix(oldRel, "/")+"/") {
+		return fmt.Errorf("不能将目录移动到其子目录中")
 	}
 
 	// 创建目标父目录（仅同根时可通过 Rename 语义直接完成；跨根需分别处理，
@@ -213,7 +214,7 @@ func (fs *FileService) MoveFile(oldPath, newPath string) error {
 		parentDir = newRel[:idx]
 	}
 	if parentDir != "" {
-		if dstSt != srcSt {
+		if dstSt != srcSt || isDir {
 			if err := dstSt.MkdirAll(fsStorageContext, parentDir); err != nil {
 				utils.Error("无法创建目标目录", utils.String("path", parentDir), utils.Err(err))
 				return fmt.Errorf("无法创建目标目录")
@@ -221,9 +222,32 @@ func (fs *FileService) MoveFile(oldPath, newPath string) error {
 		}
 	}
 
-	// 检查目标文件是否已存在（目标目录开启 allow_overwrite 时允许覆盖）
-	if _, err := dstSt.Stat(fsStorageContext, newRel); err == nil && !appconfig.PublicDirOverwriteAllowed(newRoot) {
-		return fmt.Errorf("目标文件已存在")
+	// 检查目标是否已存在（目标目录开启 allow_overwrite 时文件允许覆盖；目录一律不允许覆盖）
+	if _, err := dstSt.Stat(fsStorageContext, newRel); err == nil {
+		if isDir {
+			return fmt.Errorf("目标目录已存在")
+		}
+		if !appconfig.PublicDirOverwriteAllowed(newRoot) {
+			return fmt.Errorf("目标文件已存在")
+		}
+	}
+
+	// 目录移动：本地后端 rename 为原子操作；其他后端（对象存储）不支持按前缀重命名，
+	// 走递归复制后删除源目录
+	if isDir {
+		if oldRoot == newRoot && srcSt.Kind() == "local" {
+			if err := dstSt.Rename(fsStorageContext, oldRel, newRel); err != nil {
+				utils.Error("移动目录失败", utils.String("old", oldPath), utils.String("new", newPath), utils.Err(err))
+				return fmt.Errorf("移动目录失败")
+			}
+		} else if err := fs.moveDirRecursive(srcSt, dstSt, oldRel, newRel); err != nil {
+			// 复制中断时清理残留，避免目标目录出现半成品
+			_ = dstSt.RemoveAll(fsStorageContext, newRel)
+			utils.Error("移动目录失败", utils.String("old", oldPath), utils.String("new", newPath), utils.Err(err))
+			return fmt.Errorf("移动目录失败")
+		}
+		utils.Info("目录移动成功", utils.String("old", oldPath), utils.String("new", newPath))
+		return nil
 	}
 
 	// 同根：直接重命名/移动；跨根：复制到目标后端后再删除源
@@ -267,6 +291,31 @@ func (fs *FileService) copyCrossRoot(srcSt, dstSt storage.Storage, srcRel, dstRe
 		return err
 	}
 	return dst.Close()
+}
+
+// moveDirRecursive 递归复制目录树并在完成后删除源目录（用于对象存储等不支持目录重命名的后端）。
+func (fs *FileService) moveDirRecursive(srcSt, dstSt storage.Storage, srcRel, dstRel string) error {
+	if err := dstSt.MkdirAll(fsStorageContext, dstRel); err != nil {
+		return err
+	}
+	res, err := srcSt.List(fsStorageContext, srcRel)
+	if err != nil {
+		return err
+	}
+	for _, obj := range res.Objects {
+		srcChild := srcRel + "/" + obj.Name
+		dstChild := dstRel + "/" + obj.Name
+		if obj.IsDir {
+			if err := fs.moveDirRecursive(srcSt, dstSt, srcChild, dstChild); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := fs.copyCrossRoot(srcSt, dstSt, srcChild, dstChild); err != nil {
+			return err
+		}
+	}
+	return srcSt.RemoveAll(fsStorageContext, srcRel)
 }
 
 // CreateDirectory 递归创建公开目录（支持任意层级），返回是否为本次新建。

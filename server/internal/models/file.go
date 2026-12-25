@@ -31,3 +31,8 @@ type CreateDirectoriesRequest struct {
 type CheckDirectoriesRequest struct {
 	Paths []string `json:"paths" binding:"required,min=1,max=100"`
 }
+
+// DirStatsRequest 批量统计目录子树内容请求参数（用于移动目录前提示影响范围）
+type DirStatsRequest struct {
+	Paths []string `json:"paths" binding:"required,min=1,max=500"`
+}

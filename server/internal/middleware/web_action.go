@@ -216,6 +216,7 @@ var webRouteActions = map[string]string{
 	"POST /api/v1/web/admin/files/move":            "移动文件",
 	"POST /api/v1/web/admin/files/mkdir":           "创建目录",
 	"POST /api/v1/web/admin/files/check-dirs":      "检查目录",
+	"POST /api/v1/web/admin/files/dir-stats":       "统计目录内容",
 	"GET /api/v1/web/admin/files/download-records": "查看下载记录",
 	"DELETE /api/v1/web/admin/files":               "删除文件",
 

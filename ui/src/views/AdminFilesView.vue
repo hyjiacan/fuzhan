@@ -98,19 +98,18 @@
       </template>
     </el-dialog>
 
-    <!-- 批量移动对话框：将选中的文件移动到同一子目录 -->
-    <el-dialog v-model="batchMoveModalVisible" title="批量移动文件" :width="moveDialogWidth">
+    <!-- 批量移动对话框：将选中的文件/目录移动到同一子目录 -->
+    <el-dialog v-model="batchMoveModalVisible" title="批量移动" :width="moveDialogWidth">
       <el-form label-width="100px">
-        <el-form-item label="已选文件">
+        <el-form-item label="已选条目">
           <span>
-            共 {{ checkedRowKeys.length }} 项，可移动文件 {{ selectedFileCount }} 个
-            <template v-if="selectedDirCount > 0">（{{ selectedDirCount }} 个目录不支持移动，将被忽略）</template>
+            共 {{ checkedRowKeys.length }} 项，可移动文件 {{ selectedFileCount }} 个、目录 {{ selectedDirCount }} 个
           </span>
         </el-form-item>
         <el-form-item label="目标目录">
-          <el-input v-model="batchMoveSubPath" :maxlength="1024" placeholder="输入目标子目录（相对各文件所属根目录），留空表示根目录" />
+          <el-input v-model="batchMoveSubPath" :maxlength="1024" placeholder="输入目标子目录（相对各条目所属根目录），留空表示根目录" />
           <div class="help-text">
-            <p>文件保持所属根目录与文件名不变，如 <code>subdir</code> 或 <code>a/b</code>；目标目录已存在同名文件时将移动失败。</p>
+            <p>文件与目录保持所属根目录与名称不变，如 <code>subdir</code> 或 <code>a/b</code>；目标目录已存在同名条目时将移动失败。</p>
           </div>
         </el-form-item>
       </el-form>

@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { AdminApi, IndexApi } from '@/api'
-import { PathUtils } from '@/utils'
+import { PathUtils, NumberUtils } from '@/utils'
 import { downloadWithTicket } from '@/utils/download'
 import { formatErrorMessage } from '@/utils/error'
 import { isDir } from './fileTableColumns'
@@ -87,6 +87,41 @@ export const useFileActions = ({
     moveModalVisible.value = true
   }
 
+  // 目录移动会递归影响其下所有子目录与文件，执行前用二次确认提示影响范围
+  const confirmDirMove = async (message) => {
+    try {
+      await ElMessageBox.confirm(message, '确认移动目录', {
+        type: 'warning',
+        confirmButtonText: '继续移动',
+        cancelButtonText: '取消'
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // 统计若干目录的影响范围；统计失败返回 null（仅降级提示文案，不阻断操作）
+  const loadDirMoveStats = async (paths) => {
+    try {
+      const res = await AdminApi.getDirStats(paths)
+      if (res.success && res.data) {
+        return {
+          dirCount: Number(res.data.dir_count) || 0,
+          fileCount: Number(res.data.file_count) || 0,
+          totalSize: Number(res.data.total_size) || 0
+        }
+      }
+    } catch {
+      // 统计失败按无数据处理
+    }
+    return null
+  }
+
+  const dirImpactText = (stats) => stats
+    ? `其下还有 ${stats.dirCount} 个文件夹、${stats.fileCount} 个文件（共 ${NumberUtils.formatFileSize(stats.totalSize)}），将一并移动。`
+    : '其下所有子目录与文件将一并移动。'
+
   const handleMove = async () => {
     if (!targetSubPath.value || !targetSubPath.value.trim()) {
       ElMessage.warning('请输入目标路径（子目录或新文件名）')
@@ -104,6 +139,13 @@ export const useFileActions = ({
     const target = targetRootName.value + '/' + subPath
     // 源路径 = 根目录名 + 原相对路径
     const oldFullPath = currentFile.value.path
+
+    // 目录移动会递归影响整棵子树，执行前提示影响范围
+    if (isDir(currentFile.value)) {
+      const stats = await loadDirMoveStats([oldFullPath])
+      const name = currentFile.value.name || ''
+      if (!(await confirmDirMove(`目录 "${name}" ${dirImpactText(stats)}是否继续？`))) return
+    }
 
     moving.value = true
     try {
@@ -135,10 +177,10 @@ export const useFileActions = ({
   const batchMoveSubPath = ref('')
   const batchMoving = ref(false)
 
-  // 打开批量移动：仅文件可移动（后端 MoveFile 不支持目录）
+  // 打开批量移动：文件与目录都可移动（后端 MoveFile 已支持目录）
   const openBatchMoveModal = () => {
-    if (selectedFileCount.value === 0) {
-      ElMessage.warning('请选择要移动的文件（目录暂不支持移动）')
+    if (selectedRows.value.length === 0) {
+      ElMessage.warning('请选择要移动的条目')
       return
     }
     // 预填当前目录相对根目录的子路径（currentPath 形如 rootName/sub/dir）
@@ -148,12 +190,20 @@ export const useFileActions = ({
   }
 
   const handleBatchMove = async () => {
-    const files = selectedRows.value.filter(f => !isDir(f))
-    if (files.length === 0) return
+    const items = selectedRows.value
+    if (items.length === 0) return
     const sub = batchMoveSubPath.value.trim().replace(/^\/+/, '').replace(/\/+$/, '')
     if (sub.includes('..')) {
       ElMessage.error('目标路径无效，不能包含 ..')
       return
+    }
+
+    // 选中项包含目录时，提示整棵子树的影响范围
+    const dirs = items.filter(f => isDir(f))
+    if (dirs.length > 0) {
+      const stats = await loadDirMoveStats(dirs.map(f => f.path))
+      const msg = `已选 ${items.length} 项（其中目录 ${dirs.length} 个），${dirImpactText(stats)}是否继续？`
+      if (!(await confirmDirMove(msg))) return
     }
 
     batchMoving.value = true
@@ -161,15 +211,15 @@ export const useFileActions = ({
     let skippedCount = 0
     const failures = []
     try {
-      for (const file of files) {
+      for (const file of items) {
         const rootName = file.root_name || (file.path || '').split('/').filter(Boolean)[0] || ''
         if (!rootName) {
           failures.push(`${file.name}: 无法确定根目录`)
           continue
         }
         const target = [rootName, sub, file.name].filter(Boolean).join('/')
-        // 已在目标目录，无需移动
-        if (target === file.path) {
+        // 已在目标目录，无需移动（path 带前导 /，比较前统一去除）
+        if (target === (file.path || '').replace(/^\/+/, '')) {
           skippedCount++
           continue
         }
@@ -187,9 +237,9 @@ export const useFileActions = ({
 
       if (failures.length === 0) {
         const skippedText = skippedCount > 0 ? `，${skippedCount} 个已在目标目录` : ''
-        ElMessage.success(`已移动 ${successCount} 个文件${skippedText}`)
+        ElMessage.success(`已移动 ${successCount} 项${skippedText}`)
       } else {
-        ElMessage.error(`${failures.length} 个文件移动失败：${failures.join('；')}`)
+        ElMessage.error(`${failures.length} 个条目移动失败：${failures.join('；')}`)
       }
       batchMoveModalVisible.value = false
       checkedRowKeys.value = []

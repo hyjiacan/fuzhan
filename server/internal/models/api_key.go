@@ -73,7 +73,7 @@ func OpenAPIScopeCatalog() []ScopeCatalogItem {
 		{ScopeFilesOverwrite, "覆盖已有文件", "文件操作"},
 		{ScopeFilesDelete, "删除文件", "文件操作"},
 		{ScopeFilesDeleteDir, "删除目录（递归删除目录及其内容）", "文件操作"},
-		{ScopeFilesRename, "重命名/移动文件（含批量移动）", "文件操作"},
+		{ScopeFilesRename, "重命名/移动文件与目录（含批量移动）", "文件操作"},
 		{ScopeFilesNotes, "写入文件备注（含批量备注）", "文件操作"},
 	}
 }

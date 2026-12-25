@@ -685,6 +685,11 @@ export const AdminApi = {
     return request.post('/admin/files/check-dirs', { paths }, { skipSuccessToast: true })
   },
 
+  // 统计若干目录下的子目录/文件数量与总大小（移动目录前提示影响范围）
+  getDirStats(paths) {
+    return request.post('/admin/files/dir-stats', { paths }, { skipSuccessToast: true })
+  },
+
   move(oldPath, newPath) {
     return request.post('/admin/files/move', { path: oldPath, target_path: newPath }, { skipSuccessToast: true })
   },

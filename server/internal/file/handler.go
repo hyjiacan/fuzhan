@@ -308,6 +308,57 @@ func (fh *FileHandlers) CheckDirectoriesHandler(c *gin.Context) {
 	utils.HandleSuccess(c, http.StatusOK, "", gin.H{"missing": missing})
 }
 
+// DirStatsHandler 统计若干目录下的子目录与文件数量、总大小。
+// 移动目录会递归影响其下所有条目，前端据此在移动前提示用户影响范围。
+// POST /api/v1/web/admin/files/dir-stats
+func (fh *FileHandlers) DirStatsHandler(c *gin.Context) {
+	var req models.DirStatsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.HandleBadRequest(c, "请求参数格式错误: 需要提供 paths 数组（1-500 个）", nil)
+		return
+	}
+
+	var dirCount, fileCount, totalSize int64
+	for _, raw := range req.Paths {
+		p, ok := normalizeAdminDirPath(raw)
+		if !ok {
+			utils.HandleBadRequest(c, "目录路径非法: "+raw, nil)
+			return
+		}
+		rootName, relPath := splitPath("/" + p)
+		if rootName == "" || strings.Trim(relPath, "/") == "" {
+			utils.HandleBadRequest(c, "目录路径非法: "+raw, nil)
+			return
+		}
+		// 只统计目录内部条目，目录自身不计入
+		prefix := "/" + strings.Trim(relPath, "/") + "/"
+		var stat struct {
+			DirCount  int64
+			FileCount int64
+			TotalSize int64
+		}
+		err := fh.DB.Model(&models.FileRecordPublic{}).
+			Select("COALESCE(SUM(CASE WHEN is_dir THEN 1 ELSE 0 END), 0) AS dir_count, " +
+				"COALESCE(SUM(CASE WHEN is_dir THEN 0 ELSE 1 END), 0) AS file_count, " +
+				"COALESCE(SUM(CASE WHEN is_dir THEN 0 ELSE file_size END), 0) AS total_size").
+			Where("root_name = ? AND status = ? AND file_path LIKE ?", rootName, models.FileStatusActive, prefix+"%").
+			Scan(&stat).Error
+		if err != nil {
+			utils.HandleInternalServerError(c, "统计目录内容失败")
+			return
+		}
+		dirCount += stat.DirCount
+		fileCount += stat.FileCount
+		totalSize += stat.TotalSize
+	}
+
+	utils.HandleSuccess(c, http.StatusOK, "", gin.H{
+		"dir_count":  dirCount,
+		"file_count": fileCount,
+		"total_size": totalSize,
+	})
+}
+
 // directoryExistsOnDisk 检查目录在存储上是否存在（带路径越界防护）
 func (fh *FileHandlers) directoryExistsOnDisk(rootName, prefix string) bool {
 	st, ok := fh.BaseHandler.storageFor(rootName)
@@ -645,8 +696,23 @@ func (fh *FileHandlers) MoveFileHandler(c *gin.Context) {
 		return
 	}
 
+	// 判断源路径是否为目录：目录移动会改变整棵子树路径，仅管理员可执行；
+	// 目录也没有扩展名，不适用文件类型白名单
+	isDir := false
+	if srcRoot, srcRel := splitPath(req.Path); srcRoot != "" {
+		if st, ok := fh.BaseHandler.storageFor(srcRoot); ok {
+			if info, err := st.Stat(c.Request.Context(), strings.TrimPrefix(srcRel, "/")); err == nil {
+				isDir = info.IsDir
+			}
+		}
+	}
+	if isDir && !fh.requesterIsAdmin(c) {
+		utils.HandleErrorCompat(c, http.StatusForbidden, "无权操作（目录移动仅管理员可执行）", nil)
+		return
+	}
+
 	// 同上：非管理员可通过"移动到新文件名"绕过扩展名白名单
-	if !fh.requesterIsAdmin(c) && !strings.HasSuffix(req.TargetPath, "/") &&
+	if !isDir && !fh.requesterIsAdmin(c) && !strings.HasSuffix(req.TargetPath, "/") &&
 		!filedir.IsFileAllowed(path.Base(req.TargetPath)) {
 		utils.HandleBadRequest(c, "该文件类型不被允许", nil)
 		return

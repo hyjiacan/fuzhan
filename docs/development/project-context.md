@@ -423,7 +423,7 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 - `POST /files/dependencies`、`DELETE /files/dependencies/:id`
 - `GET /files/record/*path`、`GET /files/scan/status`
 - 公开文件自助管理（`AuthOptional`，权限由 handler 内 `canManagePublic` 判定：管理员 / 上传者 IP 一致 / 目录配置了 `allow_rename|allow_move|allow_delete`）：
-  - `POST /files/rename`、`POST /files/move`、`DELETE /files`（**目录删除仅管理员**）
+  - `POST /files/rename`、`POST /files/move`、`DELETE /files`（**目录删除与目录移动仅管理员**）
   - 列表接口按条目返回 `can_rename` / `can_move` / `can_delete`（`can_manage` 为三者任一），前端据此显示操作入口
 
 搜索
@@ -472,6 +472,8 @@ WebDAV / CLI
 
 - `POST /admin/tls/certificate`、`POST /admin/tls/private-key`、`GET /admin/network-interfaces`
 - `GET /admin/files/list/*path`、`GET /admin/files/download-records`、`POST /admin/files/move`、`DELETE /admin/files`
+- `POST /admin/files/move`：移动/重命名，支持文件与目录（目录同根走 rename，跨根或对象存储走递归复制后删除；目标已存在则失败）
+- `POST /admin/files/dir-stats`：统计若干目录下的子目录数/文件数/总大小（`{"paths":[...]}`），供移动目录前提示影响范围
 - `POST /admin/files/mkdir`：批量创建公开目录（支持任意层级，`{"paths":[...]}`，返回 `created`/`existed`/`failed`），供目录选择弹框新建空目录与保存前自动补建；创建后同步各级目录索引记录
 - `POST /admin/files/check-dirs`：批量检查公开目录是否存在（`{"paths":[...]}`，返回 `missing`），供保存允许路径前提示自动创建
 
@@ -502,10 +504,10 @@ API Key / 索引记录 / Open API / 日志 / 资源
 - `/api/v1/open`（scope 校验）：
   - `GET /files/list/*path`、`GET /files/search`、`GET /files/download/*path`（Reader scope）
   - `GET /files/info/*path`、`POST /files/exists`、`POST /files/upload`、`POST /files/upload/init|chunk|finalize`、`GET /files/upload/:id`
-  - `GET /files/duplicates`、`POST /files/rename`、`DELETE /files`（任意 delete scope）
+  - `GET /files/duplicates`、`POST /files/rename`（`new_path` 支持目录整棵子树移动）、`DELETE /files`（任意 delete scope）
   - 批量能力（`server/internal/openapi/batch.go`）：
     - `GET /files/export`（全量元数据导出，默认 5000 / 最多 50000 条）、`GET /files/stats`（规模 + 扩展名分布 + Top-N）：`RequireReaderScope`
-    - `POST /files/batch/move`（`open_api:files:rename`）、`POST /files/batch/delete`（`delete` / `delete_dir` 任一，handler 按目标类型精确校验）、`POST /files/batch/notes`（`open_api:files:notes`）
+    - `POST /files/batch/move`（`open_api:files:rename`，支持文件与目录，目录按整棵子树移动）、`POST /files/batch/delete`（`delete` / `delete_dir` 任一，handler 按目标类型精确校验）、`POST /files/batch/notes`（`open_api:files:notes`）
     - 三个写批量接口均支持 `dry_run`（move/delete 默认 `true`，notes 默认 `false`），单批 ≤500 条，逐条独立成败、不回滚；路径全部受 `allowed_paths` 约束
   - `GET /docs`（301 → `/scalar.html`）、`GET /openapi.json`：独立分组，走 `LoginRequiredWhenForced`，未开启强制登录时匿名可读，开启后需凭证，不做 scope 校验
   - 中间件链：功能开关 → IP 白名单 → 频率限制 → `ApiKeyAuditMiddleware`（API Key 调用审计，位于鉴权之前以覆盖 401/403）→ `AuthGateMiddleware` → `CallStatMiddleware` → `ResponseWrapperMiddleware`
