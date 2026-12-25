@@ -143,6 +143,7 @@ func TestMainRouteTreeNoConflict(t *testing.T) {
 	temp.GET("/:code/download", dummy)
 	temp.HEAD("/:code/download", dummy)
 	temp.DELETE("/:code", dummy)
+	temp.PUT("/:code/notes", dummy)
 	tu := web.Group("/temp/uploads")
 	tu.POST("/sessions", dummy)
 	tu.GET("/sessions/:id", dummy)

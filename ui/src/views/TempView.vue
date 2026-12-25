@@ -1,5 +1,6 @@
 <template>
-  <div class="temp-files page-container page-container--gap" @dragover.prevent @drop.prevent="handleGlobalDrop">
+  <div class="temp-files page-container page-container--gap" @dragenter.prevent="handlePageDragEnter"
+    @dragover.prevent="handlePageDragOver" @dragleave.prevent="handlePageDragLeave" @drop.prevent="handlePageDrop">
     <div class="header-section">
       <div class="header-left">
         <h2>临时文件</h2>
@@ -46,7 +47,7 @@
             <el-icon><RefreshIcon /></el-icon>
             刷新
           </el-button>
-          <el-button type="primary" @click="showUploadDialog = true">
+          <el-button type="primary" @click="showUploadDialog">
             <el-icon><UploadIcon /></el-icon>
             上传文件
           </el-button>
@@ -77,7 +78,7 @@
             <div class="empty-state">
               <el-empty description="暂无临时文件" :image-size="72">
                 <template #default>
-                  <el-button type="primary" @click="showUploadDialog = true">
+                  <el-button type="primary" @click="showUploadDialog">
                     <el-icon><component :is="UploadIcon" /></el-icon>
                     上传临时文件
                   </el-button>
@@ -101,8 +102,8 @@
     </div>
 
     <!-- 上传弹窗（dialog 集成在 UploadManager 组件内） -->
-    <upload-manager v-model="showUploadDialog" title="上传临时文件" :upload-api="tempUploadApi" :default-dir="currentDir"
-      @upload-success="onUploadSuccess" ref="uploadManagerRef"
+    <upload-manager v-model="uploadDialogVisible" title="上传临时文件" :upload-api="tempUploadApi" :default-dir="currentDir"
+      :features="tempUploadFeatures" @upload-success="onUploadSuccess" ref="uploadManagerRef"
       :delete-on-download="deleteOnDownload" @update:delete-on-download="deleteOnDownload = $event" />
 
     <!-- 预览弹窗（dialog 集成在 FilePreview 组件内） -->
@@ -145,11 +146,22 @@
           </div>
         </template>
       </el-dialog>
+
+    <!-- 页面级拖放上传提醒（与公共文件页一致） -->
+    <transition name="drop-overlay-fade">
+      <div v-if="isPageDragging" class="global-drop-overlay">
+        <div class="global-drop-overlay-content">
+          <el-icon :size="64" color="#fff"><component :is="UploadIcon" /></el-icon>
+          <div class="overlay-title">松开以上传文件</div>
+          <div class="overlay-sub">{{ dragFileCount }} 个文件即将上传</div>
+        </div>
+      </div>
+    </transition>
     </div>
   </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick, h, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, h, watch } from 'vue'
 import { useTableSize } from '@/composables/useTableSize'
 import { ElMessage, ElButton, ElTag, ElIcon } from 'element-plus'
 import { TempApi } from '@/api'
@@ -159,6 +171,7 @@ import { isPreviewable } from '@/config/preview'
 import { copyToClipboard } from '@/utils/clipboard'
 import UploadManager from '@/components/upload/UploadManager.vue'
 import FilePreview from '@/components/file/FilePreview.vue'
+import { useHomeDragDrop } from './home/useHomeDragDrop'
 
 // Icons
 const UploadIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '0 0 24 24', fill: 'currentColor' }, [
@@ -172,12 +185,22 @@ const FolderIcon = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox
 ])
 
 // 上传相关
-const showUploadDialog = ref(false)
 const deleteOnDownload = ref(false)
 const showAccessCodeDialog = ref(false)
 const previewDialogVisible = ref(false)
 const previewFileData = ref({})
 const uploadManagerRef = ref(null)
+// 页面级拖放上传：拖文件到页面任意位置即打开上传弹框并注入队列（与公共文件页共用同一套逻辑）
+const {
+  uploadDialogVisible,
+  isPageDragging,
+  dragFileCount,
+  handlePageDragEnter,
+  handlePageDragOver,
+  handlePageDragLeave,
+  handlePageDrop,
+  showUploadDialog
+} = useHomeDragDrop(uploadManagerRef)
 const searchQuery = ref('')
 // 防抖后的搜索词：输入停顿 200ms 才参与过滤，避免每次击键遍历全量目录+文件
 const debouncedQuery = ref('')
@@ -314,25 +337,17 @@ const tempUploadApi = {
   getSession: (uploadId) => `/api/v1/web/temp/uploads/sessions/${uploadId}`,
   cancel: (uploadId) => `/api/v1/web/temp/uploads/sessions/${uploadId}`,
   uploadChunk: () => '/api/v1/web/temp/uploads/chunks',
-  finalize: () => '/api/v1/web/temp/uploads/finalize'
+  finalize: () => '/api/v1/web/temp/uploads/finalize',
+  // 临时文件上传完成后按访问码写备注（临时文件没有依赖概念）
+  updateNotes: (code, notes) => TempApi.updateNotes(code, notes)
 }
+
+// 临时上传框能力：备注可用、依赖不可用、支持按文件设置有效期
+const tempUploadFeatures = { notes: true, deps: false, expiry: true }
 
 const onUploadSuccess = () => {
   // 上传成功后不关闭弹框，保持打开以便继续上传
   loadFiles(currentDir.value)
-}
-
-const handleGlobalDrop = async (e) => {
-  const dropFiles = e.dataTransfer?.files
-  if (dropFiles && dropFiles.length > 0) {
-    showUploadDialog.value = true
-    await nextTick()
-    if (uploadManagerRef.value) {
-      Array.from(dropFiles).forEach(file => {
-        uploadManagerRef.value.addFile(file)
-      })
-    }
-  }
 }
 
 // 预览文件
@@ -373,19 +388,23 @@ const columns = computed(() => [
           h('span', { class: iconClass }),
           isPreview ? h('span', { class: 'preview-icon' }) : null
         ]),
-        isExpired
-          ? h('span', { class: 'file-link expired' }, row.filename)
-          : h('a', {
-              href: fileHref,
-              class: 'file-link',
-              target: '_blank',
-              onClick: (e) => {
-                if (isPreview) {
-                  e.preventDefault()
-                  previewFile(row)
+        h('div', { class: 'file-name-text' }, [
+          isExpired
+            ? h('span', { class: 'file-link expired' }, row.filename)
+            : h('a', {
+                href: fileHref,
+                class: 'file-link',
+                target: '_blank',
+                onClick: (e) => {
+                  if (isPreview) {
+                    e.preventDefault()
+                    previewFile(row)
+                  }
                 }
-              }
-            }, row.filename)
+              }, row.filename),
+          // 备注由上传时的填写内容带出，单行省略展示，完整内容见 title
+          row.notes ? h('div', { class: 'file-notes', title: row.notes }, row.notes) : null
+        ])
       ])
     }
   },
@@ -659,6 +678,78 @@ onUnmounted(() => {
         display: none;
       }
     }
+  }
+}
+
+// 页面级拖放上传遮罩（与公共文件页保持一致）
+.global-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(33, 33, 33, 0.72);
+  animation: dropOverlayIn 0.18s ease-out;
+
+  .global-drop-overlay-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 40px 56px;
+    background: rgba(0, 0, 0, 0.55);
+    border: 2px dashed rgba(255, 255, 255, 0.6);
+    border-radius: 12px;
+    color: #fff;
+
+    .overlay-title {
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .overlay-sub {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.75);
+    }
+  }
+}
+
+.drop-overlay-fade-enter-active,
+.drop-overlay-fade-leave-active {
+  transition: opacity 0.15s ease;
+}
+
+.drop-overlay-fade-enter-from,
+.drop-overlay-fade-leave-to {
+  opacity: 0;
+}
+
+@keyframes dropOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+</style>
+
+<style lang="less">
+@import '@/styles/variables.less';
+// el-table-v2 的单元格由 h() 动态渲染，不携带 scoped 的 data-v 属性，
+// 备注文本样式必须放在非 scoped 区块才能命中。
+.temp-files .file-name-cell .file-name-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+
+  .file-notes {
+    font-size: @font-size-sm;
+    color: var(--el-text-color-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 </style>

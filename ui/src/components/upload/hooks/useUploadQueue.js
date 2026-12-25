@@ -479,6 +479,9 @@ export function useUploadQueue({
       }
       nextItem.status = 'failed'
       nextItem.error = formatErrorMessage(e, '上传失败')
+      // 保留原始异常到控制台：formatErrorMessage 会把英文技术异常收敛成泛化文案，
+      // 无控制台输出时无法判断真实失败原因（后端此时通常收不到任何请求）
+      console.error('上传失败:', { name: nextItem.name, uploadId: nextItem.uploadId, error: e })
       emit('upload-error', e)
       saveUploadSessions()
     }
@@ -502,6 +505,11 @@ export function useUploadQueue({
 
   const uploadSingleFile = async (queueItem, runAbortController = queueItem.abortController) => {
     const { file, name, size, uploadId: savedUploadId } = queueItem
+    // 本地文件引用丢失（如恢复会话后未重新选择文件）时提前报错，
+    // 避免后续 file.slice 抛英文 TypeError 被格式化成泛化的「上传失败」
+    if (!file) {
+      throw new Error('本地文件已不可用，请重新选择文件后再上传')
+    }
     // 未创建会话的条目使用当前表单中的上传目录（用户可能在入队后修改了路径框）；
     // 已创建会话的条目沿用创建会话时的路径，避免续传落到其它目录
     const itemRootName = savedUploadId ? queueItem.rootName : form.rootName
@@ -524,7 +532,7 @@ export function useUploadQueue({
         ? { filename: name, file_size: size, path: itemUploadDir || '' }
         : needsRootSelection.value
           ? { filename: name, file_size: size, path: `/${itemRootName || '_apps'}${itemUploadDir && itemUploadDir !== '/' ? '/' + itemUploadDir.replace(/^\/+/, '') : ''}`, target_type: 'local' }
-          : { filename: name, file_size: size, path: itemUploadDir || '', delete_on_download: props.deleteOnDownload }
+          : { filename: name, file_size: size, path: itemUploadDir || '', delete_on_download: props.deleteOnDownload, ...(Number(form.expireDays) > 0 ? { expire_days: Number(form.expireDays) } : {}) }
 
       const response = await request.post(createSessionUrl, createSessionBody, {
         baseURL: '',
@@ -713,8 +721,22 @@ export function useUploadQueue({
       const chunk = file.slice(start, end)
 
       // 读盘 + 哈希与网络上传由并发池自然重叠：多个 runner 同时处于不同阶段
-      const chunkBuffer = await chunk.arrayBuffer()
-      const checksum = await calculateXXH3(chunkBuffer)
+      let chunkBuffer
+      try {
+        chunkBuffer = await chunk.arrayBuffer()
+      } catch (readError) {
+        // 文件被移动/删除、来源为网络盘或移动介质时，浏览器只抛英文异常，
+        // 这里转成可操作提示并保留原始错误，避免只显示泛化的「上传失败」
+        console.error('读取本地文件分片失败:', { index, name: queueItem.name, error: readError })
+        throw new Error('读取本地文件失败：文件可能已被移动或删除，请重新选择文件')
+      }
+      let checksum
+      try {
+        checksum = await calculateXXH3(chunkBuffer)
+      } catch (hashError) {
+        console.error('计算分片校验值失败:', { index, name: queueItem.name, error: hashError })
+        throw new Error('计算文件校验值失败，请刷新页面后重试')
+      }
 
       // 哈希期间可能已被取消/暂停/接管，发请求前再确认一次状态
       if (queueItem.status === 'cancelled') return 'cancelled'
@@ -828,17 +850,27 @@ export function useUploadQueue({
     }
 
     // 上传成功后提交备注和依赖
-    await submitNotesAndDeps(queueItem, name, itemRootName, itemUploadDir)
+    await submitNotesAndDeps(queueItem, name, itemRootName, itemUploadDir, finalizeData.data)
 
     return finalizeData.data
   }
 
   // 上传成功后提交备注和依赖
-  const submitNotesAndDeps = async (queueItem, fileName, rootName, uploadDir) => {
+  const submitNotesAndDeps = async (queueItem, fileName, rootName, uploadDir, finalizeResult) => {
     if (!queueItem.notes && !queueItem.depFileRecordId) return
 
     try {
       await new Promise(r => setTimeout(r, 2000))
+
+      // 临时文件：上传结果里直接带访问码，备注按访问码写入（临时文件不支持依赖）
+      const updateNotes = props.uploadApi?.updateNotes
+      if (typeof updateNotes === 'function') {
+        if (queueItem.notes && finalizeResult?.code) {
+          await updateNotes(finalizeResult.code, queueItem.notes)
+        }
+        return
+      }
+
       const dir = uploadDir && uploadDir !== '/' ? uploadDir.replace(/^\/+/, '') : ''
       const filePath = dir ? '/' + dir + '/' + fileName : '/' + fileName
 

@@ -70,6 +70,23 @@ func (h *PrivateUploadHandler) getSessionRepo() *repositories.SessionRepository 
 	return repositories.NewSessionRepository(h.db)
 }
 
+// 私有上传会话校验的错误分类：
+// 参数问题（缺少/非法 upload_id）返回 400，会话不存在或不属于当前用户统一 404，
+// 避免把「参数错了」误报成「会话不存在」而掩盖前端传参问题。
+var (
+	errInvalidSessionID = errors.New("无效的会话ID")
+	errSessionNotFound  = errors.New("会话不存在")
+)
+
+// handleSessionErr 按错误分类映射会话校验失败：参数错误 400，其余 404
+func handleSessionErr(c *gin.Context, err error) {
+	if errors.Is(err, errInvalidSessionID) {
+		utils.HandleBadRequest(c, err.Error(), nil)
+		return
+	}
+	utils.HandleNotFound(c, err.Error())
+}
+
 // getAndVerifySession 解析会话ID并校验归属（只能操作本人会话）
 func (h *PrivateUploadHandler) getAndVerifySession(c *gin.Context, userID string) (*models.UploadSession, error) {
 	var uploadIDStr string
@@ -79,28 +96,29 @@ func (h *PrivateUploadHandler) getAndVerifySession(c *gin.Context, userID string
 	case c.PostForm("upload_id") != "":
 		uploadIDStr = c.PostForm("upload_id")
 	default:
+		// JSON body 中的 upload_id 与公共上传一致，约定为数字
 		var body struct {
-			UploadID string `json:"upload_id"`
+			UploadID uint64 `json:"upload_id"`
 		}
-		if err := c.ShouldBindJSON(&body); err == nil && body.UploadID != "" {
-			uploadIDStr = body.UploadID
+		if err := c.ShouldBindJSON(&body); err == nil && body.UploadID > 0 {
+			uploadIDStr = strconv.FormatUint(body.UploadID, 10)
 		}
 	}
 	if uploadIDStr == "" {
-		return nil, fmt.Errorf("缺少会话ID")
+		return nil, errInvalidSessionID
 	}
 
 	uploadID, err := strconv.ParseUint(uploadIDStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("无效的会话ID")
+		return nil, errInvalidSessionID
 	}
 
 	session, err := h.getSessionRepo().GetByID(uint(uploadID))
 	if err != nil {
-		return nil, fmt.Errorf("会话不存在: %w", err)
+		return nil, errSessionNotFound
 	}
 	if session.UserID != userID {
-		return nil, fmt.Errorf("会话不存在: 用户不匹配")
+		return nil, errSessionNotFound
 	}
 	return session, nil
 }
@@ -181,7 +199,7 @@ func (h *PrivateUploadHandler) GetSession(c *gin.Context) {
 	}
 	session, err := h.getAndVerifySession(c, userID)
 	if err != nil {
-		utils.HandleNotFound(c, err.Error())
+		handleSessionErr(c, err)
 		return
 	}
 
@@ -203,7 +221,7 @@ func (h *PrivateUploadHandler) ResumeSession(c *gin.Context) {
 	}
 	session, err := h.getAndVerifySession(c, userID)
 	if err != nil {
-		utils.HandleNotFound(c, err.Error())
+		handleSessionErr(c, err)
 		return
 	}
 	if session.Status == models.UploadStatusCompleted || session.Status == models.UploadStatusCancelled {
@@ -232,7 +250,7 @@ func (h *PrivateUploadHandler) CancelSession(c *gin.Context) {
 		return
 	}
 	if _, err := h.getAndVerifySession(c, userID); err != nil {
-		utils.HandleNotFound(c, err.Error())
+		handleSessionErr(c, err)
 		return
 	}
 
@@ -263,7 +281,7 @@ func (h *PrivateUploadHandler) UploadChunk(c *gin.Context) {
 	}
 	// 校验会话归属（只能上传本人会话）
 	if _, err := h.getAndVerifySession(c, userID); err != nil {
-		utils.HandleNotFound(c, "会话不存在")
+		handleSessionErr(c, err)
 		return
 	}
 
@@ -301,7 +319,7 @@ func (h *PrivateUploadHandler) FinalizeSession(c *gin.Context) {
 	}
 	session, err := h.getAndVerifySession(c, userID)
 	if err != nil {
-		utils.HandleNotFound(c, err.Error())
+		handleSessionErr(c, err)
 		return
 	}
 	if session.Status == models.UploadStatusCompleted {

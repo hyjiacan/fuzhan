@@ -603,10 +603,10 @@
 
 | 操作 | URL | 说明 |
 |------|-----|------|
-| 创建会话 | `POST /api/v1/web/temp/uploads/sessions` | - |
+| 创建会话 | `POST /api/v1/web/temp/uploads/sessions` | 可选 `path`（子目录）、`delete_on_download`、`expire_days`（1~365，0/缺省沿用 `storage.temp.default_expire_days`） |
 | 获取状态 | `GET /api/v1/web/temp/uploads/sessions/:id` | - |
 | 上传分片 | `POST /api/v1/web/temp/uploads/chunks` | - |
-| 完成上传 | `POST /api/v1/web/temp/uploads/finalize` | - |
+| 完成上传 | `POST /api/v1/web/temp/uploads/finalize` | 请求体 `{"upload_id": <数字>}`；响应回带 `code` 与按有效期计算的 `expired_at` |
 
 ### 3. 下载临时文件
 
@@ -634,6 +634,13 @@
 
 - **URL**：`DELETE /api/v1/web/temp/:code`
 - **认证**：基于IP
+
+### 5.1 更新临时文件备注
+
+- **URL**：`PUT /api/v1/web/temp/:code/notes`
+- **认证**：基于IP（仅上传者本人 IP 可改，其它 IP 返回 404）
+- **请求体**：`{ "notes": "备注内容" }`（最长 4096 字符）
+- **说明**：同步写入 `temp_files.notes` 与 `file_records_temp.notes`
 
 ### 6. 获取临时文件配额
 

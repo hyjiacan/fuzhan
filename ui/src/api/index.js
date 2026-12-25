@@ -840,6 +840,11 @@ export const TempApi = {
     return request.delete(`/temp/${code}`, { skipSuccessToast: true })
   },
 
+  // 更新备注（仅上传者本人 IP 可改）
+  updateNotes(code, notes) {
+    return request.put(`/temp/${code}/notes`, { notes }, { skipSuccessToast: true })
+  },
+
   // 分片上传
   session: {
     create(data) {
