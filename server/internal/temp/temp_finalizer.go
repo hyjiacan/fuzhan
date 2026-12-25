@@ -40,6 +40,24 @@ func NewFinalizer(db *gorm.DB, indexSvc *index.Service, basePath string, default
 	}
 }
 
+// maxTempExpireDays 临时候选有效期上限（天），与前端输入约束保持一致
+const maxTempExpireDays = 365
+
+// resolveTempExpireDays 计算临时文件产物有效期天数：
+// 优先使用上传时指定的天数，其次全局默认，最后兜底 7 天。
+func resolveTempExpireDays(sessionExpireDays, defaultDays int) int {
+	if sessionExpireDays > 0 {
+		if sessionExpireDays > maxTempExpireDays {
+			return maxTempExpireDays
+		}
+		return sessionExpireDays
+	}
+	if defaultDays > 0 {
+		return defaultDays
+	}
+	return 7
+}
+
 // AllowsOverwrite 临时上传的文件名由访问码哈希派生、全场唯一，无需覆盖。
 func (*Finalizer) AllowsOverwrite(_ *models.UploadSession, _ bool) bool {
 	return false
@@ -49,11 +67,8 @@ func (*Finalizer) AllowsOverwrite(_ *models.UploadSession, _ bool) bool {
 func (f *Finalizer) Complete(session *models.UploadSession, targetPath string) (*services.FinalizeResult, error) {
 	now := utils.Now()
 
-	// 计算临时文件过期时间（会话过期只约束上传过程，产物有效期用配置的默认天数）
-	expireDays := f.defaultExpireDays
-	if expireDays <= 0 {
-		expireDays = 7
-	}
+	// 计算临时文件过期时间（会话过期只约束上传过程，产物有效期优先取上传时指定天数）
+	expireDays := resolveTempExpireDays(session.ExpireDays, f.defaultExpireDays)
 	expiredAt := now.Add(time.Duration(expireDays) * 24 * time.Hour)
 
 	cleanDir := ""

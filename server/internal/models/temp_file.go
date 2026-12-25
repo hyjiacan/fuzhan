@@ -15,6 +15,7 @@ type TempFile struct {
 	DownloadCount    int       `gorm:"default:0" json:"download_count"`         // 下载次数
 	Downloaded       bool      `gorm:"default:false" json:"downloaded"`         // 是否已下载
 	DeleteOnDownload bool      `gorm:"default:false" json:"delete_on_download"` // 下载后自动删除
+	Notes            string    `gorm:"size:4096" json:"notes"`                  // 备注（上传者可修改）
 	ExpiredAt        time.Time `gorm:"index" json:"expired_at"`                 // 过期时间
 	CreatedAt        time.Time `json:"created_at"`
 }
@@ -32,6 +33,7 @@ type TempFileResponse struct {
 	FileSize      int64     `json:"file_size"`
 	ClientIP      string    `json:"client_ip"`
 	DownloadCount int       `json:"download_count"`
+	Notes         string    `json:"notes"`
 	ExpiredAt     time.Time `json:"expired_at"`
 	CreatedAt     time.Time `json:"created_at"`
 }
@@ -45,6 +47,7 @@ func (t *TempFile) ToResponse() *TempFileResponse {
 		FileSize:      t.FileSize,
 		ClientIP:      t.ClientIP,
 		DownloadCount: t.DownloadCount,
+		Notes:         t.Notes,
 		ExpiredAt:     t.ExpiredAt,
 		CreatedAt:     t.CreatedAt,
 	}

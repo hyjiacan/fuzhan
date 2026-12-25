@@ -1,6 +1,7 @@
 package temp
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -307,6 +308,52 @@ func truncateStr(s string, maxLen int) string {
 		return s
 	}
 	return string(runes[:maxLen])
+}
+
+// UpdateNotesHandler 处理更新临时文件备注（仅上传者本人 IP 可改）
+func (h *Handler) UpdateNotesHandler(c *gin.Context) {
+	if !h.config.Enabled {
+		utils.HandleBadRequest(c, "临时文件功能已禁用", nil)
+		return
+	}
+
+	code := c.Param("code")
+	if !validateCode(code) {
+		utils.HandleBadRequest(c, "无效的访问码格式", nil)
+		return
+	}
+
+	var req struct {
+		Notes string `json:"notes"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.Warn("临时文件备注参数错误",
+			utils.String("code", code),
+			utils.String("client_ip", h.getClientIP(c)),
+			utils.Err(err))
+		utils.HandleBadRequest(c, "参数错误", err)
+		return
+	}
+
+	notes := strings.TrimSpace(req.Notes)
+	// 与 temp_files.notes 列长度保持一致（按字符计）
+	if len([]rune(notes)) > 4096 {
+		utils.HandleBadRequest(c, "备注长度不能超过 4096 个字符", nil)
+		return
+	}
+
+	if _, err := h.tempService.UpdateNotes(code, h.getClientIP(c), notes); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			utils.HandleNotFound(c, "文件不存在或无权限修改")
+			return
+		}
+		utils.Error("更新临时文件备注失败", utils.String("code", code), utils.Err(err))
+		utils.HandleInternalServerError(c, "更新备注失败")
+		return
+	}
+
+	middleware.LogOperation(c, "temp.notes.update", code, nil)
+	utils.HandleSuccess(c, http.StatusOK, "", nil)
 }
 
 // DeleteHandler 处理删除文件

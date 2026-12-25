@@ -216,6 +216,7 @@ func (rt *runCtx) registerApiRoutes(r *gin.Engine, api, web *gin.RouterGroup) {
 		temp.GET("/:code/download", tempHandler.DownloadHandler)
 		temp.HEAD("/:code/download", tempHandler.DownloadHandler)
 		temp.DELETE("/:code", tempHandler.DeleteHandler)
+		temp.PUT("/:code/notes", middleware.RequestTimeout(requestTimeoutNormal), tempHandler.UpdateNotesHandler)
 	}
 
 	// 临时文件分片上传路由

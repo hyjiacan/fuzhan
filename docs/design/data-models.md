@@ -55,6 +55,8 @@
 | ClientIP | string(45) | index | 上传者IP |
 | UserID | string(64) | index | 上传者用户UUID（匿名上传为空），用于注销账号时精确清理 |
 | DownloadCount | int | default: 0 | 下载次数 |
+| DeleteOnDownload | bool | default: false | 下载后自动删除 |
+| Notes | string(4096) | - | 备注（上传者可经 `PUT /temp/:code/notes` 修改） |
 | NeverExpire | bool | default: false | 是否永不过期 |
 | ExpiredAt | time.Time | index | 过期时间 |
 | CreatedAt | time.Time | - | 创建时间 |
@@ -86,6 +88,9 @@
 | TargetRoot | string(255) | - | 目标根目录 |
 | UserID | string(64) | - | 用户ID |
 | ChunkDir | string(512) | - | 分片存储目录 |
+| Code | string(64) | - | 访问码（仅临时上传） |
+| DeleteOnDownload | bool | default: false | 下载后自动删除（仅临时上传） |
+| ExpireDays | int | not null, default: 0 | 产物有效期天数（仅临时上传，0 = 沿用全局默认） |
 | CreatedAt | time.Time | - | 创建时间 |
 | UpdatedAt | time.Time | - | 更新时间 |
 | ExpiredAt | time.Time | index | 过期时间 |

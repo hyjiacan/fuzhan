@@ -52,12 +52,14 @@ type UploadSession struct {
 	// Code 访问码（仅临时上传携带，32 位十六进制 128bit 熵，用于命名与分享/下载）
 	Code string `gorm:"size:64" json:"code,omitempty"`
 	// DeleteOnDownload 下载后自动删除（仅临时上传使用）
-	DeleteOnDownload bool            `gorm:"default:false" json:"delete_on_download,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
-	ExpiredAt        time.Time       `gorm:"index" json:"expired_at"` // 过期时间
-	DeletedAt        gorm.DeletedAt  `gorm:"index" json:"deleted_at,omitempty"`
-	Chunks           []UploadedChunk `gorm:"foreignKey:SessionID" json:"chunks,omitempty"`
+	DeleteOnDownload bool `gorm:"default:false" json:"delete_on_download,omitempty"`
+	// ExpireDays 产物有效期天数（仅临时上传使用，0 表示沿用全局默认）
+	ExpireDays int             `gorm:"not null;default:0" json:"expire_days,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	ExpiredAt  time.Time       `gorm:"index" json:"expired_at"` // 过期时间
+	DeletedAt  gorm.DeletedAt  `gorm:"index" json:"deleted_at,omitempty"`
+	Chunks     []UploadedChunk `gorm:"foreignKey:SessionID" json:"chunks,omitempty"`
 }
 
 // TableName 指定表名
@@ -121,17 +123,17 @@ type OperationRecord struct {
 	// SourceID 来源文件记录ID（对应 file_records_public/private/temp 主键），0 表示未能关联
 	SourceID uint `gorm:"default:0" json:"source_id"`
 	// FileRecordID 关联的公共文件索引记录 ID，用于移动/重命名后身份关联
-	FileRecordID uint       `gorm:"index" json:"file_record_id"`    // 公共文件索引记录 ID（0 表示未关联/历史数据）
-	ClientIP     string     `gorm:"size:45;index" json:"client_ip"` // 客户端IP
+	FileRecordID uint   `gorm:"index" json:"file_record_id"`    // 公共文件索引记录 ID（0 表示未关联/历史数据）
+	ClientIP     string `gorm:"size:45;index" json:"client_ip"` // 客户端IP
 	// UserAgent 原始 User-Agent 头（截断到 512，与登录日志一致），用于行为分析的浏览器维度统计
 	UserAgent string `gorm:"size:512" json:"user_agent"`
 	// Browser 由 UserAgent 解析出的浏览器族（Chrome/Edge/Firefox/Safari/...），
 	// 由 BeforeCreate 统一派生，供行为分析按浏览器分组，避免 GROUP BY 函数包裹 UA 导致全表扫描。
 	// 不设默认值：AutoMigrate 加列会把存量行回填成默认值造成误标，历史存量保持为空。
-	Browser      string `gorm:"size:32" json:"browser"`
-	UserID       string `gorm:"size:64;index" json:"user_id"` // 用户ID
-	UploadType   TargetType `gorm:"size:20;not null;default:regular" json:"upload_type"`
-	Action       string     `gorm:"size:20;default:upload;index" json:"action"` // 操作类型: upload, download, search, preview, delete, rename, mkdir
+	Browser    string     `gorm:"size:32" json:"browser"`
+	UserID     string     `gorm:"size:64;index" json:"user_id"` // 用户ID
+	UploadType TargetType `gorm:"size:20;not null;default:regular" json:"upload_type"`
+	Action     string     `gorm:"size:20;default:upload;index" json:"action"` // 操作类型: upload, download, search, preview, delete, rename, mkdir
 	// Overwritten 上传记录是否覆盖了已存在的同名文件（仅 action=upload 有意义）
 	Overwritten bool   `gorm:"not null;default:false" json:"overwritten"`
 	SearchQuery string `gorm:"size:255;index" json:"search_query"` // 搜索关键词

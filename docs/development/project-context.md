@@ -405,8 +405,8 @@ Gin 全局 Use 顺序：`MonitoringMiddleware` → `StaticAssetsMiddleware`（�
 
 临时分享 `/temp`
 
-- `GET /temp/list/*path|/quota|/client-ip`、`GET /:code`、`GET|HEAD /:code/download`、`DELETE /:code`
-- `/temp/uploads`：`POST /sessions`、`GET /sessions/:id`、`POST /sessions/:id/resume`、`DELETE /sessions/:id`、`POST /chunks`、`POST /finalize`
+- `GET /temp/list/*path|/quota|/client-ip`、`GET /:code`、`GET|HEAD /:code/download`、`DELETE /:code`、`PUT /:code/notes`（仅上传者本人 IP 可改备注）
+- `/temp/uploads`：`POST /sessions`（可选 `path`、`delete_on_download`、`expire_days`，`expire_days` 取 1~365，0 表示沿用 `storage.temp.default_expire_days`）、`GET /sessions/:id`、`POST /sessions/:id/resume`、`DELETE /sessions/:id`、`POST /chunks`、`POST /finalize`
 
 公开上传 `/uploads`
 

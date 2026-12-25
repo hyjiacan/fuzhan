@@ -180,6 +180,25 @@ func (s *TempFileService) Delete(code string, ip string) error {
 	return nil
 }
 
+// UpdateNotes 更新临时文件备注（仅上传者本人 IP 可改，按访问码定位）
+func (s *TempFileService) UpdateNotes(code, ip, notes string) (*models.TempFile, error) {
+	tempFile, err := s.GetByCodeWithIP(code, ip)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.db.Model(&models.TempFile{}).Where("id = ?", tempFile.ID).Update("notes", notes).Error; err != nil {
+		return nil, fmt.Errorf("保存备注失败: %w", err)
+	}
+	// 同步临时文件索引表备注（file_path 即访问码）；索引写入失败不影响主记录
+	if err := s.db.Model(&models.FileRecordTemp{}).Where("file_path = ?", code).Update("notes", notes).Error; err != nil {
+		utils.Warn("同步临时文件索引备注失败", utils.String("code", code), utils.Err(err))
+	}
+
+	tempFile.Notes = notes
+	return tempFile, nil
+}
+
 // CleanupExpired 清理过期文件
 func (s *TempFileService) CleanupExpired() (int, error) {
 	var files []models.TempFile

@@ -44,6 +44,28 @@
         </div>
       </el-form-item>
 
+      <!-- 临时文件/私有存储：没有共享目录概念，但也支持相对子目录，允许在此直接调整 -->
+      <el-form-item label="上传目录:" v-else>
+        <el-input
+          v-model="form.uploadDir"
+          :maxlength="1024"
+          placeholder="输入相对目录，如: 2026-01"
+          clearable
+        />
+        <div style="font-size: 12px; color: var(--el-text-color-placeholder);">
+          默认使用当前浏览目录，留空则上传到根目录
+        </div>
+      </el-form-item>
+
+      <!-- 产物有效期：仅临时文件支持按文件设置，留空沿用服务端默认天数 -->
+      <el-form-item label="有效期:" v-if="featureFlags.expiry">
+        <el-input-number v-model="form.expireDays" :min="1" :max="365" :step="1" controls-position="right"
+          placeholder="默认" style="width: 140px" />
+        <span style="margin-left: 8px; font-size: 12px; color: var(--el-text-color-placeholder);">
+          天，留空使用系统默认
+        </span>
+      </el-form-item>
+
       <!-- 上传方式：左侧 tabs 切换 -->
       <el-tabs v-model="form.uploadMethod" tab-position="left" class="upload-method-tabs">
         <el-tab-pane name="local" label="上传本地文件" class="upload-local-pane">
@@ -81,6 +103,8 @@
               :pending-count="pendingCount"
               :queue-item-refs="queueItemRefs"
               :handlers="uploadHandlers"
+              :enable-notes="featureFlags.notes"
+              :enable-deps="featureFlags.deps"
             />
 
             <!-- Global drag overlay -->
@@ -290,10 +314,10 @@
               <div class="clipboard-preview-info">大小: {{ formatFileSize(clipboardPreview.size) }}</div>
             </div>
             <!-- 剪贴板备注/依赖 -->
-            <el-form-item label="备注:" style="margin-top: 12px;">
+            <el-form-item label="备注:" style="margin-top: 12px;" v-if="featureFlags.notes">
               <el-input v-model="extraNotes" :maxlength="4096" type="textarea" :rows="2" placeholder="输入文件备注（可选）" />
             </el-form-item>
-            <el-form-item label="依赖:">
+            <el-form-item label="依赖:" v-if="featureFlags.deps">
               <div style="display: flex; gap: 6px; width: 100%">
                 <el-autocomplete
                   v-model="extraDepFileName"
@@ -323,10 +347,10 @@
             class="mono-textarea"
           />
           <!-- 文本备注/依赖 -->
-          <el-form-item label="备注:" style="margin-top: 12px;">
+          <el-form-item label="备注:" style="margin-top: 12px;" v-if="featureFlags.notes">
             <el-input v-model="extraNotes" :maxlength="4096" type="textarea" :rows="2" placeholder="输入文件备注（可选）" />
           </el-form-item>
-          <el-form-item label="依赖:">
+          <el-form-item label="依赖:" v-if="featureFlags.deps">
             <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
               <el-autocomplete
                 v-model="extraDepFileName"
@@ -421,6 +445,12 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  // 功能开关：页面按业务需要启用/禁用上传框内的附加项
+  // notes/notes 备注、deps 依赖、expiry 产物有效期（仅临时文件支持）
+  features: {
+    type: Object,
+    default: () => ({})
+  },
   modelValue: {
     type: Boolean,
     default: false
@@ -460,7 +490,9 @@ const uploadMessageType = ref('info')
 const form = reactive({
   rootName: '',
   uploadDir: '',
-  uploadMethod: 'local'
+  uploadMethod: 'local',
+  // 产物有效期天数（仅临时上传使用，null/0 表示沿用服务端默认）
+  expireDays: null
 })
 
 // Computed
@@ -475,6 +507,14 @@ const isTempUpload = computed(() => {
   const url = getApiUrl('createSession')
   return url && url.includes('/temp/')
 })
+
+// 功能开关：页面未显式指定时按默认（备注/依赖可用、有效期不可用）处理
+const featureFlags = computed(() => ({
+  notes: true,
+  deps: true,
+  expiry: false,
+  ...props.features
+}))
 
 // URL 上传总开关（服务端配置）：关闭时隐藏「从 URL 上传」入口
 const urlUploadEnabled = computed(() => store.state.config.urlUploadEnabled === true)
@@ -905,6 +945,14 @@ const loadRootDirs = async () => {
 }
 
 loadRootDirs()
+
+// 临时文件/私有存储没有共享目录选择，弹框打开时按当前浏览目录预填上传目录；
+// 组件挂载后 defaultDir 仍会随页面目录切换变化，只在打开时同步，避免覆盖用户手动修改
+watch(() => props.modelValue, (visible) => {
+  if (visible && !needsRootSelection.value) {
+    form.uploadDir = props.defaultDir || ''
+  }
+})
 
 // 监听 api 就绪，触发恢复上传会话
 watch(api, (newApi) => {

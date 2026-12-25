@@ -51,7 +51,7 @@
           <div class="queue-item-actions">
             <el-tag :type="elTagType(getStatusTagType(item.status))" size="small">{{ getStatusText(item.status) }}</el-tag>
             <el-button
-              v-if="item.status === 'pending'"
+              v-if="item.status === 'pending' && enableNotes"
               size="small"
               link
               @click="item.showNotes = !item.showNotes"
@@ -59,7 +59,7 @@
               {{ item.showNotes ? '收起' : '备注' }}
             </el-button>
             <el-button
-              v-if="item.status === 'pending'"
+              v-if="item.status === 'pending' && enableDeps"
               size="small"
               link
               @click="item.showDeps = !item.showDeps"
@@ -112,7 +112,7 @@
           </div>
         </div>
         <!-- 备注区域 -->
-        <div v-if="item.showNotes" class="queue-item-extra" :style="{ padding: '0 12px 8px' }">
+        <div v-if="item.showNotes && enableNotes" class="queue-item-extra" :style="{ padding: '0 12px 8px' }">
           <el-input
             v-model="item.notes"
             :maxlength="4096"
@@ -123,7 +123,7 @@
           />
         </div>
         <!-- 依赖区域 -->
-        <div v-if="item.showDeps" class="queue-item-extra" :style="{ padding: '0 12px 8px' }">
+        <div v-if="item.showDeps && enableDeps" class="queue-item-extra" :style="{ padding: '0 12px 8px' }">
           <div :style="{ display: 'flex', gap: '6px' }">
             <el-autocomplete
               v-model="item.depFileName"
@@ -206,9 +206,18 @@ const props = defineProps({
   handlers: {
     type: Object,
     required: true
+  },
+  // 功能开关：由父级 UploadManager 按页面能力决定是否展示备注/依赖
+  enableNotes: {
+    type: Boolean,
+    default: true
+  },
+  enableDeps: {
+    type: Boolean,
+    default: true
   }
 })
-const { items, pendingCount, queueItemRefs, handlers } = props
+const { items, pendingCount, queueItemRefs, handlers, enableNotes, enableDeps } = props
 
 // 按条目 id 缓存 ref 设置函数，避免每次渲染都生成新闭包（新闭包会导致 ref 反复解绑/重绑），
 // 并在元素卸载（el 为 null）时清理映射，防止 queueItemRefs 残留已删除项
