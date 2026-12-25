@@ -13,6 +13,7 @@
 
 ### 新增
 
+- **目录移动**：`MoveFile` 支持移动/重命名目录——同根且本地后端走原子 `rename`，跨根或对象存储后端递归复制后删除源目录（失败清理残留），索引按前缀批量更新整棵子树的路径。管理端文件管理页的顶部「移动选中」与行内「移动/重命名」对目录均可用，执行前弹出二次确认并提示影响范围（新增 `POST /api/v1/web/admin/files/dir-stats` 统计子树目录数/文件数/总大小）；Open API `POST /files/rename`（`new_path`）与 `POST /files/batch/move` 同样支持目录，批量接口对目录条目返回 `child_count` 便于 `dry_run` 评估影响面。(hyjiacan, 2026-12-24)
 - **MCP 批量整理能力**：Open API 与 MCP 各新增 5 个能力，支持 AI 客户端在不读取文件内容的前提下重组目录（分类通过目录结构表达）。只读：`GET /api/v1/open/files/export`（一次导出目录下全部后代元数据，默认 5000 / 最多 50000 条，超出置 `truncated`）、`GET /api/v1/open/files/stats`（对象/文件/目录数量、总大小、扩展名分布、最大与最近文件）；写入：`POST /files/batch/move`、`POST /files/batch/delete`、`POST /files/batch/notes`，单批最多 500 条、逐条独立成败不回滚，均支持 `dry_run` 预览（move/delete 默认 `true`）。新增 scope `open_api:files:notes`，并纳入 `writer`/`admin` 层级。MCP 工具对应 `files_export`、`files_stats`、`files_batch_move`、`files_batch_delete`、`files_batch_notes`。(hyjiacan, 2026-11-23)
 - **MCP 服务**：新增 streamable-HTTP 端点 `/api/v1/mcp`（基于 `mark3labs/mcp-go`），提供 20 个工具——文件操作（列表/搜索/详情/存在性/重复文件/重命名/删除）、程序管理（系统统计、索引扫描、用户与任务查询、API Key 管理）、接入支持（OpenAPI 文档/scope/接入指南）。新增独立功能开关 `mcp.enabled`（默认关闭，关闭返回 404，保存即热生效），身份与授权完全复用 Open API 的 `auth_mode`、IP 访问控制、频率限制、API Key scope 与允许路径，且不允许匿名访问。设置页「服务」新增「MCP 服务」卡片。(hyjiacan, 2026-11-22)
 - **图形验证码**：新增配置 `account.captcha.mode`/`trigger_after`，三态 `disabled`（默认，关闭）/ `always`（始终要求）/ `after_n`（IP 在窗口内登录失败达到 `trigger_after` 次后要求，默认 3）。覆盖 Web 端登录/注册与轻量版（lite，SSR 零 JS 内嵌）登录/注册；Web 与 lite 各自独立的 IP 失败计数触发。验证码由 `base64Captcha` 生成 PNG data URI，一次性校验（失败自动换新图），无验证码提交返回 400 `errors.code=captcha_invalid`。新增 `GET /api/v1/web/auth/captcha`（按 IP 限流）。(hyjiacan, 2026-10-31)
@@ -41,6 +42,8 @@
 - API 访问日志（`api.log`）不再记录响应到前端的具体数据（移除原 `result` 字段），仅保留请求数据（`request`）与异常消息（`error`），避免业务数据落盘。(hyjiacan, 2026-10-13)
 
 ### 修复
+
+- 修复 Open API 批量删除目录时 `child_count` 恒为 0 的问题：索引查询前缀漏了前导 `/`（`file_path` 统一带前导 `/`），`dry_run` 预览的目录影响面与实际不符。(hyjiacan, 2026-12-24)
 
 - 修复未开启强制登录且未登录时，上传弹窗无法选择共享根目录的问题：完整运行时配置接口 `GET /api/v1/web/runtime-config` 改为可选认证（未开启强制登录时匿名可访问，开启后仍由 LoginGate 拦截匿名请求），前端匿名访客启动时一并加载该配置，共享目录列表与 URL 上传/预览等业务开关恢复正常。(hyjiacan, 2026-11-08)
 - 修复健康检查 `GET /api/v1/web/health` 匿名泄露运行细节的问题：响应移除 `goVersion`、`goroutines` 与存储目录绝对路径等字段，仅保留 `healthy`/`version`/`checks`/`timestamp`，避免向外暴露 Go 运行时信息与服务器目录结构。(hyjiacan, 2026-10-31)

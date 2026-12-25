@@ -350,16 +350,17 @@ func fileExtKey(name string) string {
 
 // BatchMoveRequest 批量移动请求
 type BatchMoveRequest struct {
-	// Paths 待移动的文件完整路径列表（1-500 个），形如 /rootName/path/to/file
+	// Paths 待移动的文件/目录完整路径列表（1-500 个），形如 /rootName/path/to/file
 	Paths []string `json:"paths" binding:"required,min=1,max=500"`
-	// TargetDir 目标目录，形如 /rootName/category；文件名保持不变
+	// TargetDir 目标目录，形如 /rootName/category；文件名/目录名保持不变
 	TargetDir string `json:"target_dir" binding:"required"`
 	// DryRun 仅返回执行计划，不做任何写操作
 	DryRun bool `json:"dry_run"`
 }
 
 // BatchMove POST /api/v1/open/files/batch/move
-// 批量把文件移动到目标目录（保持文件名），每一条独立成功/失败，互不回滚。
+// 批量把文件或目录移动到目标目录（保持名称），每一条独立成功/失败，互不回滚。
+// 目录会连同其下所有子目录与文件一起移动（本地同根为 rename，跨根或对象存储为递归复制）。
 func (h *Handler) BatchMove(c *gin.Context) {
 	var req BatchMoveRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -398,6 +399,8 @@ func (h *Handler) BatchMove(c *gin.Context) {
 		dstRoot, dstRel string
 		isDir           bool
 		size            int64
+		childCount      int64
+		childCounted    bool
 		conflict        bool
 		hasTo           bool
 		hasStat         bool
@@ -460,10 +463,6 @@ func (h *Handler) BatchMove(c *gin.Context) {
 		it.hasStat = true
 		it.isDir = info.IsDir
 		it.size = info.Size
-		if info.IsDir {
-			it.errMsg = "不支持移动目录"
-			return
-		}
 		if it.dstRoot != "" {
 			if dstSt, ok := h.storageFor(it.dstRoot); ok {
 				if _, err := dstSt.Stat(ctx, strings.TrimPrefix(it.dstRel, "/")); err == nil {
@@ -472,6 +471,23 @@ func (h *Handler) BatchMove(c *gin.Context) {
 			}
 		}
 	})
+
+	// 目录的子项数量逐条统计，让调用方（尤其 dry_run）能评估整棵子树的移动影响面
+	for _, idx := range prepared {
+		it := &items[idx]
+		if it.errMsg != "" || !it.isDir {
+			continue
+		}
+		var children int64
+		prefix := "/" + strings.Trim(it.srcRel, "/") + "/"
+		if err := h.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
+			Where("root_name = ? AND file_path LIKE ? ESCAPE '\\' AND status = ?",
+				it.srcRoot, escapeLike(prefix)+"%", models.FileStatusActive).
+			Count(&children).Error; err == nil {
+			it.childCount = children
+			it.childCounted = true
+		}
+	}
 
 	// 第三遍（写，保持原顺序串行）：同一批次可能存在相同的目标路径（不同源目录下的同名文件），
 	// 并发 rename 会都判定「目标不存在」而相互覆盖，必须串行以维持「后者因目标已存在而失败」的既有语义。
@@ -482,7 +498,11 @@ func (h *Handler) BatchMove(c *gin.Context) {
 			continue
 		}
 		if it.conflict && req.DryRun {
-			it.errMsg = "目标文件已存在"
+			if it.isDir {
+				it.errMsg = "目标目录已存在"
+			} else {
+				it.errMsg = "目标文件已存在"
+			}
 			continue
 		}
 		if req.DryRun {
@@ -507,6 +527,9 @@ func (h *Handler) BatchMove(c *gin.Context) {
 		if it.hasStat {
 			item["is_dir"] = it.isDir
 			item["size"] = it.size
+		}
+		if it.childCounted {
+			item["child_count"] = it.childCount
 		}
 		if it.conflict {
 			item["conflict"] = true
@@ -640,7 +663,7 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 			continue
 		}
 		var children int64
-		prefix := strings.TrimPrefix(it.rel, "/") + "/"
+		prefix := "/" + strings.Trim(it.rel, "/") + "/"
 		if err := h.db.WithContext(ctx).Model(&models.FileRecordPublic{}).
 			Where("root_name = ? AND file_path LIKE ? ESCAPE '\\' AND status = ?",
 				it.root, escapeLike(prefix)+"%", models.FileStatusActive).

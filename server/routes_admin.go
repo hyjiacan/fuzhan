@@ -92,6 +92,7 @@ func (rt *runCtx) registerAdminRoutes(admin *gin.RouterGroup) {
 	admin.GET("/files/list/*path", timeoutNormal, fileHandlers.ListDirectories)
 	admin.POST("/files/mkdir", timeoutNormal, fileHandlers.CreateDirectoriesHandler)
 	admin.POST("/files/check-dirs", timeoutNormal, fileHandlers.CheckDirectoriesHandler)
+	admin.POST("/files/dir-stats", timeoutNormal, fileHandlers.DirStatsHandler)
 	admin.GET("/files/download-records", timeoutNormal, fileHandlers.ListDownloadRecords)
 	admin.POST("/files/move", fileHandlers.MoveFileHandler)
 	admin.DELETE("/files", fileHandlers.DeleteFileHandler)

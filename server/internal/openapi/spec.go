@@ -386,8 +386,8 @@ func GenerateOpenAPISpec() map[string]interface{} {
 			},
 			"/files/rename": map[string]interface{}{
 				"post": map[string]interface{}{
-					"summary":          "重命名或移动文件",
-					"description":      "支持仅修改文件名（new_name，同目录）或修改完整路径（new_path，可跨目录/跨根）；两者至少提供一个。\n\n所需 scope：`open_api:files:rename`（兼容 `open_api:writer`）",
+					"summary":          "重命名或移动文件/目录",
+					"description":      "支持仅修改文件名（new_name，同目录）或修改完整路径（new_path，可跨目录/跨根）；两者至少提供一个。传入目录路径时按整棵子树移动（new_path）；new_name 仅支持文件。\n\n所需 scope：`open_api:files:rename`（兼容 `open_api:writer`）",
 					"tags":             []string{"文件操作"},
 					"security":         dataEndpointSecurity(),
 					"x-required-scope": "open_api:files:rename",
@@ -484,8 +484,8 @@ func GenerateOpenAPISpec() map[string]interface{} {
 			},
 			"/files/batch/move": map[string]interface{}{
 				"post": map[string]interface{}{
-					"summary":          "批量移动文件",
-					"description":      "把多个文件移动到同一目标目录（保持文件名）。单批最多 500 个，逐条独立成功/失败，互不回滚。`dry_run=true`（默认）只返回执行计划，不产生任何写操作。\n\n所需 scope：`open_api:files:rename`（兼容 `open_api:writer`）",
+					"summary":          "批量移动文件或目录",
+					"description":      "把多个文件或目录移动到同一目标目录（保持名称）。移动目录会连同其下所有子目录与文件一起移动，目录条目返回 `child_count`（索引中的子项数量）便于评估影响面。单批最多 500 个，逐条独立成功/失败，互不回滚。`dry_run=true`（默认）只返回执行计划，不产生任何写操作。\n\n所需 scope：`open_api:files:rename`（兼容 `open_api:writer`）",
 					"tags":             []string{"文件操作"},
 					"security":         dataEndpointSecurity(),
 					"x-required-scope": "open_api:files:rename",
@@ -499,7 +499,7 @@ func GenerateOpenAPISpec() map[string]interface{} {
 									"properties": map[string]interface{}{
 										"paths": map[string]interface{}{
 											"type":        "array",
-											"description": "待移动的文件完整路径列表（1-500 个）",
+											"description": "待移动的文件/目录完整路径列表（1-500 个）",
 											"minItems":    1,
 											"maxItems":    500,
 											"items":       map[string]interface{}{"type": "string", "example": "/docs/report.pdf"},
@@ -964,7 +964,7 @@ func componentSchemas() map[string]interface{} {
 				"ok":          map[string]interface{}{"type": "boolean", "description": "该条是否成功（dry_run 时为是否可执行）"},
 				"is_dir":      map[string]interface{}{"type": "boolean", "description": "目标是否为目录"},
 				"size":        map[string]interface{}{"type": "integer", "format": "int64", "description": "目标大小（字节）"},
-				"child_count": map[string]interface{}{"type": "integer", "format": "int64", "description": "目录在索引中的子项数量（仅批量删除目录且 dry_run 时给出）"},
+				"child_count": map[string]interface{}{"type": "integer", "format": "int64", "description": "目录在索引中的子项数量（批量移动/删除目录时给出）"},
 				"conflict":    map[string]interface{}{"type": "boolean", "description": "批量移动时目标路径是否已被占用"},
 				"error":       map[string]interface{}{"type": "string", "description": "失败原因"},
 			},
