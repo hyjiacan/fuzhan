@@ -9,6 +9,20 @@
 - Gitee: https://gitee.com/hyjiacan/fuzhan
 - GitHub: https://github.com/hyjiacan/fuzhan
 
+## 版本与发布
+
+项目维护两条版本线：版本号按发布日期命名（`yyyy.MM.dd`，如 `2026.12.30`，不再使用语义化版本），legacy 使用带 `-legacy` 后缀的独立标签。发布包都在 Releases 页面：
+
+| 版本线 | 分支 | 构建工具链 | 发布标签 | 说明 |
+|--------|------|-----------|---------|------|
+| 主版本（推荐） | `main` | Go 1.26.0+ | `yyyy.MM.dd`（如 `2026.12.30`） | 功能完整，包含 MCP、最新协议栈与依赖升级 |
+| Legacy（兼容版） | `legacy/go1.20` | Go 1.20.14（`GOTOOLCHAIN` 锁定） | `yyyy.MM.dd-legacy`（如 `2026.12.30-legacy`） | 面向 Windows Server 2008 R2 / Windows 7 等旧系统；不含 MCP |
+
+- 发布页：[Gitee Releases](https://gitee.com/hyjiacan/fuzhan/releases) ｜ [GitHub Releases](https://github.com/hyjiacan/fuzhan/releases)（legacy 包请选择带 `-legacy` 后缀的标签）
+- 版本号由构建脚本注入（`build.ps1` / `build.sh` 默认取当天日期，可用 `-v` 覆盖），`/api/v1/web/health` 返回的 `version` 与发布标签一致。
+- 选择依据：系统较新（Windows 10+ / 主流 Linux 发行版）选主版本；需在 Windows Server 2008 R2、Windows 7 等旧系统运行，或构建环境只能使用 Go 1.20 时选 legacy。Go 1.21+ 的 runtime 依赖 `bcryptprimitives.dll!ProcessPrng`（Windows 8 起提供），在旧系统上会在 `main` 之前崩溃，因此 legacy 必须由 Go 1.20.14 构建。
+- 两条版本线功能一致（legacy 不含 MCP），缺陷修复同步发布。
+
 ## 功能特性
 
 ### 文件能力
@@ -77,9 +91,11 @@
 | 浏览器 | 现代浏览器完整版（构建目标 ES2020）；老旧内核（IE11、旧 Edge、Android 4.x 等）自动降级到 `/lite` 简洁模式 |
 | HTTPS | 内置 HTTPS 监听（`server.https`，默认 8443，TLS 1.2+）：在初始化向导或设置页上传证书/密钥并启用即可，保存后热生效；证书缺失或端口占用时自动降级为仅 HTTP 并告警（同一证书同时供 FTPS 使用） |
 | 外部服务（可选） | LDAP v3、OAuth2/OIDC、SMTP（TLS 1.2+）、Webhook、Prometheus |
-| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+ |
+| 开发工具链 | Go 1.26.0+、Node.js 20.19+/22.12+、Yarn 1.22+；legacy 版本线固定 Go 1.20.14 |
 
 完整矩阵（含平台相关实现、端口、文件系统要求）见[用户手册 - 运行环境支持](./docs/user/user-guide.md#运行环境支持)。
+
+> **legacy 版本线**：`legacy/go1.20` 分支固定 Go 1.20.14，构建须走 `build.ps1` / `build.sh`（脚本已锁定 `GOTOOLCHAIN`），误用新版工具链构建的 Windows 产物会在启动自检时被拦截。详见[版本与发布](#版本与发布)。
 
 ## 项目结构
 
@@ -106,7 +122,7 @@ fuzhan/
 
 ## 快速开始
 
-从 [Releases](https://gitee.com/hyjiacan/fuzhan/releases) 下载对应平台的二进制文件并启动：
+从 [Gitee Releases](https://gitee.com/hyjiacan/fuzhan/releases) 或 [GitHub Releases](https://github.com/hyjiacan/fuzhan/releases) 下载对应版本线、对应平台的二进制文件并启动（版本线选择见[版本与发布](#版本与发布)）：
 
 ```bash
 # Linux

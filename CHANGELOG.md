@@ -3,7 +3,7 @@
 所有显著的更改都将记录在这个文件中。
 
 本 changelog 遵循 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 标准。
-本项目遵循 [语义化版本](https://semver.org/spec/v2.0.0.html)。
+本项目版本号采用发布日期（`YYYY.MM.DD`，如 `2026.12.30`），不再使用语义化版本；legacy 版本线的标签追加 `-legacy` 后缀。
 
 ## [未发布]
 

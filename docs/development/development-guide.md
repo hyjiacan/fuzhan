@@ -281,21 +281,22 @@ yarn build
 
 ### 版本发布
 
-> 版本规则：遵循 SemVer，Git 标签为 `x.y.z`（不带 `v` 前缀）；变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)。
+> 版本规则：版本号使用发布日期 `YYYY.MM.DD`（如 `2026.12.30`），不再使用 SemVer；Git 标签与版本号同名（不带 `v` 前缀），legacy 版本线追加 `-legacy` 后缀（如 `2026.12.30-legacy`）。变更记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)。
 
 #### 1. 确定版本号
 
-| 变更类型 | 递增位 | 示例 |
-|---|---|---|
-| 不兼容的接口或行为变更 | major | `1.2.0` → `2.0.0` |
-| 向下兼容的新功能 | minor | `2.0.0` → `2.1.0` |
-| 向下兼容的问题修复 | patch | `2.1.0` → `2.1.1` |
+| 版本线 | 分支 | 版本号 / Git 标签 | 产物名称 |
+|---|---|---|---|
+| 主版本 | `main` | `2026.12.30` | `fuzhan-2026.12.30-windows-amd64.zip` |
+| Legacy | `legacy/go1.20` | `2026.12.30-legacy` | `fuzhan-legacy-2026.12.30-windows-amd64.zip` |
 
-该版本号同时用于 Git 标签、CHANGELOG 小节标题和打包文件名。
+- 版本号取发布当天日期（UTC）；同一天只发布一次，确需补发时仍沿用当天日期，以最后一次构建产物为准。
+- 该版本号同时用于 Git 标签、CHANGELOG 小节标题和打包文件名。
+- legacy 版本线的标签必须带 `-legacy` 后缀，避免与主版本标签重名。
 
 #### 2. 定稿 CHANGELOG
 
-1. 把 `## [未发布]` 改为 `## [x.y.z] - YYYY-MM-DD`（日期取发布当天，UTC）。
+1. 把 `## [未发布]` 改为 `## [YYYY.MM.DD]`（如 `## [2026.12.30]`，legacy 分支写 `## [2026.12.30-legacy]`）。
 2. 在文件顶部重新插入空的 `## [未发布]` 骨架，保留 `新增 / 更改 / 修复 / 移除` 四个小节。
 3. 核对条目格式为 `- 描述。(作者, YYYY-MM-DD)`；破坏性变更必须在「更改」中写明影响范围。
 
@@ -310,46 +311,53 @@ cd ui; yarn build           # 前端必须可构建（产物会被 embed 进二�
 
 ```powershell
 # Windows
-.\build.ps1 -v x.y.z -p
+.\build.ps1 -p
 
 # Linux/macOS
-./build.sh -v x.y.z -p
+./build.sh -p
 ```
 
 - 不带 `-p` 只产出可执行文件；带 `-p` 额外生成 zip 并删除中间二进制。
-- 平台固定 `windows/amd64`、`linux/amd64`；单独构建用 `.\build.ps1 server w|l -v x.y.z -p`。
-- **正式发布必须显式传 `-v`**：省略时版本取当天日期 `yyyy.MM.dd`，与 SemVer 标签不一致。
+- 平台固定 `windows/amd64`、`linux/amd64`；单独构建用 `.\build.ps1 server w|l -p`。
+- 版本号默认取构建当天日期（UTC），需要补发或跨天构建时用 `-v 2026.12.30` 显式指定；**标签必须与该版本号完全一致**。
+- legacy 版本线在 `legacy/go1.20` 分支执行同一套命令，脚本内置 `GOTOOLCHAIN=go1.20.14`（本地缺失会自动下载），产物名为 `fuzhan-legacy[.exe]`。
 - 前端构建失败会中止打包；`server/scalar/scalar.html` 已存在时跳过 scalar 重建（scalar 源码有更新需先 `yarn build:scalar`）。
 - 构建脚本通过 `-ldflags "-X fuzhan/internal/version.Version=<version>"` 把版本号注入二进制，`/health`、`/ready` 与 OpenAPI `info.version` 均取自该值；未经构建脚本编译（`go run` / `go test`）时回退为 `dev`。
 
 产物清单（`bin/`）：
 
 ```
-fuzhan-x.y.z-windows-amd64.zip
-fuzhan-x.y.z-linux-amd64.zip
+fuzhan-2026.12.30-windows-amd64.zip
+fuzhan-2026.12.30-linux-amd64.zip
+fuzhan-legacy-2026.12.30-windows-amd64.zip   # legacy 分支
+fuzhan-legacy-2026.12.30-linux-amd64.zip     # legacy 分支
 ```
 
 #### 5. 提交与打标签
 
 ```powershell
 git add CHANGELOG.md
-git commit -m "chore(release): x.y.z"
-git tag x.y.z    # 轻量标签，与现有 1.0.0 / 1.2.0 / 2.0.0 保持一致
+git commit -m "chore(release): 2026.12.30"
+git tag 2026.12.30            # 主版本（轻量标签）
+git tag 2026.12.30-legacy     # legacy 分支（轻量标签）
 ```
 
 #### 6. 推送与发布
 
 ```powershell
-git push origin main --follow-tags    # Gitee（主渠道）
-git push github main --follow-tags    # GitHub（同步）
+git push origin main && git push origin 2026.12.30      # Gitee（主渠道）
+git push github main && git push github 2026.12.30      # GitHub（同步）
+
+git push origin legacy/go1.20 && git push origin 2026.12.30-legacy
+git push github legacy/go1.20 && git push github 2026.12.30-legacy
 ```
 
-在 Gitee Releases 创建 `x.y.z` 发布：说明直接取 CHANGELOG 对应小节，附件上传上述两个 zip；GitHub Releases 同步一份。
+在 Gitee Releases 创建 `2026.12.30`（legacy 为 `2026.12.30-legacy`）发布：说明直接取 CHANGELOG 对应小节，附件上传上述 zip；GitHub Releases 同步一份。
 
 #### 7. 发布后回验
 
 - 解压并启动任一产物，访问 `GET /api/v1/web/health`，确认返回的 `version` 与本次发布版本一致；
-- 核对 zip 内可执行文件名为 `fuzhan.exe`（Windows）/ `fuzhan`（Linux）；
+- 核对 zip 内可执行文件名为 `fuzhan.exe`（Windows）/ `fuzhan`（Linux），legacy 产物为 `fuzhan-legacy`；
 - 核对 Releases 附件齐全、标签名与 CHANGELOG 小节标题一致。
 
 ---
